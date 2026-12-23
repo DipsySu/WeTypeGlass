@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">微信键盘·雾光</string>
+    <string name="xposed_description">为微信输入法添加半透明玻璃键面与柔光边缘。仅勾选微信输入法，重新打开键盘后生效。</string>
+    <string-array name="xposed_scope" translatable="false">
+        <item>com.tencent.wetype</item>
+    </string-array>
+</resources>

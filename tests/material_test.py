@@ -1,0 +1,281 @@
+"""Run with Python 3.10+ and skia-python. Synthetic colour patches, no device data."""
+from pathlib import Path
+import re
+
+import numpy as np
+import skia
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SHADER = ROOT / "app/src/main/java/io/github/wetypeglass/GlassMaterial.java"
+SOURCE = SHADER.read_text(encoding="utf-8").split('"""')[1]
+EFFECT = skia.RuntimeEffect.MakeForShader(SOURCE)
+RGBA = dict(
+    colorType=skia.ColorType.kRGBA_8888_ColorType,
+    alphaType=skia.AlphaType.kUnpremul_AlphaType,
+)
+
+
+def corner_radius(width, sheet, density):
+    # Keep the fixture tied to the Java dimensions passed to the compositor
+    # and the shader. A hard-coded test radius would hide a Java regression.
+    source = SHADER.with_name("GlassSession.java").read_text(encoding="utf-8")
+    limits = re.search(
+        r"float\s+radius\s*=\s*Math\.min\(\s*([\d.]+)f\s*\*\s*density\s*,\s*"
+        r"Math\.min\(\s*w\s*\*\s*([\d.]+)f\s*,\s*sheet\s*\*\s*([\d.]+)f\s*\)\s*\)",
+        source,
+    )
+    assert limits, "Update the fixture for the GlassSession corner calculation"
+    dp, width_fraction, height_fraction = map(float, limits.groups())
+    return min(dp * density, width * width_fraction, sheet * height_fraction)
+
+
+def render(original, blur, inset, density=1.0, clip=None, daylight=False):
+    height, width = original.shape[:2]
+    image = skia.Image.fromarray(original, **RGBA)
+    builder = skia.RuntimeShaderBuilder(EFFECT)
+    builder.setChild("content", image.makeShader())
+    builder.setUniform("size", [float(width), float(height - inset)])
+    builder.setUniform("corner", corner_radius(width, height - inset, density))
+    builder.setUniform("origin", float(inset))
+    builder.setUniform("frost", float(blur))
+    builder.setUniform("daylight", float(daylight))
+    surface = skia.Surface(width, height)
+    canvas = surface.getCanvas()
+    canvas.clear(skia.ColorTRANSPARENT)
+    if clip is not None:
+        # Restrict CPU shading to the tested pixels, keeping full-size inputs.
+        rect = skia.Rect.MakeWH(*clip) if len(clip) == 2 else skia.Rect.MakeLTRB(*clip)
+        canvas.clipRect(rect)
+    canvas.drawPaint(skia.Paint(Shader=builder.makeShader()))
+    return surface.makeImageSnapshot().toarray(**RGBA)
+
+
+def check_light(blur):
+    pixels = np.full((336, 420, 4), [224, 225, 230, 255], np.uint8)
+    pixels[:12] = [0, 0, 0, 0]
+    pixels[:12, 20:90] = [82, 94, 180, 255]
+    pixels[75:124, 8:52] = [251, 251, 251, 255]
+    pixels[90:115, 29:34] = [28, 28, 28, 255]
+    pixels[170:218, 8:65] = [184, 189, 196, 255]
+    pixels[260:311, 340:410] = [96, 196, 149, 255]
+    pixels[281:290, 373:382] = [255, 255, 255, 255]
+    pixels[286:308, 286:320] = [255, 255, 255, 255]
+    pixels[89:100, 7:14] = [179, 179, 179, 255]
+    out = render(pixels, blur, 12)
+    assert np.array_equal(out[:12], pixels[:12]), "pixels outside keyboard"
+    assert out[12, 0, 3] == 0, "top corner"
+    plate = out[62, 60]
+    face = out[88, 17]
+    upper_edge = out[75, 17]
+    if blur:
+        assert 130 <= plate[3] <= 160, f"glass plate alpha: {plate[3]}"
+        assert 6 <= int(face[3]) - int(plate[3]) <= 36, "key should transmit some backdrop"
+    else:
+        assert plate[3] == face[3] == 255, "opaque fallback"
+    assert face[0] > int(plate[0]) + 18, "key face"
+    assert upper_edge[0] > int(face[0]) + 6, "missing upper key highlight"
+    assert out[201, 21, 0] > int(plate[0]) + 18, "modifier"
+    assert out[100, 31, 0] > 219, "primary legend"
+    assert out[94, 11, 0] > 118, "microphone contrast"
+    assert out[284, 355, 2] > int(out[284, 355, 1]) + 55, "blue action key"
+    assert out[285, 377, 0] > 235, "action text"
+    assert out[290, 301, 0] < 120, "white non-action key should be glass"
+
+
+def check_composition(blur, apostrophe):
+    # A small 'w' and a higher apostrophe can both be the first character.
+    # Test each at the left margin. The old 77 px corner cut both glyphs.
+    height, width = 1008, 1272
+    pixels = np.full((height, width, 4), [224, 225, 230, 255], np.uint8)
+    strokes = np.zeros((height, width), dtype=bool)
+    if apostrophe:
+        strokes[8:15, 15:19] = True
+        strokes[15:18, 15:17] = True
+    else:
+        for row in range(16):
+            for x in (15 + row // 2, 30 - row // 2, 30 + row // 2, 45 - row // 2):
+                strokes[18 + row, x:x + 3] = True
+    pixels[strokes] = [28, 28, 28, 255]
+    out = render(pixels, blur, 0, density=3.5, clip=(64, 64))
+    assert out[0, 0, 3] == 0, "rounded corner disappeared"
+    glyph = out[strokes]
+    label = "apostrophe" if apostrophe else "w"
+    assert glyph[:, 3].min() >= 250, f"clipped first {label} (blur={blur})"
+    assert glyph[:, :3].min() >= 220, f"dim first {label} (blur={blur})"
+
+
+def check_dark():
+    pixels = np.full((336, 420, 4), [32, 35, 38, 255], np.uint8)
+    pixels[75:124, 8:52] = [62, 65, 69, 255]
+    pixels[90:115, 29:34] = [245, 245, 245, 255]
+    for daylight in (False, True):
+        out = render(pixels, True, 12, clip=(60, 130), daylight=daylight)
+        glyph, face = map(int, out[103, [31, 15], 0])
+        assert (face - glyph if daylight else glyph - face) > 115, "dark host legends"
+
+
+def check_dark_portrait():
+    # WeType's night skin has neutral charcoal gutters and light glyphs.
+    pixels = np.full((1008, 1272, 4), [32, 32, 32, 255], np.uint8)
+    pixels[203:354, 15:123, :3] = 95
+    pixels[395:427, 95:137, :3] = 95
+    pixels[580:617, 620:652, :3] = 95
+    pixels[249:312, 65:73, :3] = 239
+    pixels[249:312, 64, :3] = 167
+    pixels[50:72, 86:102, :3] = 77
+    pixels[52:74, 1005:1030, :3] = 61
+    pixels[759:912, 453:850, :3] = 95
+    pixels[814:872, 644:651, :3] = 143
+    pixels[759:912, 1007:1258, :3] = 65
+    pixels[812:856, 1125:1132, :3] = 103
+    pixels[812:856, 1140:1147, :3] = 236
+    out = render(pixels, True, 0, density=3.5, clip=(82, 230))
+    assert out[11, 17, 3] == 0, "dark toolbar corner too square"
+    assert out[207, 65, 0] > int(out[225, 65, 0]) + 8, "dark cap lost its inner rim"
+    out = render(pixels, True, 0, density=3.5, clip=(637, 830, 1151, 840))
+    assert out[834, 649, 0] > 220, "dark microphone too dim"
+    face, muted, full = map(int, out[834, [1100, 1127, 1143], 0])
+    assert face + 40 < muted < full - 30, "muted Send should look distinct and readable"
+
+    pixels[:190, :, :3] = 32
+    pixels[8:15, 15:19, :3] = 236
+    pixels[72:184, 16:124, :3] = 95
+    pixels[96:154, 48:56, :3] = [103, 224, 148]
+    pixels[96:154, 47, :3] = [99, 159, 122]
+    for day in (False, True):
+        out = render(pixels, True, 0, density=3.5, clip=(136, 304), daylight=day)
+        assert out[11, 17, 3] >= 250, "first glyph clipped in night skin"
+        assert np.allclose(out[124, 48:56], [7, 193, 96, 255], atol=7), "night candidate"
+        assert 10 < out[124, 47, 0] < int(out[124, 32, 0]) - 5, "night green edge"
+        face, edge, ink = map(int, out[280, [60, 64, 66], 0])
+        assert (ink + 30 < edge < face - 30 if day else face + 30 < edge < ink - 30)
+
+
+def portrait_fixture():
+    # A square-cornered source key with a baked shadow and a single stroke.
+    # Two small distant swatches complete the default 26-key layout probes.
+    gap = [224, 225, 230, 255]
+    pixels = np.full((1008, 1272, 4), gap, np.uint8)
+    pixels[203:354, 15:123, :3] = 251
+    pixels[354:357, 19:120, :3] = [184, 189, 196]
+    pixels[395:427, 95:137, :3] = 251
+    pixels[580:617, 620:652, :3] = 251
+    pixels[249:312, 65:73, :3] = 28
+    pixels[249:312, 64, :3] = 141
+    return pixels
+
+
+def check_daylight():
+    pixels = portrait_fixture()
+    pixels[72:184, 16:124, :3] = 251
+    pixels[96:154, 48:56, :3] = [38, 168, 107]
+    pixels[96:154, 47, :3] = [145, 210, 179]  # half-covered edge
+    out = render(pixels, True, 0, density=3.5, clip=(136, 304), daylight=True)
+    face, ink = out[280, 50], out[280, 68]
+    assert face[:3].min() > 185 and face[3] > 100, f"dim daylight cap: {face}"
+    assert ink[:3].max() < 85 and ink[3] > 220, f"daylight legend: {ink}"
+    assert int(ink[0]) + 15 < out[280, 64, 0] < int(face[0]) - 15, "daylight letter edge"
+    tile = out[124, 32]
+    assert tile[:3].min() > 175 and tile[3] > 140, f"dim daylight tile: {tile}"
+    assert np.allclose(out[124, 48:56], [7, 193, 96, 255], atol=7), "daylight green fill"
+    assert 35 < out[124, 47, 0] < int(tile[0]) - 35, "daylight candidate edge"
+
+
+def check_portrait_cap():
+    pixels = portrait_fixture()
+    gap = pixels[0, 0]
+    out = render(pixels, True, 0, density=3.5, clip=(136, 364))
+    plate = out[360, 60]
+    assert np.allclose(out[355:357, 40:100], plate, atol=2), "host shadow leaked"
+    corner = out[212, 16:44, 0].astype(int)
+    assert corner[0] == plate[0] and corner.max() > int(plate[0]) + 40, "square corner"
+    assert np.any((corner > int(plate[0]) + 8) & (corner < corner.max() - 25)), "aliased arc"
+    face = int(out[280, 50, 0])
+    assert out[207, 60, 0] > face + 8 and out[352, 60, 0] > face + 8, "missing inner rim"
+    assert np.allclose(out[280, 60:64, 0], face, atol=3), "rim around a letter"
+    assert face + 15 < out[280, 64, 0] < int(out[280, 65, 0]) - 15, "lost stroke coverage"
+
+    # The idle toolbar alone can use the larger top corner. Keep the
+    # original first-glyph area as soon as the toolbar disappears.
+    pixels[50:72, 86:102, :3] = 252
+    pixels[52:74, 1005:1030, :3] = 252
+    idle = render(pixels, True, 0, density=3.5, clip=(50, 50))
+    assert idle[11, 17, 3] == 0, "idle corner too square"
+    pixels[50:72, 86:102] = gap
+    pixels[8:15, 15:19, :3] = 22
+    composing = render(pixels, True, 0, density=3.5, clip=(50, 50))
+    assert composing[11, 17, 3] >= 250, "corner cut into composition"
+
+    # Keep the first key's paint and gutters, but invalidate a different
+    # row. The blank area below the paint must remain blank at this size.
+    pixels[580:617, 620:652] = gap
+    pixels[236:357, 15:123] = gap
+    other = render(pixels, True, 0, density=3.5, clip=(136, 304))
+    assert np.allclose(other[260:300, 15:123], other[280, 130], atol=2), "phantom cap"
+
+
+def check_legend_edges(blur):
+    # Magnify the coverage ramp of a black letter and a pale grey icon on
+    # the same key. A separate rim around either stroke shows up as a dip.
+    pixels = np.full((336, 420, 4), [224, 225, 230, 255], np.uint8)
+    pixels[80:155, 8:133, :3] = 251
+    for y, ink in [(104, 28), (134, 179)]:
+        ramp = np.rint(np.linspace(251, ink, 17))
+        profile = np.r_[ramp, np.full(10, ink), ramp[::-1]]
+        pixels[y - 8:y + 9, 30:74, :3] = profile[:, None]
+    out = render(pixels, blur, 0, clip=(100, 150)).astype(float)
+    # Inspect the visible result, including the glass alpha over either
+    # bright or dark content. Test both directions of the key highlight.
+    alpha = out[:, :, 3] / 255
+    for background in ([0, 220] if blur else [0]):
+        value = out[:, :, :3].mean(axis=2) * alpha + background * (1 - alpha)
+        for y, label, contrast in [(104, "letter", 80), (134, "mic", 32)]:
+            for edge in (value[y, 24:52], value[y, 79:51:-1]):
+                message = f"{label}, blur={blur}, bg={background}: {edge.round().astype(int)}"
+                assert edge[-1] - edge[0] >= contrast, f"low contrast {message}"
+                assert np.diff(edge).min() >= -6, f"dark fringe {message}"
+                assert np.diff(edge).max() < 0.35 * (edge[-1] - edge[0]), f"hard edge {message}"
+
+
+def check_candidate_colour(blur):
+    pixels = np.full((336, 420, 4), [224, 225, 230, 255], np.uint8)
+    pixels[25:59, 8:83, :3] = 251
+    # Two filled strokes precomposited onto the first near-white candidate tile.
+    coverage = np.array([.25, .5, .75, 1, 1, 1, .75, .5, .25])[:, None]
+    strokes = [(24, [27, 165, 105]), (42, [7, 171, 98]), (60, [38, 168, 107])]
+    for x, green in strokes:
+        pixels[32:52, x:x + 9, :3] = np.rint(251 * (1 - coverage) + green * coverage)
+    # The same green occurs in artwork in the keyboard body, next to other hues.
+    art = np.array([[27, 165, 105], [230, 141, 35], [126, 56, 206]], np.uint8)
+    pixels[120:128, 20:44, :3] = np.repeat(art, 8, axis=0)
+    out = render(pixels, blur, 0, clip=(90, 130)).astype(int)
+    tile = out[42, 18]
+    assert tile[:3].max() < 100 and tile[3] > 210, f"candidate backing: {tile}"
+    for x, green in strokes:
+        stroke = out[42, x:x + 9]
+        assert np.allclose(stroke[3:6], [7, 193, 96, 255], atol=7), f"green fill: {green}"
+        for edge in (stroke[:4], stroke[:4:-1]):
+            assert np.all(edge[:, 0] <= tile[0] + 5), f"bright candidate halo: {green}"
+            assert np.all(np.diff(edge[:, 1]) >= -2), f"candidate fringe: {green}"
+            assert tile[1] + 10 < edge[0, 1] < edge[1, 1] < edge[2, 1], f"aliasing: {green}"
+    assert np.allclose(out[124, 24:44:8, :3], art, atol=3), "keyboard artwork recoloured"
+    # Same green in the same row, but without the selection tile.
+    pixels[25:59] = [224, 225, 230, 255]
+    pixels[32:52, 24:33, :3] = art[0]
+    toolbar = render(pixels, blur, 0, clip=(48, 60))
+    assert np.allclose(toolbar[42, 28, :3], art[0], atol=3), "toolbar logo recoloured"
+
+
+if __name__ == "__main__":
+    for blur in (False, True):
+        check_light(blur)
+        check_legend_edges(blur)
+        check_candidate_colour(blur)
+        check_composition(blur, apostrophe=False)
+        check_composition(blur, apostrophe=True)
+    check_dark()
+    check_dark_portrait()
+    check_portrait_cap()
+    check_daylight()
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, highlights, legend edges, green candidates, artwork and action colour")

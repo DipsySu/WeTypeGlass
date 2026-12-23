@@ -1,0 +1,145 @@
+#requires -Version 7.0
+# Windows: pwsh -NoProfile -File .\build.ps1
+# SDK platform 36, build-tools 36.0.0, JDK 17 or newer. No Gradle daemon required.
+[CmdletBinding()]
+param(
+    [string] $Sdk,
+    [string] $BuildTools = '36.0.0',
+    [string] $Jdk = $env:JAVA_HOME,
+    [switch] $RunTests,
+    [string] $Python = 'python.exe',
+    [switch] $Release,
+    [string] $KeyStore,
+    [string] $KeyAlias
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+function Invoke-BuildTool([string] $Program, [string[]] $Arguments) {
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE" }
+}
+
+if (!$IsWindows) { throw 'This build uses the Windows Android SDK tools.' }
+if ($Release -and (!$KeyStore -or !$KeyAlias)) {
+    throw 'Release requires -KeyStore and -KeyAlias. No development key will be used.'
+}
+if (!$Release -and ($KeyStore -or $KeyAlias)) {
+    throw 'Specify -Release to use a release key.'
+}
+if (!$Sdk) {
+    $adbCommand = Get-Command adb.exe -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    $fromAdb = if ($adbCommand) { Split-Path -Parent (Split-Path -Parent $adbCommand.Source) }
+    $Sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, $fromAdb, "$env:LOCALAPPDATA\Android\Sdk") |
+        Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'platforms\android-36\android.jar')) } |
+        Select-Object -First 1
+}
+if (!$Sdk) { throw 'Android SDK 36 missing. Pass -Sdk <path>.' }
+if (!$Jdk) { $Jdk = Split-Path (Split-Path (Get-Command javac.exe).Source) }
+$bin = Join-Path $Jdk 'bin'
+$tools = Join-Path $Sdk "build-tools\$BuildTools"
+$platform = Join-Path $Sdk 'platforms\android-36\android.jar'
+$app = Join-Path $PSScriptRoot 'app\src\main'
+$manifest = [xml](Get-Content -LiteralPath "$app\AndroidManifest.xml" -Raw -Encoding utf8)
+$version = $manifest.manifest.GetAttribute('versionName', 'http://schemas.android.com/apk/res/android')
+if ($version -notmatch '^\d+\.\d+\.\d+([.-][A-Za-z0-9.-]+)?$') { throw 'Invalid manifest versionName.' }
+$entry = (Get-Content -LiteralPath "$app\assets\xposed_init" -Raw).Trim().Replace('.', '/')
+$src = @(Get-ChildItem -LiteralPath "$app\java" -Recurse -File -Filter '*.java' | ForEach-Object { $_.FullName })
+if (!$src.Count) { throw 'Module Java source not found.' }
+foreach ($path in @("$bin\javac.exe", "$bin\java.exe", "$bin\keytool.exe", "$bin\jar.exe",
+        "$tools\aapt2.exe", "$tools\zipalign.exe", "$tools\lib\d8.jar", "$tools\lib\apksigner.jar",
+        "$tools\dexdump.exe", $platform)) {
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing build prerequisite: $path" }
+}
+
+$cache = Join-Path $PSScriptRoot '.build'
+$dist = Join-Path $PSScriptRoot 'dist'
+$work = Join-Path $cache ('compile-' + [guid]::NewGuid().ToString('N'))
+$keyDir = Join-Path $env:LOCALAPPDATA 'WeTypeGlass\signing'
+$devKey = Join-Path $keyDir 'development.p12'
+if ($Release) {
+    $key = (Resolve-Path -LiteralPath $KeyStore).Path
+    if (!(Test-Path -LiteralPath $key -PathType Leaf) -or $key -eq $devKey -or
+            $key.StartsWith("$PSScriptRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Use a separate release keystore outside this repository.'
+    }
+    $dist = Join-Path $dist 'release'
+    $apk = Join-Path $dist "WeTypeGlass-$version.apk"
+    # Let apksigner prompt locally. Never embed release passwords in a script or command line.
+    $signer = @('--ks', $key, '--ks-key-alias', $KeyAlias)
+} else {
+    $key = $devKey
+    $apk = Join-Path $dist 'WeTypeGlass.apk'
+    $signer = @('--ks', $key, '--ks-key-alias', 'wetypeglass-dev', '--ks-pass', 'pass:android')
+}
+$api = Join-Path $cache 'deps\api-82.jar'
+New-Item -ItemType Directory -Force -Path "$cache\deps", "$work\classes", "$work\dex", "$work\gen", $dist | Out-Null
+
+try {
+    if ($RunTests) {
+        $tests = Join-Path $PSScriptRoot 'tests'
+        $testClasses = New-Item -ItemType Directory -Path "$work\test-classes"
+        Invoke-BuildTool "$bin\javac.exe" @('--release', '17', '-proc:none', '-encoding', 'UTF-8',
+            '-classpath', $platform, '-d', $testClasses.FullName,
+            "$app\java\io\github\wetypeglass\EditorTone.java", "$tests\EditorToneTest.java")
+        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform",
+            'io.github.wetypeglass.EditorToneTest')
+        Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
+    }
+
+    # This JAR is only on the compiler classpath. LSPosed provides its implementation.
+    $apiHash = 'F48C635F1C7469FDEC0E00AD2EA0B7A6B2F5B55065784A35B7CA3A84615E8E25'
+    if (!(Test-Path -LiteralPath $api)) {
+        $url = 'https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar'
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$work\api.jar" -TimeoutSec 60
+        if ((Get-FileHash -LiteralPath "$work\api.jar").Hash -ne $apiHash) { throw 'Xposed 82 JAR hash mismatch.' }
+        Copy-Item -LiteralPath "$work\api.jar" -Destination $api
+    }
+    if ((Get-FileHash -LiteralPath $api).Hash -ne $apiHash) { throw "Unexpected Xposed 82 JAR at $api" }
+
+    Invoke-BuildTool "$tools\aapt2.exe" @('compile', '--dir', "$app\res", '-o', "$work\res.zip")
+    Invoke-BuildTool "$tools\aapt2.exe" @('link', '-o', "$work\module.apk", '-I', $platform,
+        '--manifest', "$app\AndroidManifest.xml", '-A', "$app\assets", '--java', "$work\gen", "$work\res.zip")
+    $src += @(Get-ChildItem -LiteralPath "$work\gen" -Recurse -File -Filter '*.java' | ForEach-Object { $_.FullName })
+    Invoke-BuildTool "$bin\javac.exe" (@('--release', '17', '-proc:none', '-encoding', 'UTF-8',
+        '-classpath', "$platform;$api", '-d', "$work\classes") + $src)
+    Invoke-BuildTool "$bin\jar.exe" @('--create', '--file', "$work\module.jar", '--no-manifest', '-C', "$work\classes", '.')
+    Invoke-BuildTool "$bin\java.exe" @('-cp', "$tools\lib\d8.jar", 'com.android.tools.r8.D8',
+        '--release', '--min-api', '33', '--lib', $platform, '--classpath', $api, '--output', "$work\dex", "$work\module.jar")
+    $types = @(& "$tools\dexdump.exe" "$work\dex\classes.dex" | Select-String 'Class descriptor')
+    if ($LASTEXITCODE -ne 0 -or !($types -match "L$entry;")) { throw 'Missing Xposed entry in DEX.' }
+    if ($types -match 'Lde/robv/android/xposed/') { throw 'Xposed API bundled by mistake.' }
+    Invoke-BuildTool "$bin\jar.exe" @('--update', '--file', "$work\module.apk",
+        '--no-compress', '-C', "$work\dex", 'classes.dex')
+    Invoke-BuildTool "$tools\zipalign.exe" @('-f', '4', "$work\module.apk", "$work\aligned.apk")
+
+    # Local debug key only. Its conventional Android debug password is not a release credential.
+    if (!$Release -and !(Test-Path -LiteralPath $key)) {
+        New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
+        Invoke-BuildTool "$bin\keytool.exe" @('-genkeypair', '-storetype', 'PKCS12', '-keystore', $key,
+            '-storepass', 'android', '-keypass', 'android', '-alias', 'wetypeglass-dev', '-keyalg', 'RSA',
+            '-keysize', '3072', '-validity', '10000', '-dname', 'CN=WeTypeGlass Local Development')
+    }
+    Invoke-BuildTool "$bin\java.exe" (@('-jar', "$tools\lib\apksigner.jar", 'sign') + $signer +
+        @('--v4-signing-enabled', 'false', '--out', "$work\signed.apk", "$work\aligned.apk"))
+    Invoke-BuildTool "$bin\java.exe" @('-jar', "$tools\lib\apksigner.jar", 'verify', '--verbose', "$work\signed.apk")
+    Invoke-BuildTool "$tools\zipalign.exe" @('-c', '4', "$work\signed.apk")
+    Copy-Item -LiteralPath "$work\signed.apk" -Destination $apk -Force
+    $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash
+    if ($Release) {
+        "$($hash.ToLowerInvariant())  $(Split-Path -Leaf $apk)" |
+            Set-Content -LiteralPath "$apk.sha256" -Encoding ascii
+    } else {
+        Write-Host 'Local development signature. For a public build use -Release.'
+    }
+    Write-Host "APK: $apk"
+    Write-Host "SHA256: $hash"
+} finally {
+    # Only the fresh work directory for this invocation may be removed.
+    $full = (Resolve-Path -LiteralPath $work).Path
+    if ((Split-Path -Parent $full) -eq (Resolve-Path -LiteralPath $cache).Path -and
+            (Split-Path -Leaf $full) -match '^compile-[0-9a-f]{32}$') {
+        Remove-Item -LiteralPath $full -Recurse -Force
+    }
+}

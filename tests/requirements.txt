@@ -1,0 +1,2 @@
+numpy==2.2.6
+skia-python==144.1

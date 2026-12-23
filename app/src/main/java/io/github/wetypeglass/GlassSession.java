@@ -1,0 +1,145 @@
+package io.github.wetypeglass;
+
+import android.content.res.Configuration;
+import android.graphics.RenderEffect;
+import android.inputmethodservice.InputMethodService;
+import android.util.Log;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+
+import java.util.function.Consumer;
+
+/** One visible keyboard. All callbacks are on the host UI thread. */
+final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.OnAttachStateChangeListener {
+    final InputMethodService service;
+    final View frame;
+    private final EditorTone tone;
+    private final WindowManager wm;
+    private final int[] pos = new int[2];
+    private final Consumer<Boolean> changed = enabled -> schedule();
+    private boolean closed, pending, listening, applied, supportsBlur, daylight;
+    private boolean blurFailed;
+    private int visibleTop = -1;
+    private int width, height, top, left, frameTop;
+    private Backdrop backdrop;
+
+    GlassSession(InputMethodService ime, View view, EditorTone hint) {
+        service = ime;
+        frame = view;
+        tone = hint;
+        wm = ime.getSystemService(WindowManager.class);
+    }
+
+    void start() {
+        frame.addOnAttachStateChangeListener(this);
+        frame.addOnLayoutChangeListener(this);
+        try {
+            if (wm != null) {
+                wm.addCrossWindowBlurEnabledListener(service.getMainExecutor(), changed);
+                listening = true;
+            }
+        } catch (Throwable e) { GlassHook.warn("blur listener unavailable", e); }
+        schedule();
+    }
+
+    void schedule() {
+        if (pending || closed || !frame.isAttachedToWindow()) return;
+        pending = frame.post(this);
+    }
+
+    boolean isClosed() { return closed; }
+
+    private void onBlurFailure() {
+        blurFailed = true;
+        schedule();
+    }
+
+    private boolean useDaylight() {
+        int mode = frame.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        // ColorOS global search floats over the wallpaper even in day mode.
+        // Compare only this identifier. Never retain the editor or the name.
+        EditorInfo editor = service.getCurrentInputEditorInfo();
+        if (editor == null || "com.heytap.quicksearchbox".equals(editor.packageName)) return false;
+        return tone.daylight(service, editor, mode == Configuration.UI_MODE_NIGHT_NO);
+    }
+
+    void insetsChanged(int value) {
+        if (value == visibleTop) return;
+        visibleTop = value;
+        schedule();
+    }
+
+    @Override public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob) {
+        schedule();
+    }
+    @Override public void onViewAttachedToWindow(View v) { schedule(); }
+    @Override public void onViewDetachedFromWindow(View v) { stop(); }
+
+    @Override public void run() {
+        pending = false;
+        if (closed) return;
+        try {
+            if (!frame.isAttachedToWindow() || !frame.isShown() || !frame.isHardwareAccelerated()
+                    || service.isFullscreenMode()) { releaseMaterial(); return; }
+            View root = frame.getRootView();
+            int w = frame.getWidth(), h = frame.getHeight();
+            frame.getLocationInWindow(pos);
+            int inset = Math.max(0, visibleTop - pos[1]);
+            int sheet = h - inset;
+            float density = frame.getResources().getDisplayMetrics().density;
+            // Never frost an entire screen, a floating mini-keyboard or a one-line strip.
+            if (w < root.getWidth() * 0.84f || sheet < 95f * density
+                    || sheet > root.getHeight() * 0.81f
+                    || pos[1] + h < root.getHeight() * 0.78f) {
+                releaseMaterial();
+                return;
+            }
+            boolean enabled = false;
+            try { enabled = !blurFailed && listening && wm.isCrossWindowBlurEnabled(); }
+            catch (Throwable ignored) { /* solid fallback */ }
+            boolean light = useDaylight();
+            if (applied && width == w && height == h && top == inset && supportsBlur == enabled
+                    && daylight == light
+                    && left == frame.getLeft() && frameTop == frame.getTop()) return;
+            releaseMaterial();
+            width = w; height = h; top = inset; left = frame.getLeft(); frameTop = frame.getTop();
+            supportsBlur = enabled;
+            daylight = light;
+            // Pinyin starts close to both top corners, outside the key grid.
+            // Give the compositor and the material the same small safe radius.
+            float radius = Math.min(8f * density, Math.min(w * 0.022f, sheet * 0.11f));
+            if (enabled) {
+                backdrop = Backdrop.attach(frame, inset, radius, Math.min(120, Math.round(23f*density)),
+                        this::onBlurFailure);
+            }
+            RenderEffect effect = GlassMaterial.create(w,h,inset,radius,backdrop != null,daylight);
+            frame.setRenderEffect(effect);
+            applied = true;
+            Log.i(GlassHook.TAG, "glass " + w + "x" + sheet + " inset=" + inset
+                    + (backdrop != null ? " system blur" : " solid fallback"));
+        } catch (Throwable e) {
+            GlassHook.warn("render disabled", e);
+            stop();
+        }
+    }
+
+    private void releaseMaterial() {
+        if (applied) {
+            applied = false;
+            try { frame.setRenderEffect(null); } catch (Throwable ignored) {}
+        }
+        if (backdrop != null) { backdrop.remove(); backdrop = null; }
+    }
+
+    void stop() {
+        if (closed) return;
+        closed = true;
+        frame.removeCallbacks(this);
+        frame.removeOnAttachStateChangeListener(this);
+        frame.removeOnLayoutChangeListener(this);
+        try { if (listening) wm.removeCrossWindowBlurEnabledListener(changed); }
+        catch (Throwable ignored) {}
+        releaseMaterial();
+    }
+}
