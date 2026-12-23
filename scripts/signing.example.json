@@ -1,0 +1,6 @@
+{
+  "keystoreRef": "op://Personal/WeTypeGlass Android/release.p12",
+  "passwordRef": "op://Personal/WeTypeGlass Android/password",
+  "keyAlias": "wetypeglass",
+  "certificateSha256": ""
+}

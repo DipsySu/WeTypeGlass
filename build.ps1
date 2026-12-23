@@ -9,6 +9,8 @@ param(
     [switch] $RunTests,
     [string] $Python = 'python.exe',
     [switch] $Release,
+    [switch] $OnePassword,
+    [string] $SigningConfig,
     [string] $KeyStore,
     [string] $KeyAlias
 )
@@ -21,7 +23,11 @@ function Invoke-BuildTool([string] $Program, [string[]] $Arguments) {
 }
 
 if (!$IsWindows) { throw 'This build uses the Windows Android SDK tools.' }
-if ($Release -and (!$KeyStore -or !$KeyAlias)) {
+if ($OnePassword -and (!$Release -or $KeyStore -or $KeyAlias)) {
+    throw 'Use -Release -OnePassword without -KeyStore or -KeyAlias.'
+}
+if ($SigningConfig -and !$OnePassword) { throw '-SigningConfig requires -OnePassword.' }
+if ($Release -and !$OnePassword -and (!$KeyStore -or !$KeyAlias)) {
     throw 'Release requires -KeyStore and -KeyAlias. No development key will be used.'
 }
 if (!$Release -and ($KeyStore -or $KeyAlias)) {
@@ -59,15 +65,21 @@ $work = Join-Path $cache ('compile-' + [guid]::NewGuid().ToString('N'))
 $keyDir = Join-Path $env:LOCALAPPDATA 'WeTypeGlass\signing'
 $devKey = Join-Path $keyDir 'development.p12'
 if ($Release) {
-    $key = (Resolve-Path -LiteralPath $KeyStore).Path
-    if (!(Test-Path -LiteralPath $key -PathType Leaf) -or $key -eq $devKey -or
-            $key.StartsWith("$PSScriptRoot\", [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Use a separate release keystore outside this repository.'
-    }
     $dist = Join-Path $dist 'release'
     $apk = Join-Path $dist "WeTypeGlass-$version.apk"
-    # Let apksigner prompt locally. Never embed release passwords in a script or command line.
-    $signer = @('--ks', $key, '--ks-key-alias', $KeyAlias)
+    if ($OnePassword) {
+        . "$PSScriptRoot\scripts\signing.ps1"
+        if (!$SigningConfig) { $SigningConfig = Join-Path $keyDir 'signing.local.json' }
+        $vaultConfig = Read-SigningReferences -Path $SigningConfig
+        $op = Find-OnePasswordCli
+    } else {
+        $key = (Resolve-Path -LiteralPath $KeyStore).Path
+        if (!(Test-Path -LiteralPath $key -PathType Leaf) -or $key -eq $devKey -or
+                $key.StartsWith("$PSScriptRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Use a separate release keystore outside this repository.'
+        }
+        $signer = @('--ks', $key, '--ks-key-alias', $KeyAlias)
+    }
 } else {
     $key = $devKey
     $apk = Join-Path $dist 'WeTypeGlass.apk'
@@ -121,8 +133,12 @@ try {
             '-storepass', 'android', '-keypass', 'android', '-alias', 'wetypeglass-dev', '-keyalg', 'RSA',
             '-keysize', '3072', '-validity', '10000', '-dname', 'CN=WeTypeGlass Local Development')
     }
-    Invoke-BuildTool "$bin\java.exe" (@('-jar', "$tools\lib\apksigner.jar", 'sign') + $signer +
-        @('--v4-signing-enabled', 'false', '--out', "$work\signed.apk", "$work\aligned.apk"))
+    if ($OnePassword) {
+        Invoke-VaultSigning -Config $vaultConfig -Op $op -Java "$bin\java.exe" -Jar "$tools\lib\apksigner.jar" -Work $work
+    } else {
+        Invoke-BuildTool "$bin\java.exe" (@('-jar', "$tools\lib\apksigner.jar", 'sign') + $signer +
+            @('--v4-signing-enabled', 'false', '--out', "$work\signed.apk", "$work\aligned.apk"))
+    }
     Invoke-BuildTool "$bin\java.exe" @('-jar', "$tools\lib\apksigner.jar", 'verify', '--verbose', "$work\signed.apk")
     Invoke-BuildTool "$tools\zipalign.exe" @('-c', '4', "$work\signed.apk")
     Copy-Item -LiteralPath "$work\signed.apk" -Destination $apk -Force

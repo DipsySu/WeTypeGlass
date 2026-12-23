@@ -9,6 +9,8 @@ __pycache__/
 .env.*
 local.properties
 keystore.properties
+signing.local.json
+*.op.env
 *.apk
 *.zip
 *.idsig
