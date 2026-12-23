@@ -12,7 +12,10 @@ param(
     [switch] $OnePassword,
     [string] $SigningConfig,
     [string] $KeyStore,
-    [string] $KeyAlias
+    [string] $KeyAlias,
+    # Name of an environment variable holding the keystore password, for
+    # unattended builds. The password itself is never a parameter.
+    [string] $KeyStorePasswordEnv
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -32,6 +35,13 @@ if ($Release -and !$OnePassword -and (!$KeyStore -or !$KeyAlias)) {
 }
 if (!$Release -and ($KeyStore -or $KeyAlias)) {
     throw 'Specify -Release to use a release key.'
+}
+if ($KeyStorePasswordEnv) {
+    if (!$KeyStore) { throw '-KeyStorePasswordEnv requires -Release -KeyStore.' }
+    if ($KeyStorePasswordEnv -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$' -or
+            ![Environment]::GetEnvironmentVariable($KeyStorePasswordEnv)) {
+        throw '-KeyStorePasswordEnv must name a non-empty environment variable.'
+    }
 }
 if (!$Sdk) {
     $adbCommand = Get-Command adb.exe -CommandType Application -ErrorAction SilentlyContinue |
@@ -92,6 +102,9 @@ if ($Release) {
             throw 'Use a separate release keystore outside this repository.'
         }
         $signer = @('--ks', $key, '--ks-key-alias', $KeyAlias)
+        # Without this apksigner prompts on the terminal. It tries the
+        # keystore password for the key as well.
+        if ($KeyStorePasswordEnv) { $signer += @('--ks-pass', "env:$KeyStorePasswordEnv") }
     }
 } else {
     $key = $devKey
