@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.wetypeglass"
-    android:versionCode="7"
-    android:versionName="1.5.0">
+    android:versionCode="8"
+    android:versionName="2.0.0">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
+    <queries>
+        <package android:name="com.tencent.wetype" />
+    </queries>
     <application
         android:allowBackup="false"
         android:hasCode="true"
@@ -14,5 +17,18 @@
         <meta-data android:name="xposedminversion" android:value="82" />
         <meta-data android:name="xposeddescription" android:value="@string/xposed_description" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+        <activity android:name=".SettingsActivity" android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".StyleProvider" android:authorities="io.github.wetypeglass.style"
+            android:exported="false">
+            <grant-uri-permission android:path="/theme" />
+        </provider>
     </application>
 </manifest>

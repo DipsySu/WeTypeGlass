@@ -8,12 +8,24 @@ final class GlassMaterial {
     private GlassMaterial() {}
 
     static RenderEffect create(int width, int height, int top, float radius, boolean blur, boolean light) {
+        return create(width, height, top, radius, blur, light, GlassStyle.DEFAULT);
+    }
+
+    static RenderEffect create(int width, int height, int top, float radius, boolean blur,
+                               boolean light, GlassStyle style) {
         RuntimeShader shader = new RuntimeShader(SOURCE);
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
         shader.setFloatUniform("corner", radius);
         shader.setFloatUniform("frost", blur ? 1f : 0f);
         shader.setFloatUniform("daylight", light ? 1f : 0f);
+        // Unit multipliers preserve the 1.5 material at the default slider positions.
+        shader.setFloatUniform("transmission", style.transmission());
+        shader.setFloatUniform("shine", style.shine / 50f);
+        // keyBox is measured in design pixels at 3.5 px/dp, including in the preview.
+        shader.setFloatUniform("keyRadius", style.roundness * 3.5f);
+        shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,
+                ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 
@@ -27,6 +39,10 @@ final class GlassMaterial {
         uniform float corner;
         uniform float frost;
         uniform float daylight;
+        uniform float transmission;
+        uniform float shine;
+        uniform float keyRadius;
+        uniform float3 accentRgb;
 
         float luma(float3 c) {
             return dot(c, float3(0.25, 0.65, 0.10));
@@ -139,7 +155,8 @@ final class GlassMaterial {
             if (daylight > 0.5 && depth < 1.0) {
                 // A short contact shadow stays inside the adjacent half-gap.
                 float falloff = smoothstep(-8.0,0.5,depth);
-                float shadow = falloff*(0.012+0.021*smoothstep(-0.65,0.85,d.y/halfSize.y));
+                float shadow = falloff*(0.012+0.021*smoothstep(-0.65,0.85,d.y/halfSize.y))
+                             * (0.55 + 0.45*shine);
                 plate = mix(plate,float4(0.14,0.17,0.21,1.0),shadow);
             }
             if (depth*s < -0.85) return plate;
@@ -149,9 +166,9 @@ final class GlassMaterial {
             float lower = smoothstep(0.52,1.0,height);
             float rim = 1.0-smoothstep(1.55,3.55,depth);
             float shoulder = 1.0-smoothstep(0.0,14.0,depth);
-            float reflectance = 0.142 + 0.006*(1.0-height*height)
-                              + 0.018*lower + shoulder*(0.009+0.019*lower)
-                              + rim*(0.020 + normalY*normalY*(0.045+0.012*lower));
+            float bevel = 0.018*lower + shoulder*(0.009+0.019*lower)
+                        + rim*(0.020 + normalY*normalY*(0.045+0.012*lower));
+            float reflectance = 0.142 + 0.006*(1.0-height*height) + shine*bevel;
             float4 glass = mix(plate,float4(1.0),reflectance);
             float paper = luma(paint);
             if (daylight > 0.5) {
@@ -160,8 +177,16 @@ final class GlassMaterial {
                 float4 surface = white ? float4(1.0)
                                     : float4(0.744,0.766,0.786,1.0);
                 glass = mix(plate,surface,white ? 0.885 : 0.805);
-                glass = mix(glass,float4(1.0),0.103*rim+0.025*shoulder);
+                // White key faces have little headroom. Add contrast just
+                // inside the bevel for reflections above the default level.
+                float shade = 0.052*max(shine-1.0,0.0)*shoulder*(1.0-rim);
+                glass.rgb *= 1.0-shade;
+                glass = mix(glass,float4(1.0),shine*(0.103*rim+0.025*shoulder));
             }
+            // A tighter radius reveals the host key's old corner. It holds
+            // gutter/shadow paint, not ink, so extend the key surface there.
+            if (!tool && radius < 20.0 && min(halfSize.x-abs(d.x),halfSize.y-abs(d.y)) < 10.0
+                    && max(halfSize.x-abs(d.x),halfSize.y-abs(d.y)) < 19.0) c = paint;
             float ink;
             if (tool && greenLevel(c) > 0.002) {
                 // Recover the logo's edge independently of the toolbar fill.
@@ -171,7 +196,7 @@ final class GlassMaterial {
                 // White lettering antialiased onto the action key.
                 ink = 1.0-clamp((c.g-c.r)/max(paint.g-paint.r,0.01),0.0,1.0);
                 float3 blue = mix(float3(0.262,0.540,0.970),float3(0.0,0.516,1.0),daylight);
-                glass = mix(float4(blue,1.0),float4(1.0),max(ink,0.044*rim));
+                glass = mix(float4(blue,1.0),float4(1.0),max(ink,shine*0.044*rim));
             } else {
                 float lum = luma(c);
                 if (paper < 0.48) {
@@ -228,13 +253,13 @@ final class GlassMaterial {
             // One continuous compositing pass for the fill and all edges of
             // the glyph. Premultiplication keeps antialiasing on glass clean.
             float t = clamp((q.y/row-0.33)/0.60,0.0,1.0);
-            float opacity = mix(1.0,0.915,frost);
+            float opacity = 1.0 - 0.085*frost*transmission;
             float3 charcoal = mix(float3(0.198,0.219,0.251),
                                   float3(0.170,0.186,0.213),t);
             charcoal = mix(charcoal,float3(1.0),daylight);
             float4 backing = float4(charcoal*opacity,opacity);
             float coverage = tint ? clamp((excess-0.005)/mix(0.485,0.46,night),0.0,1.0) : 0.0;
-            float4 accent = float4(0.02745,0.75686,0.37647,1.0);
+            float4 accent = float4(accentRgb,1.0);
             return mix(sheet,mix(backing,accent,coverage),tint ? 1.0 : chip);
         }
         half4 main(float2 p) {
@@ -270,12 +295,11 @@ final class GlassMaterial {
                                   smoothstep(0.02,0.93,uv.x));
             fallback += float3(0.035,0.036,0.005)*uv.y*(1.0-uv.x);
             float3 sheet = mix(fallback,float3(0.060,0.062,0.064),frost);
-            float alpha = mix(1.0,0.565,frost);
             float3 pearl = mix(float3(0.886,0.895,0.908),float3(0.849,0.860,0.877),frost);
             sheet = mix(sheet,pearl,day);
-            alpha = mix(alpha,mix(1.0,0.74,frost),day);
+            float alpha = 1.0 - mix(0.435,0.26,day)*frost*transmission;
             float ring = smoothstep(-4.0*scale,-1.0*scale,dist);
-            float4 plate = mix(float4(sheet*alpha,alpha),float4(1.0),0.085*ring);
+            float4 plate = mix(float4(sheet*alpha,alpha),float4(1.0),0.085*ring*shine);
             if (panel > 0.5 && u.y >= 196.0) {
                 float4 box = keyBox(u,panel);
                 float sampleY = box.y-box.w+14.0;
@@ -286,7 +310,7 @@ final class GlassMaterial {
                           || greenLevel(paint) > 0.25;
                 if (plain && gap(swatch(box.x-box.z-9.0,box.y,scale))
                           && gap(swatch(box.x+box.z+9.0,box.y,scale))) {
-                    return half4(lens(u-box.xy,box.zw,28.0,scale,c,paint,false,plate)*cover);
+                    return half4(lens(u-box.xy,box.zw,keyRadius,scale,c,paint,false,plate)*cover);
                 }
             }
             if (toolbar) {
@@ -323,12 +347,14 @@ final class GlassMaterial {
             float2 d = float2(1.65, 2.3) * scale;
             float upper = nearby(p - d, base, night);
             float lower = nearby(p + d, base, night);
-            float glass = face*(0.148 + 0.072*(1.0-upper) + 0.082*(1.0-lower));
+            float edgeGlow = 0.072*(1.0-upper) + 0.082*(1.0-lower);
+            float glass = face*(0.148 + shine*edgeGlow);
             float3 rgb = mix(plate.rgb,float3(1.0),glass);
             alpha = mix(plate.a,1.0,glass);
             if (day > 0.0) {
                 float modifier = smoothstep(0.025,0.048,chroma)*(1.0-smoothstep(0.75,0.84,lum));
                 float3 pearlKey = mix(float3(1.0),float3(0.744,0.766,0.786),modifier);
+                pearlKey = clamp(pearlKey+(shine-1.0)*edgeGlow,0.0,1.0);
                 rgb = mix(rgb,mix(plate.rgb,pearlKey,0.87*face),day);
                 alpha = mix(alpha,mix(plate.a,1.0,0.87*face),day);
             }

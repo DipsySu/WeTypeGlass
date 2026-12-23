@@ -25,6 +25,7 @@ py -3.10 -m venv .venv
 ```
 
 - `EditorToneTest.java` 使用本机 JVM 测试文字透明度、色差、亮度阈值及回退判断。
+- `GlassStyleTest.java` 验证默认值、越界处理和固定深色模式的透光范围。
 - `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键和无模糊回退。无需手机或个人截图。
 - 在真机上分别打开桌面搜索和设置搜索，检查大圆角与键面。在空白测试框输入拼音，检查左侧首字母、候选、数字面板和禁用模块后的恢复效果。无需提交查询。
 
@@ -40,17 +41,19 @@ py -3.10 -m venv .venv
 | `EditorTone.java` | 在符合条件的输入框上请求一次文字样式，按正文颜色估计配色 |
 | `GlassMaterial.java` | RuntimeShader 和 AGSL，负责玻璃、键帽、图标和候选词 |
 | `Backdrop.java` | 有限区域的背景模糊与失败回退 |
+| `SettingsActivity.java`、`KeyboardPreview.java` | LSPosed 设置入口、手绘样例、实时预览和恢复默认 |
+| `GlassStyle.java`、`StyleProvider.java`、`StyleReader.java` | 六项外观参数、定向只读授权、输入法异步读取 |
 
 调整布局时，先核对 `portrait` 和 `keyBox` 的匹配条件，再补合成样本。保留未匹配布局的回退路径。背景模糊使用系统内部接口，机型差异可能影响效果。
 
 ## 分享与发布
 
-**小范围试用**　将开发签名 APK、版本和校验值一起交给试用者。说明作用域及实测机型。只安装 APK 即可，接收者无需源码或签名文件。
+**分享试用**　优先分发正式签名的 APK，并提供版本、校验值、作用域及实测机型。接收者无需源码或签名文件。
 
 **长期公开分发**　建议在第一份公开 APK 发布前确定专用签名，备份并长期保管。开发签名与独立发布签名不同，已经安装开发版的用户切换时通常需要先卸载旧模块，再安装新版并重新启用。不要卸载微信输入法。
 
 1. 更新清单中的 `versionCode` 和 `versionName`，同步入口日志中的版本、README 和版本记录。
-2. 选择已保存在仓库外的专用 keystore。把下方路径和别名替换为自己的值。签名密码由 apksigner 在终端提示输入。
+2. 已完成 [1Password 正式签名配置](SIGNING.md) 时运行 `.\build.ps1 -Release -OnePassword`，也可加上 `-RunTests` 和 `-Python`。使用本地密钥库时，按下方示例指定仓库外的路径和别名，签名密码由 apksigner 在终端提示输入。
 
 ```powershell
 .\build.ps1 -RunTests -Python .\.venv\Scripts\python.exe -Release `

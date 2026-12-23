@@ -94,9 +94,11 @@ try {
         $testClasses = New-Item -ItemType Directory -Path "$work\test-classes"
         Invoke-BuildTool "$bin\javac.exe" @('--release', '17', '-proc:none', '-encoding', 'UTF-8',
             '-classpath', $platform, '-d', $testClasses.FullName,
-            "$app\java\io\github\wetypeglass\EditorTone.java", "$tests\EditorToneTest.java")
+            "$app\java\io\github\wetypeglass\EditorTone.java", "$tests\EditorToneTest.java",
+            "$app\java\io\github\wetypeglass\GlassStyle.java", "$tests\GlassStyleTest.java")
         Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform",
             'io.github.wetypeglass.EditorToneTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStyleTest')
         Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
     }
 

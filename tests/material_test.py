@@ -30,7 +30,8 @@ def corner_radius(width, sheet, density):
     return min(dp * density, width * width_fraction, sheet * height_fraction)
 
 
-def render(original, blur, inset, density=1.0, clip=None, daylight=False):
+def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
+           transparency=44, roundness=8, shine=50, accent=0xFF07C160):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -40,6 +41,10 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False):
     builder.setUniform("origin", float(inset))
     builder.setUniform("frost", float(blur))
     builder.setUniform("daylight", float(daylight))
+    builder.setUniform("transmission", transparency / 44)
+    builder.setUniform("keyRadius", roundness * 3.5)
+    builder.setUniform("shine", shine / 50)
+    builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorTRANSPARENT)
@@ -182,6 +187,51 @@ def check_daylight():
     assert 35 < out[124, 47, 0] < int(tile[0]) - 35, "daylight candidate edge"
 
 
+def check_style_controls():
+    pixels = portrait_fixture()
+    pixels[72:184, 16:124, :3] = 251
+    pixels[96:154, 48:56, :3] = [38, 168, 107]
+    pixels[96:154, 47, :3] = [145, 210, 179]
+    # The upper corner of a squared-off key exposes a little original gutter.
+    pixels[206:211, 17:25, :3] = [184, 189, 196]
+    for day in (False, True):
+        def sample(rect=(74, 284), **controls):
+            # Keep full-size shader coordinates, but shade just the tested
+            # rectangle and copy only the top-left probes for comparisons.
+            return render(pixels, True, 0, density=3.5, clip=rect,
+                          daylight=day, **controls)[:284, :74].astype(int)
+
+        base = sample()
+        opaque = sample((30, 55, 71, 281), transparency=0)
+        clear = sample((30, 55, 71, 281), transparency=80)
+        assert opaque[60, 40, 3] == opaque[124, 32, 3] == 255, "unexpected transmission"
+        assert abs(base[60, 40, 3] - (189 if day else 144)) <= 1, "changed default glass"
+        assert clear[60, 40, 3] < base[60, 40, 3] - 30, "transmission control"
+        assert np.allclose(opaque[280, 68], clear[280, 68], atol=3), "translucent legend"
+        fallback = render(pixels, False, 0, density=3.5, clip=(30, 55, 44, 127),
+                          daylight=day, transparency=80)
+        assert fallback[60, 40, 3] == fallback[124, 32, 3] == 255, "blur unavailable"
+
+        tight, rounder = sample(roundness=3), sample(roundness=14)
+        assert tight[210, 21, 0] > base[210, 21, 0] + 10, "minimum key radius"
+        assert base[216, 27, 0] > rounder[216, 27, 0] + 10, "maximum key radius"
+        assert np.array_equal(tight[:190], rounder[:190]), "key radius changed header"
+        assert np.array_equal(tight[280, 68], rounder[280, 68]), "radius changed legend"
+
+        matte = sample((48, 205, 63, 281), shine=0)
+        gloss = sample((48, 205, 63, 281), shine=100)
+        assert np.array_equal(matte[280, 50], gloss[280, 50]), "shine changed key centre"
+        if day:
+            assert gloss[210, 60, 0] < matte[210, 60, 0] - 4, "light bevel contrast"
+        else:
+            assert matte[207, 60, 0] < base[207, 60, 0] < gloss[207, 60, 0], "rim strength"
+
+        custom = sample((30, 120, 70, 281), accent=0xFF4589FF)
+        assert np.allclose(custom[124, 50], [69, 137, 255, 255], atol=2), "custom colour"
+        assert min(custom[124, 32, 0], 69) < custom[124, 47, 0] < max(custom[124, 32, 0], 69)
+        assert np.array_equal(custom[190:281, 30:70], base[190:281, 30:70]), "accent recoloured keycaps"
+
+
 def check_portrait_cap():
     pixels = portrait_fixture()
     gap = pixels[0, 0]
@@ -278,4 +328,5 @@ if __name__ == "__main__":
     check_dark_portrait()
     check_portrait_cap()
     check_daylight()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, highlights, legend edges, green candidates, artwork and action colour")
+    check_style_controls()
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, highlights, legend edges, green candidates, artwork and action colour")

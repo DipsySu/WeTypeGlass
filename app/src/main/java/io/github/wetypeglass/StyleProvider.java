@@ -1,0 +1,57 @@
+package io.github.wetypeglass;
+
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+
+/** Private preferences. Only the granted read URI exposes six bounded theme values. */
+public final class StyleProvider extends ContentProvider {
+    static final Uri URI = Uri.parse("content://io.github.wetypeglass.style/theme");
+    static final String TARGET = "com.tencent.wetype";
+    private static final String FILE = "theme-v2";
+    private static final String[] KEYS = {"mode","transparency","blur","roundness","shine","accent"};
+
+    static boolean grant(Context context) {
+        try {
+            context.grantUriPermission(TARGET, URI, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            return true;
+        } catch (RuntimeException ignored) { return false; }
+    }
+
+    static GlassStyle read(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        GlassStyle d = GlassStyle.DEFAULT;
+        return new GlassStyle(prefs.getInt(KEYS[0],d.mode),prefs.getInt(KEYS[1],d.transparency),
+                prefs.getInt(KEYS[2],d.blur),prefs.getInt(KEYS[3],d.roundness),
+                prefs.getInt(KEYS[4],d.shine),prefs.getInt(KEYS[5],d.accent));
+    }
+
+    static void save(Context context, GlassStyle style) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+                .putInt(KEYS[0],style.mode).putInt(KEYS[1],style.transparency)
+                .putInt(KEYS[2],style.blur).putInt(KEYS[3],style.roundness)
+                .putInt(KEYS[4],style.shine).putInt(KEYS[5],style.accent).apply();
+        context.getContentResolver().notifyChange(URI,null,0);
+    }
+
+    @Override public boolean onCreate() { return true; }
+
+    @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String order) {
+        if (!URI.equals(uri) || !TARGET.equals(getCallingPackage())) throw new SecurityException();
+        GlassStyle s = read(getContext());
+        MatrixCursor row = new MatrixCursor(KEYS,1);
+        row.addRow(new Object[]{s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent});
+        return row;
+    }
+
+    @Override public String getType(Uri uri) { return null; }
+    @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
+    @Override public int update(Uri uri,ContentValues v,String s,String[] args) { throw new UnsupportedOperationException(); }
+    @Override public int delete(Uri uri,String s,String[] args) { throw new UnsupportedOperationException(); }
+}

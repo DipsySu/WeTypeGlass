@@ -15,6 +15,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     final InputMethodService service;
     final View frame;
     private final EditorTone tone;
+    private final StyleReader styles;
+    private GlassStyle appliedStyle;
     private final WindowManager wm;
     private final int[] pos = new int[2];
     private final Consumer<Boolean> changed = enabled -> schedule();
@@ -28,10 +30,12 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         service = ime;
         frame = view;
         tone = hint;
+        styles = new StyleReader(ime, style -> schedule());
         wm = ime.getSystemService(WindowManager.class);
     }
 
     void start() {
+        styles.load();
         frame.addOnAttachStateChangeListener(this);
         frame.addOnLayoutChangeListener(this);
         try {
@@ -55,7 +59,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         schedule();
     }
 
-    private boolean useDaylight() {
+    private boolean useDaylight(GlassStyle style) {
+        if (style.mode != GlassStyle.AUTO) return style.mode == GlassStyle.LIGHT;
         int mode = frame.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         // ColorOS global search floats over the wallpaper even in day mode.
         // Compare only this identifier. Never retain the editor or the name.
@@ -98,26 +103,29 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             boolean enabled = false;
             try { enabled = !blurFailed && listening && wm.isCrossWindowBlurEnabled(); }
             catch (Throwable ignored) { /* solid fallback */ }
-            boolean light = useDaylight();
+            GlassStyle style = styles.value();
+            boolean light = useDaylight(style);
             if (applied && width == w && height == h && top == inset && supportsBlur == enabled
-                    && daylight == light
+                    && daylight == light && style.equals(appliedStyle)
                     && left == frame.getLeft() && frameTop == frame.getTop()) return;
             releaseMaterial();
             width = w; height = h; top = inset; left = frame.getLeft(); frameTop = frame.getTop();
             supportsBlur = enabled;
             daylight = light;
+            appliedStyle = style;
             // Pinyin starts close to both top corners, outside the key grid.
             // Give the compositor and the material the same small safe radius.
             float radius = Math.min(8f * density, Math.min(w * 0.022f, sheet * 0.11f));
-            if (enabled) {
-                backdrop = Backdrop.attach(frame, inset, radius, Math.min(120, Math.round(23f*density)),
+            if (enabled && style.blur > 0 && style.transparency > 0) {
+                backdrop = Backdrop.attach(frame, inset, radius, Math.min(120, Math.round(style.blur*density)),
                         this::onBlurFailure);
             }
-            RenderEffect effect = GlassMaterial.create(w,h,inset,radius,backdrop != null,daylight);
+            boolean transmit = enabled && (style.blur == 0 || backdrop != null);
+            RenderEffect effect = GlassMaterial.create(w,h,inset,radius,transmit,daylight,style);
             frame.setRenderEffect(effect);
             applied = true;
             Log.i(GlassHook.TAG, "glass " + w + "x" + sheet + " inset=" + inset
-                    + (backdrop != null ? " system blur" : " solid fallback"));
+                    + (backdrop != null ? " system blur" : transmit ? " transparent" : " solid"));
         } catch (Throwable e) {
             GlassHook.warn("render disabled", e);
             stop();
@@ -135,6 +143,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     void stop() {
         if (closed) return;
         closed = true;
+        styles.stop();
         frame.removeCallbacks(this);
         frame.removeOnAttachStateChangeListener(this);
         frame.removeOnLayoutChangeListener(this);
