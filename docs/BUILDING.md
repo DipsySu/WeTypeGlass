@@ -1,0 +1,70 @@
+# 构建、测试与发布
+
+## 本地开发
+
+使用 Windows、PowerShell 7、JDK 17 或更新版本、Android SDK Platform 36 和 Build Tools 36.0.0。构建脚本直接调用 Android SDK 工具，无需 Gradle。
+
+在项目根目录运行以下命令。
+
+```powershell
+pwsh -NoProfile -File .\build.ps1
+```
+
+可用 `-Sdk`、`-BuildTools`、`-Jdk` 指定其他安装位置或工具版本。SDK 依次从参数、`ANDROID_HOME`、`ANDROID_SDK_ROOT`、PATH 中的 adb 和当前用户默认 SDK 目录查找。JDK 可通过 `JAVA_HOME` 或 PATH 中的 javac 提供。
+
+首次构建会下载并校验 Xposed API 82，缓存在 `.build/deps/`，只用于编译。构建脚本校验入口类和 APK 签名，并检查对齐。默认产物为 `dist/WeTypeGlass.apk`，使用本机 `%LOCALAPPDATA%\WeTypeGlass\signing\development.p12` 开发签名。保留本机已有签名可继续覆盖开发版。
+
+## 运行测试
+
+在安装了 Python 3.10 的机器上，可用以下方式创建独立环境并运行 Java 与着色测试。
+
+```powershell
+py -3.10 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r .\tests\requirements.txt
+.\build.ps1 -RunTests -Python .\.venv\Scripts\python.exe
+```
+
+- `EditorToneTest.java` 使用本机 JVM 测试文字透明度、色差、亮度阈值及回退判断。
+- `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键和无模糊回退。无需手机或个人截图。
+- 在真机上分别打开桌面搜索和设置搜索，检查大圆角与键面。在空白测试框输入拼音，检查左侧首字母、候选、数字面板和禁用模块后的恢复效果。无需提交查询。
+
+## 代码结构
+
+源码位于 [app/src/main](../app/src/main)。模块包名为 `io.github.wetypeglass`。运行范围限定为微信输入法的 `com.tencent.wetype:hld` 进程和 `WxHldService`。
+
+| 文件 | 职责 |
+| --- | --- |
+| `AndroidManifest.xml`、`assets/xposed_init`、`res/values/strings.xml` | 版本、模块入口、名称与推荐作用域 |
+| `GlassHook.java` | 窗口生命周期、键盘可见范围与样式回调 |
+| `GlassSession.java` | 视图绑定、布局检查、配置刷新与释放 |
+| `EditorTone.java` | 在符合条件的输入框上请求一次文字样式，按正文颜色估计配色 |
+| `GlassMaterial.java` | RuntimeShader 和 AGSL，负责玻璃、键帽、图标和候选词 |
+| `Backdrop.java` | 有限区域的背景模糊与失败回退 |
+
+调整布局时，先核对 `portrait` 和 `keyBox` 的匹配条件，再补合成样本。保留未匹配布局的回退路径。背景模糊使用系统内部接口，机型差异可能影响效果。
+
+## 分享与发布
+
+**小范围试用**　将开发签名 APK、版本和校验值一起交给试用者。说明作用域及实测机型。只安装 APK 即可，接收者无需源码或签名文件。
+
+**长期公开分发**　建议在第一份公开 APK 发布前确定专用签名，备份并长期保管。开发签名与独立发布签名不同，已经安装开发版的用户切换时通常需要先卸载旧模块，再安装新版并重新启用。不要卸载微信输入法。
+
+1. 更新清单中的 `versionCode` 和 `versionName`，同步入口日志中的版本、README 和版本记录。
+2. 选择已保存在仓库外的专用 keystore。把下方路径和别名替换为自己的值。签名密码由 apksigner 在终端提示输入。
+
+```powershell
+.\build.ps1 -RunTests -Python .\.venv\Scripts\python.exe -Release `
+    -KeyStore "$HOME\signing\wetypeglass-release.p12" -KeyAlias wetypeglass
+```
+
+3. 检查 `dist/release/` 中的版本化 APK 与同名 `.sha256`。发布模式缺少密钥参数时会停止。签名文件、密码、开发缓存和整个 dist 目录都应留在本地。
+4. 需要提供源码时，确认 Git 工作区干净，再导出已提交的文件。以下命令在本地 Git 仓库中运行。
+
+```powershell
+git status --short
+git archive --format=zip --prefix=WeTypeGlass/ --output=dist/WeTypeGlass-source.zip HEAD
+```
+
+## 接口参考
+
+[Android 文字样式过滤](https://developer.android.com/reference/android/view/inputmethod/InputConnection#CURSOR_UPDATE_FILTER_TEXT_APPEARANCE) · [正文颜色](https://developer.android.com/reference/android/view/inputmethod/TextAppearanceInfo#getTextColor()) · [AGSL](https://developer.android.com/develop/ui/views/graphics/agsl/agsl-quick-reference) · [跨窗口模糊](https://source.android.com/docs/core/display/window-blurs)
