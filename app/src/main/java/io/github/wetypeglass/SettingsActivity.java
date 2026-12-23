@@ -151,8 +151,9 @@ public final class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         boolean granted = StyleProvider.grant(this);
-        status.setText(granted ? "自动保存 · 重新调出微信输入法即可查看效果"
-                : "已保存到本机，请确认已安装微信输入法后重新打开此页");
+        status.setText(!granted ? "已保存到本机，请确认已安装微信输入法后重新打开此页"
+                : StyleProvider.linked(this) ? "自动保存 · 重新调出微信输入法即可查看效果"
+                : "自动保存 · 微信输入法尚未读取过设置\n请先重载输入法，再回到此页，然后调出键盘");
     }
 
     private void addControl(LinearLayout container, int i) {

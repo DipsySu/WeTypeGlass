@@ -48,8 +48,12 @@ final class StyleReader {
             MAIN.post(() -> {
                 if (closed) return;
                 reading = false;
-                cached = result;
-                if (!value.equals(result)) { value = result; changed.accept(result); }
+                // A failed read keeps the last good style. Defaults apply only
+                // until the first successful read in this process.
+                if (result != null) {
+                    cached = result;
+                    if (!value.equals(result)) { value = result; changed.accept(result); }
+                }
                 if (refresh) { refresh = false; load(); }
             });
         });
@@ -73,7 +77,7 @@ final class StyleReader {
                 return new GlassStyle(c.getInt(0),c.getInt(1),c.getInt(2),c.getInt(3),c.getInt(4),c.getInt(5));
             }
         } catch (RuntimeException ignored) { /* before the first settings visit */ }
-        return GlassStyle.DEFAULT;
+        return null;
     }
 
     void stop() {

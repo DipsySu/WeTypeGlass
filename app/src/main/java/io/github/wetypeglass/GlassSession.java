@@ -120,7 +120,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
                 backdrop = Backdrop.attach(frame, inset, radius, Math.min(120, Math.round(style.blur*density)),
                         this::onBlurFailure);
             }
-            boolean transmit = enabled && (style.blur == 0 || backdrop != null);
+            // An opaque sheet needs no backdrop. Keep its colour independent of
+            // the blur slider and identical to the settings preview.
+            boolean transmit = enabled
+                    && (style.blur == 0 || style.transparency == 0 || backdrop != null);
             RenderEffect effect = GlassMaterial.create(w,h,inset,radius,transmit,daylight,style);
             frame.setRenderEffect(effect);
             applied = true;
