@@ -9,6 +9,7 @@ import android.graphics.Path;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.Shader;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 
@@ -23,7 +24,10 @@ final class KeyboardPreview extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private GlassStyle style = GlassStyle.DEFAULT;
-    private boolean light, dirty = true, useShader = true;
+    // Software GPU emulation can stall the first frame for seconds compiling
+    // the full keyboard shader. Draw the known sample geometry directly there.
+    private boolean light, dirty = true;
+    private boolean useShader = !"ranchu".equals(Build.HARDWARE) && !"goldfish".equals(Build.HARDWARE);
     private int appliedBlur = -1;
 
     KeyboardPreview(Context context) {
@@ -58,19 +62,31 @@ final class KeyboardPreview extends View {
         setMeasuredDimension(width, resolveSize(Math.round(width * (CROP / (float) WIDTH)), heightSpec));
     }
 
-    private void recordLayers() {
+    private void recordWallpaper(int scale) {
+        if (wallpaper.getWidth() != WIDTH / scale) {
+            wallpaper.discardDisplayList();
+            wallpaper.setPosition(0, 0, WIDTH / scale, CROP / scale);
+            appliedBlur = -1;
+        }
         if (!wallpaper.hasDisplayList()) {
             Canvas canvas = wallpaper.beginRecording();
-            try { drawWallpaper(canvas); } finally { wallpaper.endRecording(); }
+            try {
+                canvas.scale(1f / scale, 1f / scale);
+                drawWallpaper(canvas);
+            } finally { wallpaper.endRecording(); }
         }
+        if (appliedBlur != style.blur) {
+            float r = style.blur * 3.5f / scale;
+            wallpaper.setRenderEffect(r == 0 ? null : RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP));
+            appliedBlur = style.blur;
+        }
+    }
+
+    private void recordLayers() {
+        recordWallpaper(1);
         if (!keyboard.hasDisplayList()) {
             Canvas canvas = keyboard.beginRecording();
             try { drawSample(canvas, true); } finally { keyboard.endRecording(); }
-        }
-        if (appliedBlur != style.blur) {
-            float r = style.blur * 3.5f;
-            wallpaper.setRenderEffect(r == 0 ? null : RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP));
-            appliedBlur = style.blur;
         }
         if (dirty) {
             keyboard.setRenderEffect(GlassMaterial.create(WIDTH, HEIGHT, 0, 28f, true, light, style));
@@ -94,7 +110,20 @@ final class KeyboardPreview extends View {
             canvas.translate(0, -TOP);
             canvas.drawRenderNode(keyboard);
         } else {
-            drawWallpaper(canvas);
+            // Keep blur interactive at a fraction of the sample resolution.
+            boolean backdrop = canvas.isHardwareAccelerated();
+            if (backdrop) {
+                try { recordWallpaper(4); }
+                catch (RuntimeException unavailable) { backdrop = false; }
+            }
+            if (backdrop) {
+                int layer = canvas.save();
+                canvas.scale(4f, 4f);
+                canvas.drawRenderNode(wallpaper);
+                canvas.restoreToCount(layer);
+            } else {
+                drawWallpaper(canvas);
+            }
             canvas.translate(0, -TOP);
             drawSample(canvas, false);
         }
@@ -148,7 +177,7 @@ final class KeyboardPreview extends View {
         int ink = source || light ? 0xff191919 : 0xffededed;
         int accent = source ? 0xff26a86b : style.accent;
         paint.setColor(paper);
-        if (!source) paint.setAlpha(255 - Math.round(style.transparency * (light ? 1.5f : 2.52f)));
+        if (!source) paint.setAlpha(255 - Math.round(style.transmission() * (light ? 66f : 111f)));
         c.drawRect(0, 0, WIDTH, HEIGHT, paint);
         paint.setColor(source || light ? 0xfffcfcfc : 0xff33383f);
         c.drawRoundRect(18, 71, 230, 184, 22, 22, paint);
@@ -179,6 +208,14 @@ final class KeyboardPreview extends View {
                         : row == 1 ? 131 : 256 + Math.min(i, 2));
                 paint.setColor(cap);
                 c.drawRoundRect(x-54, y-78, x+54, y+75, radius, radius, paint);
+                if (!source && style.shine > 0) {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(3f);
+                    paint.setColor(light ? 0xff93aabb : 0xffffffff);
+                    paint.setAlpha(Math.round(style.shine * (light ? 0.45f : 0.85f)));
+                    c.drawRoundRect(x-53, y-77, x+53, y+74, radius, radius, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                }
                 paint.setColor(ink);
                 c.drawText(letters, i, i+1, x, y+23, paint);
             }

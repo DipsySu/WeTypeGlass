@@ -48,6 +48,19 @@ $tools = Join-Path $Sdk "build-tools\$BuildTools"
 $platform = Join-Path $Sdk 'platforms\android-36\android.jar'
 $app = Join-Path $PSScriptRoot 'app\src\main'
 $manifest = [xml](Get-Content -LiteralPath "$app\AndroidManifest.xml" -Raw -Encoding utf8)
+$android = 'http://schemas.android.com/apk/res/android'
+$releaseId = $manifest.manifest.GetAttribute('package')
+if ($releaseId -cne 'io.github.dipsysu.wetypeglass' -or
+        $manifest.manifest.application.provider.GetAttribute('authorities', $android) -cne "$releaseId.style") {
+    throw 'Unexpected release application ID or style provider authority.'
+}
+$applicationId = if ($Release) { $releaseId } else { 'io.github.wetypeglass' }
+$authority = "$applicationId.style"
+$manifest.manifest.SetAttribute('package', $applicationId)
+if (!$Release) {
+    $null = $manifest.manifest.application.SetAttribute('label', $android, '微信键盘·雾光（开发版）')
+    $null = $manifest.manifest.application.provider.SetAttribute('authorities', $android, $authority)
+}
 $version = $manifest.manifest.GetAttribute('versionName', 'http://schemas.android.com/apk/res/android')
 if ($version -notmatch '^\d+\.\d+\.\d+([.-][A-Za-z0-9.-]+)?$') { throw 'Invalid manifest versionName.' }
 $entry = (Get-Content -LiteralPath "$app\assets\xposed_init" -Raw).Trim().Replace('.', '/')
@@ -112,9 +125,14 @@ try {
     }
     if ((Get-FileHash -LiteralPath $api).Hash -ne $apiHash) { throw "Unexpected Xposed 82 JAR at $api" }
 
+    # Generate both sides of the read-only settings channel from one identity.
+    # Fully qualified Java component names and the Xposed entry are shared.
+    $manifest.Save("$work\AndroidManifest.xml")
+    "package io.github.wetypeglass; final class ModuleIdentity { static final String AUTHORITY = `"$authority`"; }" |
+        Set-Content -LiteralPath "$work\gen\ModuleIdentity.java" -Encoding utf8
     Invoke-BuildTool "$tools\aapt2.exe" @('compile', '--dir', "$app\res", '-o', "$work\res.zip")
     Invoke-BuildTool "$tools\aapt2.exe" @('link', '-o', "$work\module.apk", '-I', $platform,
-        '--manifest', "$app\AndroidManifest.xml", '-A', "$app\assets", '--java', "$work\gen", "$work\res.zip")
+        '--manifest', "$work\AndroidManifest.xml", '-A', "$app\assets", '--java', "$work\gen", "$work\res.zip")
     $src += @(Get-ChildItem -LiteralPath "$work\gen" -Recurse -File -Filter '*.java' | ForEach-Object { $_.FullName })
     Invoke-BuildTool "$bin\javac.exe" (@('--release', '17', '-proc:none', '-encoding', 'UTF-8',
         '-classpath', "$platform;$api", '-d', "$work\classes") + $src)
@@ -124,6 +142,8 @@ try {
     $types = @(& "$tools\dexdump.exe" "$work\dex\classes.dex" | Select-String 'Class descriptor')
     if ($LASTEXITCODE -ne 0 -or !($types -match "L$entry;")) { throw 'Missing Xposed entry in DEX.' }
     if ($types -match 'Lde/robv/android/xposed/') { throw 'Xposed API bundled by mistake.' }
+    $dexText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$work\dex\classes.dex"))
+    if (!$dexText.Contains("content://$authority/theme")) { throw 'Wrong style authority in DEX.' }
     Invoke-BuildTool "$bin\jar.exe" @('--update', '--file', "$work\module.apk",
         '--no-compress', '-C', "$work\dex", 'classes.dex')
     Invoke-BuildTool "$tools\zipalign.exe" @('-f', '4', "$work\module.apk", "$work\aligned.apk")
@@ -143,6 +163,11 @@ try {
     }
     Invoke-BuildTool "$bin\java.exe" @('-jar', "$tools\lib\apksigner.jar", 'verify', '--verbose', "$work\signed.apk")
     Invoke-BuildTool "$tools\zipalign.exe" @('-c', '4', "$work\signed.apk")
+    $info = & "$tools\aapt2.exe" dump badging "$work\signed.apk"
+    if ($LASTEXITCODE -or !($info -like "package: name='$applicationId' *")) {
+        throw 'Signed APK application ID mismatch.'
+    }
+    Write-Host "Application ID: $applicationId"
     Copy-Item -LiteralPath "$work\signed.apk" -Destination $apk -Force
     $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash
     if ($Release) {

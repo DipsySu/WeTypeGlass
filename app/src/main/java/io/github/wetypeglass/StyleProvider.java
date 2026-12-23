@@ -5,23 +5,27 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 
 /** Private preferences. Only the granted read URI exposes six bounded theme values. */
 public final class StyleProvider extends ContentProvider {
-    static final Uri URI = Uri.parse("content://io.github.wetypeglass.style/theme");
+    // In the hooked process getPackageName() would return the IME's ID.
+    static final Uri URI = Uri.parse("content://" + ModuleIdentity.AUTHORITY + "/theme");
     static final String TARGET = "com.tencent.wetype";
     private static final String FILE = "theme-v2";
     private static final String[] KEYS = {"mode","transparency","blur","roundness","shine","accent"};
 
     static boolean grant(Context context) {
         try {
+            // grantUriPermission may silently do nothing for a missing package.
+            context.getPackageManager().getApplicationInfo(TARGET, PackageManager.ApplicationInfoFlags.of(0));
             context.grantUriPermission(TARGET, URI, Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             return true;
-        } catch (RuntimeException ignored) { return false; }
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { return false; }
     }
 
     static GlassStyle read(Context context) {
