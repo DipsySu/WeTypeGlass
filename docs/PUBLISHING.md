@@ -1,0 +1,48 @@
+# LSPosed 收录与发布
+
+开发工作保留在私有源码库。公开发布目标固定为 `Xposed-Modules-Repo/io.github.dipsysu.wetypeglass`。不要把私有仓库的 origin 改到这个地址。发布脚本仅在临时目录中操作独立的公开仓库。
+
+## 首次提交前
+
+1. 通过[构建测试](BUILDING.md)和[正式签名配置](SIGNING.md)。正式 APK 应显示「微信键盘·雾光」，推荐作用域仅有微信输入法。开发版使用独立的应用 ID 和设置空间。
+2. 复核[介绍](../listing/README.md)、[摘要](../listing/SUMMARY)、[隐私声明](../listing/PRIVACY.md)和三张截图，避免包含真实聊天、剪贴板、账号或私人候选词。
+3. 根据 [官方申请说明](https://github.com/Xposed-Modules-Repo/submission#readme)，在 [官方表单](https://modules.lsposed.org/submission/) 提交[申请草稿](../distribution/submission.md)。申请会生成公开 Issue。
+4. 等待邀请并接受维护权限。在 GitHub 网页将模块仓库 Description 设为「微信键盘·雾光」，不要留空。对应仓库创建以后再发布。
+
+## 在本机准备文件
+
+每次升级都需要增加清单中的版本号，添加对应的 `distribution/notes/版本码-版本名.md`。打包时会核验发布证书指纹、APK 内容、作用域和文件清单。保持正式密钥不变。
+
+```powershell
+# 从已有的正式 APK 生成本地发布目录
+.\scripts\prepare-lsp.ps1
+
+# 也可在同一次操作中完成测试、1Password 签名和发布目录准备
+.\scripts\prepare-lsp.ps1 -Build -Python .\.venv\Scripts\python.exe
+
+# 仅校验及预览，无网络操作
+.\scripts\publish-lsp.ps1
+
+# 测试目标仓库、证书信息、额外文件和内容被改动时的拦截逻辑
+.\tests\ListingTest.ps1
+```
+
+| 本地位置 | 处理方式 |
+| --- | --- |
+| `dist/lsposed/repo/` | 七个公开文件，包括介绍、隐私说明、摘要、图标和三张截图 |
+| `dist/lsposed/release/` | APK 及其 SHA-256 校验文件作为 Release 附件，`notes.md` 作为发布正文 |
+| `dist/lsposed/metadata.json` | 本地校验依据，不上传 |
+| `dist/release/` | 构建产物。请勿将整个目录上传，可能含源码压缩包 |
+
+## 获得维护权限后
+
+正式执行需要 Git 和 [GitHub CLI](https://cli.github.com/)。如未安装，可在 Windows 运行 `winget install --exact --id GitHub.cli`。第一次使用前执行 `gh auth login --hostname github.com`，再用 `gh auth status` 核对账号及权限。Git 本身也应能正常访问 GitHub。
+
+```powershell
+# 这条命令会对外发布
+.\scripts\publish-lsp.ps1 -Publish
+```
+
+脚本会在独立的临时克隆里更新公开文件，再按清单中的版本创建带 APK 和校验文件的 Release。不会强制推送或覆盖同名标签。使用 `-Publish -Draft` 仍会公开介绍和截图，仅将 Release 留作草稿。若上传中断，请先在网页检查是否已有草稿、标签或部分附件，再决定是否继续。
+
+[官方收录条件](https://github.com/Xposed-Modules-Repo#readme)要求非空的仓库简介、格式为 `版本码-版本名` 的标签和至少一份有效的 APK。将附件与正文一起发布。全部满足后，若超过三个工作日仍未展示，再按官方指引反馈。

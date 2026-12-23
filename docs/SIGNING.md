@@ -39,4 +39,6 @@ if (!(Test-Path -LiteralPath $file)) {
 
 编译和测试完成后，[签名脚本](../scripts/signing.ps1)通过 [op read](https://developer.1password.com/docs/cli/reference/commands/read/) 将加密附件写入仅授予当前用户访问权的临时目录，再用 [op run](https://developer.1password.com/docs/cli/reference/commands/run/) 为签名进程提供临时密码环境变量。脚本在退出签名步骤时清理附件。强制结束进程或断电可能留下临时文件，可检查 `%TEMP%\wetypeglass-sign-*`。请只在可信的本地代码和工具链上使用正式密钥。
 
-开发版与正式版共用包名，签名不同。开发机继续使用原开发签名即可覆盖升级。已安装开发版的用户如要迁移到正式版，需先记录外观设置，卸载雾光，安装正式 APK，重新启用模块并只勾选微信输入法。保留微信输入法本体和数据。
+开发版 `io.github.wetypeglass` 和正式版 `io.github.dipsysu.wetypeglass` 各自使用独立的签名、数据和设置地址。开发机保留原 `development.p12` 即可继续覆盖升级。切换版本时先停用旧模块，启用另一版本并只勾选微信输入法，然后重载输入法。两个版本的外观设置需要分别配置。
+
+首次收录前用旧包名生成的正式签名试制包不用于分发。发布脚本会校验正式版包名和独立固定的签名证书指纹。备份开发密钥时请将其与正式密钥分开，恢复后核对证书与已有开发 APK 一致。

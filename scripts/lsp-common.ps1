@@ -1,0 +1,42 @@
+# Public release identity. Changing the signer breaks in-place updates.
+function Get-LspPlan {
+    $root = Split-Path -Parent $PSScriptRoot
+    $xml = [xml](Get-Content -LiteralPath "$root/app/src/main/AndroidManifest.xml" -Encoding utf8 -Raw)
+    $ns = 'http://schemas.android.com/apk/res/android'
+    $package = $xml.manifest.GetAttribute('package')
+    $version = $xml.manifest.GetAttribute('versionName', $ns)
+    $code = $xml.manifest.GetAttribute('versionCode', $ns)
+    if ($package -cne 'io.github.dipsysu.wetypeglass' -or $code -notmatch '^[1-9][0-9]*$' -or
+            $version -notmatch '^\d+\.\d+\.\d+([.-][A-Za-z0-9.-]+)?$') { throw 'Invalid release identity.' }
+    [ordered]@{
+        packageName = $package
+        versionCode = [int] $code
+        versionName = $version
+        tag = "$code-$version"
+        apk = "WeTypeGlass-$version.apk"
+        certificateSha256 = 'dbe5826ceeef8531219acb28a5dba4355bfd4bdc3c573a2f8f2d220dc9ef216b'
+        repository = "Xposed-Modules-Repo/$package"
+    }
+}
+
+function Get-LspInputs($Plan) {
+    $apk = $Plan.apk
+    $tag = $Plan.tag
+    # Explicit list only. No wildcards, private documentation or source archives.
+    [ordered]@{
+        'repo/README.md' = 'listing/README.md'
+        'repo/PRIVACY.md' = 'listing/PRIVACY.md'
+        'repo/SUMMARY' = 'listing/SUMMARY'
+        'repo/icon.png' = 'listing/icon.png'
+        'repo/screenshots/settings.png' = 'docs/images/settings.png'
+        'repo/screenshots/light-green.png' = 'docs/images/light-green.png'
+        'repo/screenshots/dark-orange.png' = 'docs/images/dark-orange.png'
+        'release/notes.md' = "distribution/notes/$tag.md"
+        "release/$apk" = "dist/release/$apk"
+        "release/$apk.sha256" = "dist/release/$apk.sha256"
+    }
+}
+
+function Get-PublicReadme([string] $Path) {
+    (Get-Content -LiteralPath $Path -Raw -Encoding utf8).Replace('../docs/images/', './screenshots/')
+}

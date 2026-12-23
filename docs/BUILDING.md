@@ -31,7 +31,7 @@ py -3.10 -m venv .venv
 
 ## 代码结构
 
-源码位于 [app/src/main](../app/src/main)。模块包名为 `io.github.wetypeglass`。运行范围限定为微信输入法的 `com.tencent.wetype:hld` 进程和 `WxHldService`。
+源码位于 [app/src/main](../app/src/main)。正式版应用 ID 为 `io.github.dipsysu.wetypeglass`，开发版沿用 `io.github.wetypeglass`。两个版本共用 Java 命名空间 `io.github.wetypeglass` 和 Xposed 入口。构建脚本在临时目录生成各自的清单和 `ModuleIdentity.java`，确保输入法只访问所启用版本的设置。运行范围限定为微信输入法的 `com.tencent.wetype:hld` 进程和 `WxHldService`。
 
 | 文件 | 职责 |
 | --- | --- |
@@ -50,7 +50,7 @@ py -3.10 -m venv .venv
 
 **分享试用**　优先分发正式签名的 APK，并提供版本、校验值、作用域及实测机型。接收者无需源码或签名文件。
 
-**长期公开分发**　建议在第一份公开 APK 发布前确定专用签名，备份并长期保管。开发签名与独立发布签名不同，已经安装开发版的用户切换时通常需要先卸载旧模块，再安装新版并重新启用。不要卸载微信输入法。
+**长期公开分发**　按 [LSPosed 收录与发布](PUBLISHING.md) 准备正式包。保留现有正式版签名。两个版本能共存，请先停用旧版本再启用另一个版本，不用卸载微信输入法。
 
 1. 更新清单中的 `versionCode` 和 `versionName`，同步入口日志中的版本、README 和版本记录。
 2. 已完成 [1Password 正式签名配置](SIGNING.md) 时运行 `.\build.ps1 -Release -OnePassword`，也可加上 `-RunTests` 和 `-Python`。使用本地密钥库时，按下方示例指定仓库外的路径和别名，签名密码由 apksigner 在终端提示输入。
