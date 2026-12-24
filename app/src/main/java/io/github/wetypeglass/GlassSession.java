@@ -25,6 +25,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private int visibleTop = -1;
     private int width, height, top, left, frameTop;
     private Backdrop backdrop;
+    private final KeyBubbles bubbles = new KeyBubbles();
 
     GlassSession(InputMethodService ime, View view, EditorTone hint) {
         service = ime;
@@ -127,6 +128,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             RenderEffect effect = GlassMaterial.create(w,h,inset,radius,transmit,daylight,style);
             frame.setRenderEffect(effect);
             applied = true;
+            bubbles.start(root, daylight, style);
             Log.i(GlassHook.TAG, "glass " + w + "x" + sheet + " inset=" + inset
                     + (backdrop != null ? " system blur" : transmit ? " transparent" : " solid"));
         } catch (Throwable e) {
@@ -136,6 +138,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     }
 
     private void releaseMaterial() {
+        bubbles.stop();
         if (applied) {
             applied = false;
             try { frame.setRenderEffect(null); } catch (Throwable ignored) {}

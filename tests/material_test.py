@@ -317,6 +317,99 @@ def check_candidate_colour(blur):
     assert np.allclose(toolbar[42, 28, :3], art[0], atol=3), "toolbar logo recoloured"
 
 
+def bubble_effect():
+    shader = ROOT / "app/src/main/java/io/github/wetypeglass/KeyBubbleMaterial.java"
+    source = shader.read_text(encoding="utf-8").split('"""')[1]
+    return skia.RuntimeEffect.MakeForShader(source)
+
+
+def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
+                  accent=0xFF07C160):
+    height, width = original.shape[:2]
+    image = skia.Image.fromarray(original, **RGBA)
+    builder = skia.RuntimeShaderBuilder(bubble_effect())
+    builder.setChild("content", image.makeShader())
+    builder.setUniform("size", [float(width), float(height)])
+    builder.setUniform("daylight", float(daylight))
+    builder.setUniform("transmission", transmission)
+    builder.setUniform("shine", shine)
+    builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255
+                                      for bit in (16, 8, 0)])
+    surface = skia.Surface(width, height)
+    surface.getCanvas().clear(skia.ColorTRANSPARENT)
+    surface.getCanvas().drawPaint(skia.Paint(Shader=builder.makeShader()))
+    return surface.makeImageSnapshot().toarray(**RGBA)
+
+
+def bubble_fixture(width, background):
+    # The popup node contains transparent pixels beyond its rounded outline.
+    pixels = np.zeros((344, width, 4), np.uint8)
+    pixels[8:336, 8:width - 8] = [*background, 255]
+    pixels[4:12, width // 2 - 20:width // 2 + 20] = [*background, 255]
+    return pixels
+
+
+def check_key_bubbles():
+    # Normal press popups are 192 x 344 in the current WeType skin. Their
+    # source can be either night charcoal or day white while the app's editor
+    # palette asks for the opposite appearance.
+    dark = bubble_fixture(192, [95, 95, 95])
+    dark[154:194, 89:103] = [255, 255, 255, 255]
+    light = bubble_fixture(192, [255, 255, 255])
+    light[154:194, 89:103] = [24, 24, 24, 255]
+    dark_to_day = render_bubble(dark, daylight=True)
+    light_to_night = render_bubble(light, daylight=False)
+
+    for name, out in (("dark to day", dark_to_day),
+                      ("light to night", light_to_night)):
+        assert out[0, 0, 3] == 0, f"{name}: transparent exterior"
+        top, face = out[10, 96], out[170, 70]
+        assert top[3] > 220 and face[3] > 220, f"{name}: missing popup body"
+        assert np.max(np.abs(top[:3].astype(int) - face[:3].astype(int))) < 65, \
+            f"{name}: top centre treated as a glyph"
+        ink = out[170, 96]
+        contrast = abs(int(ink[:3].mean()) - int(face[:3].mean()))
+        assert contrast > 110, f"{name}: popup label contrast"
+
+    # Long-click popups are wider and carry a selected 108 x 123 cell. The
+    # selection follows the configured accent, while its white glyph remains
+    # legible. Its upper centre is plain popup material as well.
+    long_press = bubble_fixture(283, [255, 255, 255])
+    long_press[112:235, 87:195] = [35, 200, 145, 255]
+    long_press[152:198, 132:150] = [255, 255, 255, 255]
+    # Both axes hit white at the intersection. It must not turn into a dark dot.
+    long_press[171:180, 120:164] = [255, 255, 255, 255]
+    accent = 0xFF6E5AE6
+    long_out = render_bubble(long_press, daylight=False, accent=accent)
+    selected, glyph, top = long_out[130, 110], long_out[175, 141], long_out[10, 141]
+    expected = np.array([(accent >> bit) & 255 for bit in (16, 8, 0)])
+    assert long_out[0, 0, 3] == 0, "long press: transparent exterior"
+    assert np.allclose(selected[:3], expected, atol=10), f"long press accent: {selected}"
+    assert glyph[:3].min() > 225 and glyph[3] > 240, f"long press selected glyph: {glyph}"
+    assert long_out[175, 83, :3].max() < 110, "white halo outside selection"
+    assert np.max(np.abs(top[:3].astype(int) - long_out[80, 40, :3].astype(int))) < 65, \
+        "long press: top centre treated as a glyph"
+
+    # At the tail of a Q, one side can be white on each sampling axis.
+    # On the charcoal skin even those pixels must stay white after conversion.
+    curved = bubble_fixture(283, [95, 95, 95])
+    curved[24:147, 24:132] = [35, 200, 145, 255]
+    curved[92:98, 84:102] = [255, 255, 255, 255]
+    curved[92:112, 84:90] = [255, 255, 255, 255]
+    curved[104:112, 71:105] = [255, 255, 255, 255]
+    q = render_bubble(curved, daylight=True)
+    assert q[94, 87, :3].min() > 245, "dark speck at a selected stroke junction"
+    assert q[100, 170, :3].min() > 225, "long press: body did not follow daylight"
+
+    opaque = render_bubble(dark, daylight=True, transmission=0.0)
+    assert opaque[170, 70, 3] == 255, "zero transmission should be opaque"
+    dim = render_bubble(dark, daylight=True, shine=0.0)
+    bright = render_bubble(dark, daylight=True, shine=2.0)
+    difference = np.abs(bright[8:58, 35:157, :3].astype(int)
+                        - dim[8:58, 35:157, :3].astype(int))
+    assert difference.max() > 4, "bubble shine has no visible effect"
+
+
 if __name__ == "__main__":
     for blur in (False, True):
         check_light(blur)
@@ -329,4 +422,5 @@ if __name__ == "__main__":
     check_portrait_cap()
     check_daylight()
     check_style_controls()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, highlights, legend edges, green candidates, artwork and action colour")
+    check_key_bubbles()
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, highlights, legend edges, green candidates, artwork, action colour and key bubbles")

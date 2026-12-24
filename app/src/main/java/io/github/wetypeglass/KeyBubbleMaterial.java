@@ -1,0 +1,106 @@
+package io.github.wetypeglass;
+
+import android.graphics.RenderEffect;
+import android.graphics.RuntimeShader;
+
+/** Shade the host's own silhouette, text and selection without redrawing any keys. */
+final class KeyBubbleMaterial {
+    private KeyBubbleMaterial() {}
+
+    static RenderEffect create(int width, int height, boolean light, GlassStyle style) {
+        RuntimeShader shader = new RuntimeShader(SOURCE);
+        shader.setFloatUniform("size", (float) width, (float) height);
+        shader.setFloatUniform("daylight", light ? 1f : 0f);
+        shader.setFloatUniform("transmission", style.transmission());
+        shader.setFloatUniform("shine", style.shine / 50f);
+        shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,
+                ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
+        return RenderEffect.createRuntimeShaderEffect(shader, "content");
+    }
+
+    private static final String SOURCE = """
+        uniform shader content;
+        uniform float2 size;
+        uniform float daylight;
+        uniform float transmission;
+        uniform float shine;
+        uniform float3 accentRgb;
+
+        float coverage(float2 p) {
+            if (min(p.x,p.y) < 0.0 || max(p.x-size.x,p.y-size.y) >= 0.0) return 0.0;
+            return float(content.eval(p).a);
+        }
+        float green(float2 p) {
+            half4 v = content.eval(p);
+            return max(0.0, min(float(v.g-v.r), float(v.g-v.b)*3.1));
+        }
+        half4 main(float2 p) {
+            half4 pixel = content.eval(p);
+            if (pixel.a < 0.004) return pixel;
+            float3 c = float3(pixel.rgb) / float(pixel.a);
+            // The top margin of either bubble is blank, including while sliding.
+            // Source skin and the session's target palette are independent.
+            float paper = float(content.eval(size * float2(0.5,0.032)).r);
+            float lum = dot(c, float3(0.25,0.65,0.10));
+            float ink = paper < 0.6 ? (lum-paper)/max(0.93-paper,0.1)
+                                   : (paper-lum)/max(paper-0.10,0.1);
+            ink = clamp(ink,0.0,1.0);
+
+            // Reconstruct the selection tile and its white lettering separately.
+            // White ink can be identical to a light bubble's unprinted surface.
+            float scale = clamp(size.y/344.0,0.35,3.0);
+            float2 d = float2(scale*13.0,0.0);
+            float tint = green(p);
+            float tile = clamp(tint/0.647,0.0,1.0);
+            float white = 0.0;
+            if (tile < 1.0 && lum > 0.5) {
+                float left = green(p-d), right = green(p+d);
+                float up = green(p-d.yx), down = green(p+d.yx);
+                // On charcoal, a bright stroke beside green is selected ink.
+                // A curved letter can cover opposite samples on every axis.
+                float inside = max(max(left,right),max(up,down));
+                if (paper > 0.6) {
+                    // On white require green on both sides to exclude the margin.
+                    // The top and bottom insets of a 4.0.2 symbol tile remain
+                    // coloured at stroke junctions such as the tail of Q.
+                    inside = max(min(left,right),min(up,down));
+                    if (p.y > size.y*0.125 && p.y < size.y*0.38) {
+                        float above = green(float2(p.x,size.y*0.125));
+                        float below = green(float2(p.x,size.y*0.38));
+                        inside = max(inside,min(above,below));
+                    }
+                    float2 diag = float2(d.x,d.x);
+                    inside = max(inside,min(green(p-diag),green(p+diag)));
+                } else {
+                    // Exclude antialiased green merging into the charcoal edge.
+                    inside *= smoothstep(0.765,0.786,c.g);
+                }
+                white = (1.0-tile)*smoothstep(0.15,0.42,inside);
+                tile += white;
+            }
+
+            // A thin specular rim follows the original shoulders and stem.
+            float2 stepPx = float2(2.6*scale,0.0);
+            float top = 1.0 - coverage(p-stepPx.yx);
+            float side = 1.0 - min(coverage(p-stepPx),coverage(p+stepPx));
+            float bottom = 1.0 - coverage(p+stepPx.yx);
+            float shoulder = (1.0-top)*(1.0-coverage(p-3.0*stepPx.yx));
+            float t = clamp(p.y/size.y,0.0,1.0);
+            float3 dark = mix(float3(0.305,0.316,0.338),float3(0.205,0.212,0.226),t);
+            float3 pearl = mix(float3(0.997,0.999,1.0),float3(0.900,0.924,0.955),t);
+            float3 face = mix(dark,pearl,daylight);
+            float glint = shine*(0.24*top + 0.105*side + 0.06*bottom);
+            face = mix(face,float3(1.0),clamp(glint,0.0,1.0));
+            face *= 1.0 - daylight*shine*(0.033*shoulder + 0.055*side + 0.086*bottom);
+            // The keyboard immediately behind the bubble still has labels.
+            // Keep transmission low enough that they never compete with the preview.
+            float opacity = 1.0 - min(0.020,0.010*transmission);
+            float4 result = float4(face*opacity,opacity);
+            float3 label = float3(mix(0.96,0.095,daylight));
+            result = mix(result,float4(label,1.0),ink);
+            result = mix(result,float4(accentRgb,1.0),tile);
+            result = mix(result,float4(1.0),white);
+            return half4(result*float(pixel.a));
+        }
+        """;
+}
