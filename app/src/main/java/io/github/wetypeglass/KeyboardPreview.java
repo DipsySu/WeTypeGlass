@@ -47,9 +47,8 @@ final class KeyboardPreview extends View {
     }
 
     void update(GlassStyle next, boolean light) {
-        dirty |= this.light != light || style.transparency != next.transparency
-                || style.roundness != next.roundness || style.shine != next.shine
-                || style.accent != next.accent;
+        if (this.light != light) wallpaper.discardDisplayList();
+        dirty |= this.light != light || !style.equals(next);
         this.light = light;
         style = next;
         if (dirty || appliedBlur != next.blur) postInvalidateOnAnimation();
@@ -140,35 +139,13 @@ final class KeyboardPreview extends View {
         super.onDetachedFromWindow();
     }
 
-    // Broad coloured folds behind the frosted surface make the difference
-    // between reducing opacity and increasing blur visible while dragging.
+    // Use a neutral page behind the sample. The keyboard shader supplies the
+    // selected palette, so Original and 0% do not inherit a demo-only gradient.
     private void drawWallpaper(Canvas c) {
-        paint.setShader(new LinearGradient(0, 0, WIDTH, CROP,
-                new int[]{0xff609aca, 0xff345174, 0xff785773, 0xffdf9670},
-                null, Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, WIDTH, CROP, paint);
-        path.rewind();
-        path.moveTo(0, 178);
-        path.cubicTo(226, 12, 426, 368, 708, 298);
-        path.cubicTo(918, 242, 932, 34, WIDTH, 83);
-        path.lineTo(WIDTH, CROP);
-        path.lineTo(0, CROP);
-        path.close();
-        paint.setShader(new LinearGradient(0, 210, WIDTH, 390,
-                new int[]{0xff359a95, 0xff1a435c, 0xff484978, 0xff9c6b79},
-                null, Shader.TileMode.CLAMP));
-        c.drawPath(path, paint);
-        path.rewind();
-        path.moveTo(0, 424);
-        path.cubicTo(292, 550, 485, 149, 853, 343);
-        path.cubicTo(1050, 448, 1187, 350, WIDTH, 286);
-        path.lineTo(WIDTH, CROP);
-        path.lineTo(0, CROP);
-        path.close();
-        paint.setShader(new LinearGradient(0, 370, WIDTH, 450,
-                0xff183d59, 0xff50407c, Shader.TileMode.CLAMP));
-        c.drawPath(path, paint);
-        paint.setShader(null);
+        c.drawColor(light ? 0xfffafaff : 0xff23242a);
+        paint.setColor(light ? 0xffe3e6ed : 0xff333540);
+        c.drawRoundRect(62,116,595,157,20,20,paint);
+        c.drawRoundRect(458,368,1180,422,27,27,paint);
     }
 
     private void drawSample(Canvas c, boolean source) {
@@ -179,6 +156,14 @@ final class KeyboardPreview extends View {
         paint.setColor(paper);
         if (!source) paint.setAlpha(255 - Math.round(style.transmission() * (light ? 66f : 111f)));
         c.drawRect(0, 0, WIDTH, HEIGHT, paint);
+        if (!source && style.gradient != 0 && style.strength > 0) {
+            // Approximation for devices that cannot run the live AGSL preview.
+            paint.setShader(new LinearGradient(0,0,WIDTH,CROP,GradientPalette.COLORS[style.gradient],
+                    null,Shader.TileMode.CLAMP));
+            paint.setAlpha(Math.round(style.strength*(light ? 0.74f : 0.64f)));
+            c.drawRect(0,0,WIDTH,HEIGHT,paint);
+            paint.setShader(null);
+        }
         paint.setColor(source || light ? 0xfffcfcfc : 0xff33383f);
         c.drawRoundRect(18, 71, 230, 184, 22, 22, paint);
         paint.setTextSize(68);

@@ -11,13 +11,15 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 
-/** Private preferences. Only the granted read URI exposes six bounded theme values. */
+/** Private preferences. Only the granted read URI exposes bounded theme values. */
 public final class StyleProvider extends ContentProvider {
     // In the hooked process getPackageName() would return the IME's ID.
     static final Uri URI = Uri.parse("content://" + ModuleIdentity.AUTHORITY + "/theme");
     static final String TARGET = "com.tencent.wetype";
     private static final String FILE = "theme-v2";
-    private static final String[] KEYS = {"mode","transparency","blur","roundness","shine","accent"};
+    private static final String[] KEYS = {
+            "mode","transparency","blur","roundness","shine","accent","gradient","strength"
+    };
 
     static boolean grant(Context context) {
         try {
@@ -46,14 +48,16 @@ public final class StyleProvider extends ContentProvider {
         GlassStyle d = GlassStyle.DEFAULT;
         return new GlassStyle(prefs.getInt(KEYS[0],d.mode),prefs.getInt(KEYS[1],d.transparency),
                 prefs.getInt(KEYS[2],d.blur),prefs.getInt(KEYS[3],d.roundness),
-                prefs.getInt(KEYS[4],d.shine),prefs.getInt(KEYS[5],d.accent));
+                prefs.getInt(KEYS[4],d.shine),prefs.getInt(KEYS[5],d.accent),
+                prefs.getInt(KEYS[6],d.gradient),prefs.getInt(KEYS[7],d.strength));
     }
 
     static void save(Context context, GlassStyle style) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
                 .putInt(KEYS[0],style.mode).putInt(KEYS[1],style.transparency)
                 .putInt(KEYS[2],style.blur).putInt(KEYS[3],style.roundness)
-                .putInt(KEYS[4],style.shine).putInt(KEYS[5],style.accent).apply();
+                .putInt(KEYS[4],style.shine).putInt(KEYS[5],style.accent)
+                .putInt(KEYS[6],style.gradient).putInt(KEYS[7],style.strength).apply();
         context.getContentResolver().notifyChange(URI,null,0);
     }
 
@@ -63,7 +67,8 @@ public final class StyleProvider extends ContentProvider {
         if (!URI.equals(uri) || !TARGET.equals(getCallingPackage())) throw new SecurityException();
         GlassStyle s = read(getContext());
         MatrixCursor row = new MatrixCursor(KEYS,1);
-        row.addRow(new Object[]{s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent});
+        row.addRow(new Object[]{s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,
+                s.gradient,s.strength});
         return row;
     }
 

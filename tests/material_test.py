@@ -30,8 +30,21 @@ def corner_radius(width, sheet, density):
     return min(dp * density, width * width_fraction, sheet * height_fraction)
 
 
+def gradient_colours():
+    palette = ROOT / "app/src/main/java/io/github/wetypeglass/GradientPalette.java"
+    rows = re.findall(r"\{\s*(0x[0-9a-fA-F]{8})\s*,\s*(0x[0-9a-fA-F]{8})\s*,\s*"
+                     r"(0x[0-9a-fA-F]{8})\s*,\s*(0x[0-9a-fA-F]{8})\s*\}",
+                     palette.read_text(encoding="utf-8"))
+    assert len(rows) == 8, "gradient palette must contain original plus seven presets"
+    return [[int(colour, 16) for colour in row] for row in rows]
+
+
+GRADIENTS = gradient_colours()
+
+
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
-           transparency=44, roundness=8, shine=50, accent=0xFF07C160):
+           transparency=44, roundness=8, shine=50, accent=0xFF07C160,
+           gradient=0, strength=75):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -45,6 +58,11 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("keyRadius", roundness * 3.5)
     builder.setUniform("shine", shine / 50)
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
+    builder.setUniform("gradient", float(gradient))
+    builder.setUniform("strength", strength / 100)
+    for index, colour in enumerate(GRADIENTS[gradient]):
+        builder.setUniform("tint" + str(index),
+                           [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorTRANSPARENT)
@@ -317,6 +335,64 @@ def check_candidate_colour(blur):
     assert np.allclose(toolbar[42, 28, :3], art[0], atol=3), "toolbar logo recoloured"
 
 
+def check_gradients():
+    pixels = portrait_fixture()
+    pixels[72:184, 16:124, :3] = 251
+    pixels[96:154, 48:56, :3] = [38, 168, 107]
+    pixels[96:154, 47, :3] = [145, 210, 179]
+    art = np.array([[12, 120, 230], [230, 141, 35], [126, 56, 206]], np.uint8)
+    pixels[120:128, 20:44, :3] = np.repeat(art, 8, axis=0)
+
+    # Supplying the original palette, or a zero-strength preset, must retain
+    # the material byte-for-byte. This protects the default appearance.
+    baseline = render(pixels, True, 0, density=3.5, clip=(320, 760))
+    original = render(pixels, True, 0, density=3.5, clip=(320, 760),
+                      gradient=0, strength=100)
+    disabled = render(pixels, True, 0, density=3.5, clip=(320, 760),
+                      gradient=7, strength=0)
+    assert np.array_equal(original, baseline), "original gradient changed the default"
+    assert np.array_equal(disabled, baseline), "zero gradient strength changed the default"
+
+    # The seven presets are deliberately distinct on both keyboard palettes.
+    # Probe a background point, never a source glyph or keycap.
+    for daylight in (False, True):
+        samples = []
+        for gradient in range(1, 8):
+            out = render(pixels, True, 0, density=3.5, daylight=daylight,
+                         gradient=gradient, strength=75, clip=(420, 570))
+            samples.append(tuple(out[350, 310, :3]))
+        assert len(set(samples)) == 7, f"gradient presets collapsed in {'light' if daylight else 'dark'} mode"
+
+    # The added colour field lives below the host art. Text, selected words and
+    # the top safety mask remain under their existing tests' rendering paths.
+    masked = pixels.copy()
+    masked[:20] = [0, 0, 0, 0]
+    gradient = render(masked, True, 0, density=3.5, daylight=True,
+                      accent=0xFF4589FF, gradient=6, strength=75,
+                      clip=(136, 304))
+    assert gradient[11, 17, 3] == 0, "gradient filled the protected top mask"
+    assert np.allclose(gradient[124, 48:56], [69, 137, 255, 255], atol=7), \
+        "gradient recoloured the selected candidate"
+    artwork = render(masked, True, 0, density=3.5, daylight=True,
+                     gradient=6, strength=75, clip=(136, 304))
+    assert np.allclose(artwork[124, 24:44:8, :3], art, atol=4), \
+        "gradient recoloured keyboard artwork"
+    assert gradient[280, 68, :3].max() < 90, "gradient reduced key legend contrast"
+
+    # Gradients remain visible when compositor blur is unavailable and when
+    # transmission is disabled. Both fallback paths must stay opaque.
+    for blur, transmission, label in ((False, 44, "no blur"), (True, 0, "opaque")):
+        def swatch(preset, amount):
+            return render(pixels, blur, 0, density=3.5, gradient=preset,
+                          transparency=transmission, strength=amount,
+                          clip=(309, 349, 312, 352))[350, 310].astype(int)
+
+        plain, half, full = swatch(0, 100), swatch(4, 50), swatch(4, 100)
+        assert plain[3] == half[3] == full[3] == 255, f"{label} gradient lost opacity"
+        assert abs(full - plain).max() > 10, f"{label} gradient was not applied"
+        assert np.allclose(half, (plain + full) / 2, atol=2), f"{label} gradient strength"
+
+
 def bubble_effect():
     shader = ROOT / "app/src/main/java/io/github/wetypeglass/KeyBubbleMaterial.java"
     source = shader.read_text(encoding="utf-8").split('"""')[1]
@@ -422,5 +498,6 @@ if __name__ == "__main__":
     check_portrait_cap()
     check_daylight()
     check_style_controls()
+    check_gradients()
     check_key_bubbles()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, highlights, legend edges, green candidates, artwork, action colour and key bubbles")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, gradients, highlights, legend edges, green candidates, artwork, action colour and key bubbles")

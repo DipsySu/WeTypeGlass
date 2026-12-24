@@ -67,14 +67,16 @@ final class StyleReader {
             } catch (RuntimeException ignored) { /* still query on each keyboard open */ }
         }
         try (Cursor c = resolver.query(StyleProvider.URI,null,null,null,null)) {
-            if (c != null && c.getColumnCount() == 6 && c.moveToFirst()) {
+            if (c != null && c.getColumnCount() >= 6 && c.moveToFirst()) {
                 if (!persisted) {
                     try {
                         resolver.takePersistableUriPermission(StyleProvider.URI,Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         persisted = true;
                     } catch (RuntimeException ignored) { /* the current grant is enough */ }
                 }
-                return new GlassStyle(c.getInt(0),c.getInt(1),c.getInt(2),c.getInt(3),c.getInt(4),c.getInt(5));
+                return new GlassStyle(c.getInt(0),c.getInt(1),c.getInt(2),c.getInt(3),c.getInt(4),c.getInt(5),
+                        c.getColumnCount() >= 8 ? c.getInt(6) : GlassStyle.DEFAULT.gradient,
+                        c.getColumnCount() >= 8 ? c.getInt(7) : GlassStyle.DEFAULT.strength);
             }
         } catch (RuntimeException ignored) { /* before the first settings visit */ }
         return null;

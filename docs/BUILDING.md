@@ -26,7 +26,7 @@ py -3.10 -m venv .venv
 
 - `EditorToneTest.java` 使用本机 JVM 测试文字透明度、色差、亮度阈值及回退判断。
 - `GlassStyleTest.java` 验证默认值、越界处理和固定深色模式的透光范围。
-- `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键和无模糊回退。无需手机或个人截图。
+- `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键、渐变强度、七款渐变的深浅色和无模糊回退。无需手机或个人截图。
 - 在真机上分别打开桌面搜索和设置搜索，检查大圆角与键面。在空白测试框输入拼音，检查左侧首字母、候选、数字面板和禁用模块后的恢复效果。分别在深浅色键盘上短按、长按 Q、F、P 并左右滑选，检查气泡边缘、选中底色和字母笔画。无需提交查询。
 
 ## 代码结构
@@ -40,10 +40,13 @@ py -3.10 -m venv .venv
 | `GlassSession.java` | 视图绑定、布局检查、配置刷新与释放 |
 | `EditorTone.java` | 在符合条件的输入框上请求一次文字样式，按正文颜色估计配色 |
 | `GlassMaterial.java` | RuntimeShader 和 AGSL，负责玻璃、键帽、图标和候选词 |
+| `GradientPalette.java` | 设置页色卡与键盘共用的名称和色值，编号 0 保留原色 |
 | `KeyBubbles.java`、`KeyBubbleMaterial.java` | 单独处理输入法窗口中的普通和长按气泡，复用键盘配色与高光 |
 | `Backdrop.java` | 有限区域的背景模糊与失败回退 |
 | `SettingsActivity.java`、`KeyboardPreview.java` | LSPosed 设置入口、手绘样例、实时预览和恢复默认 |
-| `GlassStyle.java`、`StyleProvider.java`、`StyleReader.java` | 六项外观参数、定向只读授权、输入法异步读取 |
+| `GlassStyle.java`、`StyleProvider.java`、`StyleReader.java` | 八项外观参数、定向只读授权、输入法异步读取 |
+
+预设 1 延续旧版「雾光」预览。其余配色参考观默的[柔雾渐变](https://x.com/guanmo_ai/status/2133805710861291976)、[电影胶片渐变](https://x.com/guanmo_ai/status/2132777694077010273)和[呼吸感柔雾渐变](https://x.com/guanmo_ai/status/2135919388473913687)。`GlassMaterial` 在键盘坐标中计算颜色和明暗，只修改玻璃底板。预设编号已持久化，增加新款时应追加，保留已有编号。
 
 微信输入法 4.0.2（60201）的按键气泡是输入法窗口根视图下的独立子视图。适配其他版本时需重新核对 `KeyBubbles` 中的两个视图类名。未匹配时保留原有气泡，避免影响其他浮层。
 

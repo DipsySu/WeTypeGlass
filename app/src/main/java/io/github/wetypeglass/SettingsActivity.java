@@ -28,8 +28,9 @@ import android.widget.Toast;
 public final class SettingsActivity extends Activity {
     private static final int FULL = -1, WRAP = -2;
     private static final String[] THEMES = {"跟随应用", "浅色", "深色"};
-    private static final String[] LABELS = {"透光度", "模糊半径", "键帽圆角", "边缘高光"};
-    private static final int[] MIN = {0, 0, 3, 0}, MAX = {80, 34, 14, 100};
+    private static final int STRENGTH = 4;
+    private static final String[] LABELS = {"透光度", "模糊半径", "键帽圆角", "边缘高光", "渐变强度"};
+    private static final int[] MIN = {0, 0, 3, 0, 0}, MAX = {80, 34, 14, 100, 100};
     private static final int[] COLORS = {0xff07c160,0xff168dd8,0xff546fee,0xff9e61de,0xffe05687,0xffe87926};
     private static final String[] NAMES = {"微信绿","湖蓝","靛蓝","鸢尾紫","玫瑰粉","琥珀橙"};
     private final TextView[] tabs = new TextView[THEMES.length];
@@ -39,7 +40,8 @@ public final class SettingsActivity extends Activity {
     private boolean dark, binding;
     private int ink, muted, accent, panel, track;
     private GlassStyle saved;
-    private int mode, colorIndex;
+    private final GradientChoice[] gradients = new GradientChoice[GradientPalette.NAMES.length];
+    private int mode, colorIndex, gradient;
     private TextView colorName, status;
     private KeyboardPreview preview;
     private final Runnable persist = this::save;
@@ -116,11 +118,12 @@ public final class SettingsActivity extends Activity {
             tabs[i].setOnClickListener(v -> { mode = index; render(); save(); });
             modes.addView(tabs[i],new LinearLayout.LayoutParams(0,FULL,1));
         }
+        controls.addView(gradientPanel(),spaced(WRAP,14));
         LinearLayout material = column();
         material.setBackground(shape(panel,21));
         material.setPadding(dp(16),dp(4),dp(14),dp(4));
-        controls.addView(material,spaced(WRAP,14));
-        for (int i=0;i<LABELS.length;i++) addControl(material,i);
+        controls.addView(material,spaced(WRAP,12));
+        for (int i=0;i<STRENGTH;i++) addControl(material,i);
 
         LinearLayout colors = column();
         colors.setBackground(shape(panel,21));
@@ -154,6 +157,57 @@ public final class SettingsActivity extends Activity {
         status.setText(!granted ? "已保存到本机，请确认已安装微信输入法后重新打开此页"
                 : StyleProvider.linked(this) ? "自动保存 · 重新调出微信输入法即可查看效果"
                 : "自动保存 · 微信输入法尚未读取过设置\n请先重载输入法，再回到此页，然后调出键盘");
+    }
+
+    private LinearLayout gradientPanel() {
+        LinearLayout group = column();
+        group.setBackground(shape(panel,21));
+        group.setPadding(dp(16),dp(14),dp(14),0);
+        group.addView(text("键盘渐变",15,ink),full(WRAP));
+        for (int start=0;start<gradients.length;start+=4) {
+            LinearLayout line = row();
+            group.addView(line,spaced(62,6));
+            for (int i=start;i<Math.min(start+4,gradients.length);i++) {
+                int index = i;
+                gradients[i] = new GradientChoice(i);
+                gradients[i].setOnClickListener(v -> {
+                    gradient = index;
+                    render();
+                    save();
+                });
+                line.addView(gradients[i],new LinearLayout.LayoutParams(0,FULL,1));
+            }
+        }
+        addControl(group,STRENGTH);
+        return group;
+    }
+
+    private final class GradientChoice extends TextView {
+        private final GradientDrawable sample;
+        private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        GradientChoice(int i) {
+            super(SettingsActivity.this);
+            setText(GradientPalette.NAMES[i]);
+            setTextSize(12);
+            setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            setPadding(0,0,0,dp(5));
+            setBackground(ripple());
+            setFocusable(true);
+            sample = new GradientDrawable(GradientDrawable.Orientation.TL_BR,GradientPalette.COLORS[i]);
+            sample.setCornerRadius(dp(9));
+            outline.setStyle(Paint.Style.STROKE);
+            outline.setStrokeWidth(dp(1.7f));
+            outline.setColor(accent);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            sample.setBounds(dp(7),dp(5),getWidth()-dp(7),dp(35));
+            sample.draw(canvas);
+            if (isSelected()) canvas.drawRoundRect(dp(4),dp(2),getWidth()-dp(4),dp(38),
+                    dp(12),dp(12),outline);
+            super.onDraw(canvas);
+        }
     }
 
     private void addControl(LinearLayout container, int i) {
@@ -197,9 +251,10 @@ public final class SettingsActivity extends Activity {
     private void bind(GlassStyle s) {
         binding = true;
         mode = s.mode;
+        gradient = s.gradient;
         colorIndex = 0;
         for (int i=0;i<COLORS.length;i++) if (COLORS[i] == s.accent) colorIndex = i;
-        int[] p = {s.transparency,s.blur,s.roundness,s.shine};
+        int[] p = {s.transparency,s.blur,s.roundness,s.shine,s.strength};
         for (int i=0;i<p.length;i++) sliders[i].setProgress(p[i]);
         binding = false;
         render();
@@ -207,7 +262,8 @@ public final class SettingsActivity extends Activity {
 
     private GlassStyle selection() {
         return new GlassStyle(mode,sliders[0].getProgress(),sliders[1].getProgress(),
-                sliders[2].getProgress(),sliders[3].getProgress(),COLORS[colorIndex]);
+                sliders[2].getProgress(),sliders[3].getProgress(),COLORS[colorIndex],
+                gradient,sliders[STRENGTH].getProgress());
     }
 
     private void render() {
@@ -219,9 +275,17 @@ public final class SettingsActivity extends Activity {
             tabs[i].setTextColor(active ? accent : muted);
             tabs[i].setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
+        for (int i=0;i<gradients.length;i++) {
+            boolean active = i == gradient;
+            gradients[i].setSelected(active);
+            gradients[i].setTextColor(active ? accent : muted);
+        }
+        sliders[STRENGTH].setEnabled(gradient != 0);
+        sliders[STRENGTH].setAlpha(gradient != 0 ? 1f : 0.35f);
         for (int i=0;i<values.length;i++) {
             int n = sliders[i].getProgress();
-            values[i].setText(n + (i == 1 || i == 2 ? " dp" : "%"));
+            values[i].setText(i == STRENGTH && gradient == 0 ? "关闭" :
+                    n + (i == 1 || i == 2 ? " dp" : "%"));
         }
         for (int i=0;i<swatches.length;i++) {
             swatches[i].setSelected(i == colorIndex);
@@ -249,7 +313,7 @@ public final class SettingsActivity extends Activity {
         new AlertDialog.Builder(this,dark ? android.R.style.Theme_Material_Dialog_Alert
                 : android.R.style.Theme_Material_Light_Dialog_Alert)
                 .setTitle("恢复默认外观？")
-                .setMessage("将恢复跟随应用、默认玻璃效果和微信绿。")
+                .setMessage("将恢复跟随应用、原色玻璃和微信绿。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("恢复", (dialog,which) -> {
                     bind(GlassStyle.DEFAULT);
