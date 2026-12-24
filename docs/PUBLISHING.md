@@ -1,6 +1,6 @@
 # LSPosed 收录与发布
 
-开发工作保留在私有源码库。公开发布目标固定为 `Xposed-Modules-Repo/io.github.dipsysu.wetypeglass`。不要把私有仓库的 origin 改到这个地址。发布脚本仅在临时目录中操作独立的公开仓库。
+源码在公开仓库 `DipsySu/WeTypeGlass`，推版本标签时由 Actions 在那里创建 Release，见[签名说明](SIGNING.md)。LSPosed 收录的发布目标固定为 `Xposed-Modules-Repo/io.github.dipsysu.wetypeglass`，两边使用同一把正式密钥。不要把源码仓库的 origin 改到这个地址。发布脚本仅在临时目录中操作独立的公开仓库。
 
 ## 首次提交前
 

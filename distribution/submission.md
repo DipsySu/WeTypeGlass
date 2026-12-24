@@ -17,5 +17,5 @@ WeTypeGlass is a visual customization module for WeType. It adds frosted glass k
 ## 提交后
 
 1. 接受 [模块仓库邀请](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/invitations)，在 GitHub 网页将仓库 Description 设为 **微信键盘·雾光**。
-2. 预览公开介绍、隐私说明和发布包。确认版本与证书无误后，按[发布说明](../docs/PUBLISHING.md)发布。不要将私有仓库转移到该组织。
+2. 预览公开介绍、隐私说明和发布包。确认版本与证书无误后，按[发布说明](../docs/PUBLISHING.md)发布。不要将源码仓库转移到该组织。
 3. 在 [LSPosed 仓库](https://modules.lsposed.org/) 搜索模块名。仅创建仓库不会触发完整收录。

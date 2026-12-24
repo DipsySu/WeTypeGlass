@@ -46,9 +46,9 @@ if (!(Test-Path -LiteralPath $file)) {
 | 触发 | 结果 |
 | --- | --- |
 | 推送 `main` 或提交 PR | 运行测试，构建开发签名包，保存为 `WeTypeGlass-development` |
-| 推送 `版本码-版本名` 标签（如 `8-2.0.0`），或在 Actions 页手动运行 | 测试通过后用正式密钥签名，核对固定的证书指纹，保存为 `WeTypeGlass-release` |
+| 推送 `版本码-版本名` 标签（如 `8-2.0.0`），或在 Actions 页手动运行 | 测试通过后用正式密钥签名，核对固定的证书指纹，保存为 `WeTypeGlass-release`。推标签时还会在本仓库创建带 APK 和校验文件的 Release |
 
-标签必须与清单中的版本一致，否则正式构建会中断。产物只作为 Actions Artifact 保存，不会自动发布到任何地方。
+标签必须与清单中的版本一致，否则正式构建会中断。推标签创建的 Release 以 `distribution/notes/` 里对应版本的说明为正文，缺少说明文件时会中断。手动运行只保存 Actions Artifact，不创建 Release。LSPosed 官方模块仓库不会自动更新，步骤见[发布说明](PUBLISHING.md)。
 
 正式构建读取三个仓库 Secret。在保存有 `release.p12` 的电脑上用 [GitHub CLI](https://cli.github.com/) 设置一次，后两条命令会提示输入，内容不会进入命令历史。
 
@@ -59,7 +59,7 @@ gh secret set RELEASE_KEYSTORE_PASSWORD --repo DipsySu/WeTypeGlass
 gh secret set RELEASE_KEY_ALIAS --repo DipsySu/WeTypeGlass
 ```
 
-这样会在 GitHub 保存一份加密的正式私钥副本。能向仓库推送标签或修改工作流的人都可以让它签名，请保持仓库私有并只授予自己写入权限。密钥只在正式构建任务的签名步骤中解码到运行器临时目录，步骤结束即删除。测试依赖只安装在另一个不接触密钥的任务里。更换密钥后重新运行以上命令，并更新 [lsp-common.ps1](../scripts/lsp-common.ps1) 中的证书指纹。
+这样会在 GitHub 保存一份加密的正式私钥副本。能向仓库推送标签或修改工作流的人都可以让它签名，仓库是公开的，请只授予自己写入权限，合并外部 PR 前仔细检查对工作流和构建脚本的改动。来自 fork 的 PR 读不到这些 Secret。密钥只在正式构建任务的签名步骤中解码到运行器临时目录，步骤结束即删除。测试依赖只安装在另一个不接触密钥的任务里。更换密钥后重新运行以上命令，并更新 [lsp-common.ps1](../scripts/lsp-common.ps1) 中的证书指纹。
 
 本地无人值守构建可用同样的方式传入密码，`-KeyStorePasswordEnv` 的值是环境变量名而不是密码本身。
 

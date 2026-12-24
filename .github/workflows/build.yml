@@ -70,6 +70,8 @@ jobs:
     needs: test
     runs-on: windows-latest
     timeout-minutes: 20
+    permissions:
+      contents: write # only to publish the GitHub Release for a tag
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -144,3 +146,17 @@ jobs:
             dist/release/*.apk.sha256
           if-no-files-found: error
           retention-days: 30
+      - name: Publish the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./scripts/lsp-common.ps1
+          $plan = Get-LspPlan
+          $notes = "distribution/notes/$($plan.tag).md"
+          if (!(Test-Path -LiteralPath $notes)) { throw "Missing $notes." }
+          $apk = "dist/release/$($plan.apk)"
+          gh release create $plan.tag --repo $env:GITHUB_REPOSITORY --verify-tag `
+              --title "微信键盘·雾光 $($plan.versionName)" --notes-file $notes $apk "$apk.sha256"
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
