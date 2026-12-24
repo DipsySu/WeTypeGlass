@@ -3,6 +3,7 @@ package io.github.wetypeglass;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.database.Cursor;
 import android.os.Handler;
@@ -20,8 +21,16 @@ final class StyleReader {
         return t;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** The IME's own copy of the last style it read, for when the grant is gone after a module update. */
+    private static final String KEPT = "wetypeglass-style";
+    private static final String[] KEYS = {
+            "mode","transparency","blur","roundness","shine","accent","gradient","strength"
+    };
     private static boolean persisted;
+    // Touched on the IO thread only.
+    private static boolean settled;
     private static GlassStyle cached = GlassStyle.DEFAULT;
+    private final Context app;
     private final ContentResolver resolver;
     private final Consumer<GlassStyle> changed;
     private volatile boolean closed;
@@ -32,7 +41,8 @@ final class StyleReader {
     };
 
     StyleReader(Context context,Consumer<GlassStyle> changed) {
-        this.resolver = context.getApplicationContext().getContentResolver();
+        this.app = context.getApplicationContext();
+        this.resolver = app.getContentResolver();
         this.changed = changed;
     }
 
@@ -44,12 +54,17 @@ final class StyleReader {
         reading = true;
         IO.execute(() -> {
             if (closed) return;
-            GlassStyle result = fetch();
+            GlassStyle read = fetch();
+            if (read != null) keep(read);
+            // Only until the first successful read in this process: a later failure keeps what is shown.
+            else if (!settled) read = kept();
+            settled = true;
+            GlassStyle result = read;
             MAIN.post(() -> {
                 if (closed) return;
                 reading = false;
                 // A failed read keeps the last good style. Defaults apply only
-                // until the first successful read in this process.
+                // when the module has never been read on this phone.
                 if (result != null) {
                     cached = result;
                     if (!value.equals(result)) { value = result; changed.accept(result); }
@@ -80,6 +95,27 @@ final class StyleReader {
             }
         } catch (RuntimeException ignored) { /* before the first settings visit */ }
         return null;
+    }
+
+    private void keep(GlassStyle s) {
+        try {
+            if (s.equals(kept())) return;
+            int[] v = {s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,s.gradient,s.strength};
+            SharedPreferences.Editor edit = app.getSharedPreferences(KEPT,Context.MODE_PRIVATE).edit();
+            for (int i=0;i<KEYS.length;i++) edit.putInt(KEYS[i],v[i]);
+            edit.apply();
+        } catch (RuntimeException ignored) { /* the next read asks the module again */ }
+    }
+
+    private GlassStyle kept() {
+        try {
+            SharedPreferences p = app.getSharedPreferences(KEPT,Context.MODE_PRIVATE);
+            if (!p.contains(KEYS[0])) return null;
+            GlassStyle d = GlassStyle.DEFAULT;
+            return new GlassStyle(p.getInt(KEYS[0],d.mode),p.getInt(KEYS[1],d.transparency),
+                    p.getInt(KEYS[2],d.blur),p.getInt(KEYS[3],d.roundness),p.getInt(KEYS[4],d.shine),
+                    p.getInt(KEYS[5],d.accent),p.getInt(KEYS[6],d.gradient),p.getInt(KEYS[7],d.strength));
+        } catch (RuntimeException e) { return null; }
     }
 
     void stop() {
