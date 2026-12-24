@@ -40,7 +40,7 @@ py -3.10 -m venv .venv
 | `GlassSession.java` | 视图绑定、布局检查、配置刷新与释放 |
 | `EditorTone.java` | 在符合条件的输入框上请求一次文字样式，按正文颜色估计配色 |
 | `GlassMaterial.java` | RuntimeShader 和 AGSL，负责玻璃、键帽、图标和候选词 |
-| `GradientPalette.java` | 设置页色卡与键盘共用的名称和色值，编号 0 保留原色 |
+| `GradientPalette.java` | 设置页色卡与键盘共用的名称和色值，编号 0 保留原色。键盘底板与按键气泡共用其中的渐变色场 |
 | `KeyBubbles.java`、`KeyBubbleMaterial.java` | 单独处理输入法窗口中的普通和长按气泡，复用键盘配色与高光 |
 | `Backdrop.java` | 有限区域的背景模糊与失败回退 |
 | `SettingsActivity.java`、`KeyboardPreview.java` | LSPosed 设置入口、手绘样例、实时预览和恢复默认 |
@@ -48,7 +48,7 @@ py -3.10 -m venv .venv
 
 预设 1 延续旧版「雾光」预览。其余配色参考观默的[柔雾渐变](https://x.com/guanmo_ai/status/2133805710861291976)、[电影胶片渐变](https://x.com/guanmo_ai/status/2132777694077010273)和[呼吸感柔雾渐变](https://x.com/guanmo_ai/status/2135919388473913687)。`GlassMaterial` 在键盘坐标中计算颜色和明暗，只修改玻璃底板。预设编号已持久化，增加新款时应追加，保留已有编号。
 
-微信输入法 4.0.2（60201）的按键气泡是输入法窗口根视图下的独立子视图。适配其他版本时需重新核对 `KeyBubbles` 中的两个视图类名。未匹配时保留原有气泡，避免影响其他浮层。
+微信输入法 4.0.2（60201）的按键气泡是输入法窗口根视图下的独立子视图。适配其他版本时需重新核对 `KeyBubbles` 中的两个视图类名和 `HOST_VERSION`。版本号或类名未匹配时保留原有气泡，避免影响其他浮层。
 
 调整布局时，先核对 `portrait` 和 `keyBox` 的匹配条件，再补合成样本。保留未匹配布局的回退路径。背景模糊使用系统内部接口，机型差异可能影响效果。
 

@@ -8,7 +8,17 @@ import skia
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADER = ROOT / "app/src/main/java/io/github/wetypeglass/GlassMaterial.java"
-SOURCE = SHADER.read_text(encoding="utf-8").split('"""')[1]
+
+
+def shader_source(path):
+    # Both materials splice the shared colour field between two text blocks.
+    palette = path.with_name("GradientPalette.java").read_text(encoding="utf-8")
+    blocks = path.read_text(encoding="utf-8").split('"""')
+    assert len(blocks) == 5 and "GradientPalette.FIELD" in blocks[2], path.name
+    return blocks[1] + palette.split('"""')[1] + blocks[3]
+
+
+SOURCE = shader_source(SHADER)
 EFFECT = skia.RuntimeEffect.MakeForShader(SOURCE)
 RGBA = dict(
     colorType=skia.ColorType.kRGBA_8888_ColorType,
@@ -394,13 +404,11 @@ def check_gradients():
 
 
 def bubble_effect():
-    shader = ROOT / "app/src/main/java/io/github/wetypeglass/KeyBubbleMaterial.java"
-    source = shader.read_text(encoding="utf-8").split('"""')[1]
-    return skia.RuntimeEffect.MakeForShader(source)
+    return skia.RuntimeEffect.MakeForShader(shader_source(SHADER.with_name("KeyBubbleMaterial.java")))
 
 
 def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
-                  accent=0xFF07C160):
+                  accent=0xFF07C160, gradient=0, strength=75, at=(0.0, 0.0)):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(bubble_effect())
@@ -411,6 +419,12 @@ def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
     builder.setUniform("shine", shine)
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255
                                       for bit in (16, 8, 0)])
+    builder.setUniform("sheet", [float(at[0]), float(at[1]), 1272.0, 1008.0])
+    builder.setUniform("gradient", float(gradient))
+    builder.setUniform("strength", strength / 100)
+    for index, colour in enumerate(GRADIENTS[gradient]):
+        builder.setUniform("tint" + str(index),
+                           [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
     surface = skia.Surface(width, height)
     surface.getCanvas().clear(skia.ColorTRANSPARENT)
     surface.getCanvas().drawPaint(skia.Paint(Shader=builder.makeShader()))
@@ -476,6 +490,25 @@ def check_key_bubbles():
     q = render_bubble(curved, daylight=True)
     assert q[94, 87, :3].min() > 245, "dark speck at a selected stroke junction"
     assert q[100, 170, :3].min() > 225, "long press: body did not follow daylight"
+
+    # A tinted sheet tints the bubble with the colour under it. Original and
+    # 0% keep the neutral material, and the label stays readable.
+    for daylight in (False, True):
+        plain = render_bubble(dark, daylight=daylight)
+        assert np.array_equal(plain, render_bubble(dark, daylight=daylight, gradient=3, strength=0)), \
+            "zero gradient strength changed the bubble"
+        sheet = render(portrait_fixture(), True, 0, density=3.5, daylight=daylight,
+                       gradient=3, strength=100, transparency=0)
+        for at in ((40, 150), (980, 420)):
+            out = render_bubble(dark, daylight=daylight, gradient=3, strength=100, at=at)
+            face = out[100, 60, :3].astype(int)
+            under = sheet[at[1] + 100, at[0] + 60, :3].astype(int)
+            assert out[0, 0, 3] == 0 and out[100, 60, 3] > 240, "tinted bubble outline"
+            assert abs(face - plain[100, 60, :3]).max() > 6, "bubble ignored the gradient"
+            # Matcha: green leads on the sheet and on the bubble above it.
+            assert under[1] > under[2] and face[1] > face[2], f"bubble hue {face} over {under}"
+            assert abs(int(out[170, 96, :3].mean()) - int(out[170, 70, :3].mean())) > 110, \
+                "tinted bubble label contrast"
 
     opaque = render_bubble(dark, daylight=True, transmission=0.0)
     assert opaque[170, 70, 3] == 255, "zero transmission should be opaque"

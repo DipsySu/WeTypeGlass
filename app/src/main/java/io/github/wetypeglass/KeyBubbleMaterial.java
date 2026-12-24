@@ -7,7 +7,9 @@ import android.graphics.RuntimeShader;
 final class KeyBubbleMaterial {
     private KeyBubbleMaterial() {}
 
-    static RenderEffect create(int width, int height, boolean light, GlassStyle style) {
+    /** x and y place the bubble in the glass sheet, whose size is sheetWidth by sheetHeight. */
+    static RenderEffect create(int width, int height, float x, float y, float sheetWidth,
+                               float sheetHeight, boolean light, GlassStyle style) {
         RuntimeShader shader = new RuntimeShader(SOURCE);
         shader.setFloatUniform("size", (float) width, (float) height);
         shader.setFloatUniform("daylight", light ? 1f : 0f);
@@ -15,6 +17,8 @@ final class KeyBubbleMaterial {
         shader.setFloatUniform("shine", style.shine / 50f);
         shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,
                 ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
+        shader.setFloatUniform("sheet", x, y, Math.max(1f, sheetWidth), Math.max(1f, sheetHeight));
+        GradientPalette.bind(shader, style);
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 
@@ -25,7 +29,12 @@ final class KeyBubbleMaterial {
         uniform float transmission;
         uniform float shine;
         uniform float3 accentRgb;
+        uniform float4 sheet;
 
+        float luma(float3 c) {
+            return dot(c, float3(0.25, 0.65, 0.10));
+        }
+        """ + GradientPalette.FIELD + """
         float coverage(float2 p) {
             if (min(p.x,p.y) < 0.0 || max(p.x-size.x,p.y-size.y) >= 0.0) return 0.0;
             return float(content.eval(p).a);
@@ -89,6 +98,14 @@ final class KeyBubbleMaterial {
             float3 dark = mix(float3(0.305,0.316,0.338),float3(0.205,0.212,0.226),t);
             float3 pearl = mix(float3(0.997,0.999,1.0),float3(0.900,0.924,0.955),t);
             float3 face = mix(dark,pearl,daylight);
+            if (gradient > 0.5 && strength > 0.0) {
+                // Neutral grey looks hard on a tinted sheet. Continue the colour
+                // under the bubble, lifted to the brightness of a keycap.
+                float2 uv = clamp((sheet.xy+p)/sheet.zw,0.0,1.0);
+                float3 glass = mix(backdropTint(uv),float3(1.0),mix(0.20,0.74,daylight));
+                glass *= mix(1.0,mix(0.74,0.93,daylight),t);
+                face = mix(face,glass,strength);
+            }
             float glint = shine*(0.24*top + 0.105*side + 0.06*bottom);
             face = mix(face,float3(1.0),clamp(glint,0.0,1.0));
             face *= 1.0 - daylight*shine*(0.033*shoulder + 0.055*side + 0.086*bottom);

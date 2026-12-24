@@ -1,5 +1,7 @@
 package io.github.wetypeglass;
 
+import android.graphics.RuntimeShader;
+
 /** Stable IDs shared by the settings swatches, preview and IME. */
 final class GradientPalette {
     private GradientPalette() {}
@@ -21,4 +23,72 @@ final class GradientPalette {
             {0xffffffff, 0xffa2efe8, 0xff70c4fa, 0xff4e8bff},
             {0xffffffff, 0xfff7c2e4, 0xffc6a8fc, 0xff87a8ff}
     };
+
+    static void bind(RuntimeShader shader, GlassStyle style) {
+        shader.setFloatUniform("gradient", (float) style.gradient);
+        shader.setFloatUniform("strength", style.strength / 100f);
+        int[] stops = COLORS[style.gradient];
+        for (int i = 0; i < stops.length; i++) {
+            int rgb = stops[i];
+            shader.setFloatUniform("tint" + i, ((rgb >>> 16) & 255) / 255f,
+                    ((rgb >>> 8) & 255) / 255f, (rgb & 255) / 255f);
+        }
+    }
+
+    // Shared by the keyboard sheet and the key bubbles, so a bubble continues
+    // the colour under it. The including shader declares daylight and luma().
+    static final String FIELD = """
+            uniform float gradient;
+            uniform float strength;
+            uniform float3 tint0;
+            uniform float3 tint1;
+            uniform float3 tint2;
+            uniform float3 tint3;
+
+            // Evaluate a continuous colour field in sheet coordinates. No texture,
+            // screenshot, animation loop or per-key gradient repaints.
+            float3 backdropTint(float2 uv) {
+                float x = uv.x, y = uv.y;
+                float3 c;
+                float saturation;
+                if (gradient < 1.5) {
+                    // The overlapping teal, violet and amber folds of the original preview.
+                    float3 sky = mix(tint0,tint3,smoothstep(0.08,1.05,x));
+                    float3 wave = mix(tint1,tint2,smoothstep(0.04,0.85,x));
+                    float crest = y + 0.46*(x-0.5)*(x-0.5);
+                    c = mix(sky,wave,smoothstep(0.01,0.62,crest+0.30-0.62*x));
+                    c = mix(c,mix(float3(0.094,0.239,0.349),tint2,x),smoothstep(0.40,1.06,crest));
+                    saturation = 0.49;
+                } else if (gradient < 3.5) {
+                    // Soft diagonal ribbon of light, fading into the darker corner.
+                    float t = 0.63*x + 0.48*y - 0.10*x*(1.0-y);
+                    c = mix(tint1,tint0,smoothstep(0.01,0.34,t));
+                    c = mix(c,tint2,smoothstep(0.30,0.76,t));
+                    c = mix(c,tint3,smoothstep(0.61,1.10,t));
+                    saturation = 1.12;
+                } else if (gradient < 5.5) {
+                    // Warm spill on the left and a cool shadow drifting across the horizon.
+                    float t = y + 0.21*x;
+                    c = mix(tint1,tint2,smoothstep(0.03,0.94,x+0.16*y));
+                    c = mix(tint0,c,smoothstep(-0.08,0.58,t));
+                    c = mix(c,tint3,smoothstep(0.47,1.10,t));
+                    saturation = 0.55;
+                } else {
+                    // Feathered pools of colour, with light around the outside.
+                    float2 d = uv-float2(0.52,0.49);
+                    d.y += 0.26*d.x;
+                    c = mix(tint1,tint2,smoothstep(0.06,0.62,x));
+                    c = mix(c,tint3,smoothstep(0.39,0.95,x+0.10*y));
+                    c = mix(tint0,c,1.0-smoothstep(0.05,0.57,dot(d,d)));
+                    saturation = 0.60;
+                }
+                // Hold background brightness in a readable range, even for palettes
+                // that go from near-white to near-black. Preserve the original hues.
+                float l = luma(c);
+                float3 hue = (c-l)*saturation;
+                float3 night = clamp(float3(0.028+0.26*l)+hue,0.025,0.55);
+                float3 day = clamp(float3(0.70+0.275*l)+0.72*hue,0.52,1.0);
+                return mix(night,day,daylight);
+            }
+            """;
 }
