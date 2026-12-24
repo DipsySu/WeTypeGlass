@@ -74,7 +74,7 @@
 
 ## 反馈
 
-如遇显示异常，请在 [Issues](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/issues) 附上机型、系统及微信输入法版本、键盘布局和复现步骤。建议用空白搜索框复现，截图仅保留键盘区域，遮去私人候选词和剪贴板建议。
+如遇显示异常，请在 [Issues](https://github.com/DipsySu/WeTypeGlass/issues) 附上机型、系统及微信输入法版本、键盘布局和复现步骤。建议用空白搜索框复现，截图仅保留键盘区域，遮去私人候选词和剪贴板建议。
 
 <div align="center">
 <sub>雾光是独立开发的第三方外观模块 · <a href="https://github.com/DipsySu/WeTypeGlass">源码</a> · <a href="https://github.com/DipsySu/WeTypeGlass/blob/main/listing/PRIVACY.md">隐私说明</a></sub>
