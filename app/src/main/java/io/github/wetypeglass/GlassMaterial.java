@@ -45,6 +45,9 @@ final class GlassMaterial {
         uniform float keyRadius;
         uniform float3 accentRgb;
 
+        // Half the width of a toolbar button where toolCentre crosses it.
+        const float TOOL_CHORD = 30.56;
+
         float luma(float3 c) {
             return dot(c, float3(0.25, 0.65, 0.10));
         }
@@ -97,6 +100,27 @@ final class GlassMaterial {
         }
         bool toolPaint(float r) {
             return r > 0.96 || abs(r-0.239) < 0.018 || abs(r-0.302) < 0.018;
+        }
+        // The middle of the toolbar scrolls freely between x = 200 and 1077.
+        // Return the centre of one of its buttons, or a negative value.
+        // Every pixel walks the same samples, so all lenses agree on it.
+        float toolCentre(float s) {
+            float x = 206.0;
+            bool inside = toolPaint(swatch(x,59.0,s).r);
+            for (int i = 0; i < 28; i++) {
+                bool next = toolPaint(swatch(x+6.0,59.0,s).r);
+                if (next && !inside) {
+                    float low = x, high = x+6.0;
+                    for (int j = 0; j < 4; j++) {
+                        float mid = 0.5*(low+high);
+                        if (toolPaint(swatch(mid,59.0,s).r)) high = mid; else low = mid;
+                    }
+                    return 0.5*(low+high)+TOOL_CHORD;
+                }
+                inside = next;
+                x += 6.0;
+            }
+            return -1.0;
         }
         float portrait(float s) {
             if (abs(size.y/s-1008.0) > 2.0) return 0.0;
@@ -280,12 +304,19 @@ final class GlassMaterial {
             float night = 1.0 - smoothstep(0.43, 0.60, base);
             float day = daylight;
             float panel = portrait(scale);
-            // Only the empty toolbar has clearance for large top corners.
+            // Only the toolbar has clearance for large top corners. Identify it
+            // by its two fixed ends, because the buttons between them scroll.
             // Pin the blur region to the safe radius even as the row changes.
-            bool toolbar = panel == 1.0 && u.y < 196.0
-                    && toolPaint(swatch(96.0,58.0,scale).r) && gap(swatch(169.0,101.0,scale))
-                    && toolPaint(swatch(1017.0,64.0,scale).r);
-            float radius = toolbar ? 74.0*scale : corner;
+            float3 lead = swatch(96.0,58.0,scale);
+            bool ends = u.y < 196.0 && gap(swatch(169.0,101.0,scale))
+                    && toolPaint(swatch(1177.5,58.0,scale).r);
+            bool toolbar = panel == 1.0 && ends && toolPaint(lead.r);
+            // A long press replaces the logo with a green tick and the keys
+            // with a tool picker. Its buttons wobble under badges, so they
+            // keep the host silhouettes. Only the corners stay as they were.
+            bool wide = toolbar || (ends && abs(size.y/scale-1008.0) <= 2.0
+                    && greenLevel(lead) > 0.25);
+            float radius = wide ? 74.0*scale : corner;
             float2 edge = float2(min(q.x, size.x-q.x), q.y);
             float2 a = float2(radius)-edge;
             float dist = length(max(a,float2(0.0))) + min(max(a.x,a.y),0.0) - radius;
@@ -323,11 +354,23 @@ final class GlassMaterial {
                 }
             }
             if (toolbar) {
-                float x = 252.5+153.0*floor((u.x-176.0)/153.0);
-                if (u.x < 176.0) x = 95.0;
-                if (u.x > 1094.0) x = 1177.5;
-                float3 paint = swatch(x,59.0,scale);
-                if (toolPaint(paint.r))
+                float x = u.x < 176.0 ? 95.0 : 1177.5;
+                float2 probe = float2(x,59.0);
+                bool found = u.x < 176.0 || u.x > 1094.0;
+                if (!found && u.x >= 200.0 && u.x < 1077.0 && abs(u.y-101.0) < 62.0) {
+                    float first = toolCentre(scale);
+                    x = first+153.0*floor((u.x-first)/153.0+0.5);
+                    // The host clips a button at either end of the strip. Probe
+                    // the visible part, above the icon where that is possible.
+                    float inside = clamp(x,203.0,1074.0);
+                    probe = float2(inside,abs(inside-x) < 28.0 ? 59.0 : 101.0);
+                    // A wider chip is not a button. Its middle has no gap.
+                    float between = x+76.5;
+                    found = first > 0.0 && abs(inside-x) < 49.0
+                            && (between > 1074.0 || gap(swatch(between,101.0,scale)));
+                }
+                float3 paint = swatch(probe.x,probe.y,scale);
+                if (found && toolPaint(paint.r))
                     return half4(lens(u-float2(x,101.0),float2(52.0),52.0,
                                       scale,c,paint,true,plate)*cover);
             }

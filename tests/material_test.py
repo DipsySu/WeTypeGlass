@@ -157,7 +157,7 @@ def check_dark_portrait():
     pixels[249:312, 65:73, :3] = 239
     pixels[249:312, 64, :3] = 167
     pixels[50:72, 86:102, :3] = 77
-    pixels[52:74, 1005:1030, :3] = 61
+    pixels[50:72, 1165:1190, :3] = 61
     pixels[759:912, 453:850, :3] = 95
     pixels[814:872, 644:651, :3] = 143
     pixels[759:912, 1007:1258, :3] = 65
@@ -183,6 +183,65 @@ def check_dark_portrait():
         assert 10 < out[124, 47, 0] < int(out[124, 32, 0]) - 5, "night green edge"
         face, edge, ink = map(int, out[280, [60, 64, 66], 0])
         assert (ink + 30 < edge < face - 30 if day else face + 30 < edge < ink - 30)
+
+
+def toolbar_fixture(offset, buttons=7, tick=False):
+    # The night skin with its idle toolbar. The logo and the collapse button
+    # stay put. The buttons between them scroll inside x = 200..1076.
+    pixels = np.full((1008, 1272, 4), [32, 32, 32, 255], np.uint8)
+    pixels[203:354, 15:123, :3] = 95
+    pixels[395:427, 95:137, :3] = 95
+    pixels[580:617, 620:652, :3] = 95
+    surface = skia.Surface(1272, 196)
+    canvas = surface.getCanvas()
+    canvas.clear(skia.Color(32, 32, 32))
+    paint = skia.Paint(AntiAlias=True, Color=skia.Color(61, 61, 61))
+    canvas.save()
+    canvas.clipRect(skia.Rect.MakeLTRB(200, 0, 1077, 196))
+    for index in range(buttons):
+        canvas.drawCircle(252.5 + 153 * index + offset, 101.5, 52.5, paint)
+    canvas.restore()
+    canvas.drawCircle(1177.5, 101.5, 52.5, paint)
+    paint.setColor(skia.Color(35, 200, 145) if tick else skia.Color(77, 77, 77))
+    canvas.drawCircle(95.5, 101.5, 52.5, paint)
+    pixels[:196] = surface.makeImageSnapshot().toarray(**RGBA)
+    return pixels
+
+
+def check_toolbar_scroll():
+    still = render(toolbar_fixture(0), True, 0, density=3.5, clip=(0, 0, 1272, 196))
+    assert still[11, 17, 3] == 0, "idle toolbar corner"
+    rim = still[150:154, 250:256, :3].astype(int).max()
+    assert rim > int(still[101, 252, 0]) + 12, "toolbar button lost its lens"
+    for offset in (-61, -20, 9, 37):
+        moved = render(toolbar_fixture(offset), True, 0, density=3.5, clip=(0, 0, 1272, 196))
+        assert moved[11, 17, 3] == 0, f"corner changed while scrolling by {offset}"
+        # A lens travels with its button. Compare away from the clipped ends
+        # and from the sheet's own horizontal shading.
+        a = still[40:165, 340:900, :3].astype(int)
+        b = moved[40:165, 340 + offset:900 + offset, :3].astype(int)
+        assert np.abs(a - b).max() < 14, f"lens left its button at {offset}: {np.abs(a - b).max()}"
+        # The fixed ends do not move with the strip.
+        assert np.array_equal(still[40:165, 1120:1240], moved[40:165, 1120:1240]), "collapse button moved"
+
+    # A button cut by the strip's edge keeps a lens, cut at the same place.
+    cut = render(toolbar_fixture(-30), True, 0, density=3.5, clip=(0, 0, 1272, 196))
+    plate = cut[101, 190, :3].astype(int)
+    assert np.abs(cut[101, 197, :3].astype(int) - plate).max() < 4, "lens drawn outside the strip"
+    assert np.abs(cut[101, 204, :3].astype(int) - plate).max() > 12, "cut button lost its fill"
+    assert cut[150:154, 220:226, :3].astype(int).max() > int(cut[101, 222, 0]) + 12, "cut button lost its lens"
+
+    # No lens in the empty slot after the last button.
+    short = render(toolbar_fixture(0, buttons=3), True, 0, density=3.5, clip=(0, 0, 1272, 196))
+    slot = short[45:160, 660:765, :3].astype(int)
+    assert np.abs(slot - short[101, 180, :3].astype(int)).max() < 14, "phantom toolbar button"
+
+    # A long press swaps the logo for a tick and the keys for a tool picker.
+    editing = toolbar_fixture(0, tick=True)
+    editing[196:, :, :3] = 32
+    editing[246:814, 36:1236, :3] = 65
+    out = render(editing, True, 0, density=3.5, clip=(0, 0, 60, 60))
+    assert out[11, 17, 3] == 0, "corner changed in toolbar editing"
 
 
 def portrait_fixture():
@@ -277,7 +336,7 @@ def check_portrait_cap():
     # The idle toolbar alone can use the larger top corner. Keep the
     # original first-glyph area as soon as the toolbar disappears.
     pixels[50:72, 86:102, :3] = 252
-    pixels[52:74, 1005:1030, :3] = 252
+    pixels[50:72, 1165:1190, :3] = 252
     idle = render(pixels, True, 0, density=3.5, clip=(50, 50))
     assert idle[11, 17, 3] == 0, "idle corner too square"
     pixels[50:72, 86:102] = gap
@@ -531,6 +590,7 @@ if __name__ == "__main__":
     check_portrait_cap()
     check_daylight()
     check_style_controls()
+    check_toolbar_scroll()
     check_gradients()
     check_key_bubbles()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, gradients, highlights, legend edges, green candidates, artwork, action colour and key bubbles")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, gradients, highlights, legend edges, green candidates, artwork, action colour and key bubbles")
