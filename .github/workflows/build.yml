@@ -100,6 +100,9 @@ jobs:
           if ($env:GITHUB_REF_NAME -cne $plan.tag) {
               throw "Tag $env:GITHUB_REF_NAME does not match the manifest version $($plan.tag)."
           }
+          # The last step publishes these notes. Fail before the key is used.
+          $notes = "distribution/notes/$($plan.tag).md"
+          if (!(Test-Path -LiteralPath $notes)) { throw "Missing $notes." }
       - name: Build and sign
         shell: pwsh
         env:
