@@ -87,7 +87,7 @@ public final class SettingsActivity extends Activity {
         TextView title = text("雾光",23,ink);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(title);
-        TextView version = text("  2.0",13,muted);
+        TextView version = text("  2.1",13,muted);
         header.addView(version,flex());
         TextView reset = text("恢复默认",14,accent);
         reset.setGravity(Gravity.CENTER);
