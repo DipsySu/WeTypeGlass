@@ -38,6 +38,7 @@ final class KeyboardPreview extends View {
         postInvalidateOnAnimation();
     });
     private GlassStyle style = GlassStyle.DEFAULT;
+    private GlassStyle liveStyle;
     // Software GPU emulation can stall the first frame for seconds compiling
     // the full keyboard shader. Draw the known sample geometry directly there.
     private boolean light, dirty = true, pressEnabled = true, trackingPress;
@@ -45,7 +46,7 @@ final class KeyboardPreview extends View {
     private int backdrop;
     private boolean draft;
     private Runnable onDraft;
-    private float startX, startY;
+    private float startX, startY, compareX, compareY;
     private boolean useShader = !"ranchu".equals(Build.HARDWARE) && !"goldfish".equals(Build.HARDWARE);
     private int appliedBlur = -1;
     private float pressX = -1f, pressY = -1f, pressDepth;
@@ -73,7 +74,24 @@ final class KeyboardPreview extends View {
         keyboard.setPosition(0, 0, WIDTH, HEIGHT);
     }
 
+    void compare(GlassStyle original) {
+        if (original != null && liveStyle == null) {
+            cancelPress();
+            compareX = sensorTiltX;
+            compareY = sensorTiltY;
+            liveStyle = style;
+            style = original;
+        } else if (original == null && liveStyle != null) {
+            style = liveStyle;
+            liveStyle = null;
+            applyTilt();
+        } else return;
+        dirty = true;
+        postInvalidateOnAnimation();
+    }
+
     void update(GlassStyle next, boolean light) {
+        compare(null);
         if (this.light != light) wallpaper.discardDisplayList();
         if (this.light != light || !style.equals(next)) { dirty = true; cancelPress(); }
         this.light = light;
@@ -90,6 +108,8 @@ final class KeyboardPreview extends View {
     }
 
     private void applyTilt() {
+        // Hold the same physical pose while comparing the two compositions.
+        if (liveStyle != null) return;
         float x = dragTilt || draft ? dragTiltX : style.optics.horizontal(sensorTiltX);
         float y = dragTilt || draft ? dragTiltY : style.optics.vertical(sensorTiltY);
         if (x == tiltX && y == tiltY) return;
@@ -218,7 +238,7 @@ final class KeyboardPreview extends View {
             dirty = false;
         }
         if (appliedPressX != pressX || appliedPressY != pressY || appliedPressDepth != pressDepth) {
-            keyboard.setRenderEffect(material.effect(pressX,pressY,pressDepth,tiltX,tiltY));
+            keyboard.setRenderEffect(material.effect(pressX,pressY,pressDepth,shownX(),shownY()));
             appliedPressX = pressX;
             appliedPressY = pressY;
             appliedPressDepth = pressDepth;
@@ -303,7 +323,16 @@ final class KeyboardPreview extends View {
         }
     }
 
+    private float shownX() {
+        return liveStyle == null ? tiltX : style.optics.horizontal(compareX);
+    }
+
+    private float shownY() {
+        return liveStyle == null ? tiltY : style.optics.vertical(compareY);
+    }
+
     private void drawSample(Canvas c, boolean source) {
+        float tiltX = shownX(), tiltY = shownY();
         int paper = source ? 0xffe0e1e6 : light ? 0xffd9dce0 : 0xff0f1010;
         int cap = source ? 0xfffcfcfc : light ? 0xeaffffff : 0x2affffff;
         int ink = source || light ? 0xff191919 : 0xffededed;
@@ -469,6 +498,7 @@ final class KeyboardPreview extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (liveStyle != null) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 startX = tiltX;

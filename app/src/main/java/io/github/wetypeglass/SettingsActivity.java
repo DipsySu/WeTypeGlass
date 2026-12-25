@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.format.DateUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -41,7 +42,8 @@ public final class SettingsActivity extends Activity {
     private StudioState state;
     private ThemeSettings persisted;
     private StudioHistory history;
-    private TextView undo, redo;
+    private TextView undo, redo, compare;
+    private final Runnable endComparison = () -> compare(false);
     private StudioUi ui;
     private KeyboardPreview preview;
     private LinearLayout stage, header, profiles, tools, desk, nav, controls;
@@ -178,7 +180,22 @@ public final class SettingsActivity extends Activity {
         showTab(state.tab);
     }
 
+    private void compare(boolean held) {
+        preview.removeCallbacks(endComparison);
+        preview.compare(held ? history.original().forLight(state.light) : null);
+        if (compare != null) {
+            compare.setPressed(held);
+            compare.setText(held ? "调整前" : ui.largeType ? "对比" : "按住对比");
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused && preview != null) compare(false);
+    }
+
     private void updateTools() {
+        compare(false);
         tools.removeAllViews();
         boolean draft = preview.hasDraft();
         if (draft) {
@@ -187,8 +204,21 @@ public final class SettingsActivity extends Activity {
             hint.setGravity(Gravity.CENTER);
             tools.addView(hint,ui.flex(44));
         } else {
-            tools.addView(ui.text(state.current().optics.placed() ? "已定格 · 横拖重新构图" :
-                    "横拖键盘调整光影",12,ui.muted),ui.flex(44));
+            compare = ui.action(ui.largeType ? "对比" : "按住对比",13,ui.ink,() -> {
+                // Keyboard and screen-reader activation gets a timed look.
+                compare(true);
+                preview.postDelayed(endComparison,1300);
+            });
+            compare.setContentDescription("按住查看本次调整前的效果");
+            compare.setOnTouchListener((v,e) -> {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN -> compare(true);
+                    case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> compare(false);
+                }
+                return true;
+            });
+            tools.addView(compare,ui.size(72,44));
+            tools.addView(new View(this),ui.flex(1));
         }
         if (state.current().optics.placed() && !draft) {
             tools.addView(ui.action("复原",13,ui.muted,() -> placeLight(true)),ui.size(50,44));
@@ -702,6 +732,7 @@ public final class SettingsActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        compare(false);
         preview.discardDraft();
         save();
         super.onPause();
