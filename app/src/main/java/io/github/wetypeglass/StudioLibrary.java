@@ -107,6 +107,11 @@ final class StudioLibrary {
             picker.body.addView(option,ui.full(WRAP_CONTENT));
             ui.divider(picker.body);
         }
+        picker.body.addView(ui.action("重命名",15,ui.ink,() -> {
+            picker.dismiss();
+            editName(entry,libraryPicker);
+        }),ui.full(52));
+        ui.divider(picker.body);
         picker.body.addView(ui.action("删除收藏",15,ui.danger,() -> {
             picker.dismiss();
             confirmRemove(entry,libraryPicker);
@@ -120,8 +125,12 @@ final class StudioLibrary {
     }
 
     void nameTheme() {
-        StudioUi.Picker picker = ui.new Picker("收藏当前主题");
-        picker.note("浅色用 " + GradientPalette.NAMES[current.light.gradient] + "，深色用 "
+        editName(null,null);
+    }
+
+    private void editName(ThemeLibrary.Entry original, StudioUi.Picker parent) {
+        StudioUi.Picker picker = ui.new Picker(original == null ? "收藏当前主题" : "重命名收藏");
+        if (original == null) picker.note("浅色用 " + GradientPalette.NAMES[current.light.gradient] + "，深色用 "
                 + GradientPalette.NAMES[current.dark.gradient] + "。两套外观和动效会一起保存。");
         EditText input = new EditText(host);
         input.setSingleLine(true);
@@ -134,18 +143,32 @@ final class StudioLibrary {
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(ThemeLibrary.MAX_NAME)});
         String light = GradientPalette.NAMES[current.light.gradient];
         String dark = GradientPalette.NAMES[current.dark.gradient];
-        input.setText(light.equals(dark) ? light : light + " · " + dark);
+        input.setText(original != null ? original.name : light.equals(dark) ? light : light + " · " + dark);
         input.selectAll();
         GradientDrawable field = ui.shape(ui.soft,14);
         field.setStroke(Math.max(1,ui.dp(.6f)),ui.line);
         input.setBackground(field);
         ui.pad(input,14,0,14,0);
         picker.body.addView(input, ui.full(52));
-        picker.primary("保存主题", () -> saveName(input, picker));
+        Runnable save = () -> {
+            if (original == null) {
+                saveName(input,picker);
+                return;
+            }
+            String next = input.getText().toString().trim();
+            if (!library.rename(original.name,next)) {
+                input.setError(next.isEmpty() ? "请输入主题名称" : "此名称已被使用，请换一个");
+                return;
+            }
+            picker.dismiss();
+            parent.dismiss();
+            showFavorites();
+        };
+        picker.primary(original == null ? "保存主题" : "保存名称",save);
         input.setOnEditorActionListener((view,action,event) -> {
             if (action == EditorInfo.IME_ACTION_DONE || (event != null
                     && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
-                if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) saveName(input,picker);
+                if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) save.run();
                 return true;
             }
             return false;

@@ -52,6 +52,23 @@ final class ThemeLibrary {
         return true;
     }
 
+    /** Keep the original snapshot and position. A rename must never replace another entry. */
+    boolean rename(String original, String name) {
+        String clean = cleanName(name);
+        if (clean == null) return false;
+        List<Entry> next = read();
+        int position = -1;
+        for (int i=0;i<next.size();i++) {
+            Entry entry = next.get(i);
+            if (entry.name.equals(original)) position = i;
+            else if (entry.name.equals(clean)) return false;
+        }
+        if (position < 0) return false;
+        next.set(position,new Entry(clean,next.get(position).settings));
+        preferences.edit().putString(KEY, encode(next)).apply();
+        return true;
+    }
+
     boolean remove(String name) {
         String clean = cleanName(name);
         if (clean == null) return false;
