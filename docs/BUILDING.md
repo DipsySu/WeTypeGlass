@@ -73,7 +73,7 @@ py -3.10 -m venv .venv
 
 **长期公开分发**　按 [LSPosed 收录与发布](PUBLISHING.md) 准备正式包。保留现有正式版签名。两个版本能共存，请先停用旧版本再启用另一个版本，不用卸载微信输入法。
 
-1. 更新清单中的 `versionCode` 和 `versionName`，同步 `GlassHook.java` 入口日志中的版本、`SettingsActivity.java` 标题旁的版本（只写到次版本，如 2.2）、README 的版本徽章和版本记录，并添加 `distribution/notes/版本码-版本名.md`，缺少它时带标签的正式构建会中断。标题旁的版本或设置页的界面变了，就重新截取 `docs/images/settings.png`。
+1. 更新清单中的 `versionCode` 和 `versionName`，同步 `GlassHook.java` 入口日志中的版本、README 的版本徽章和版本记录，并添加 `distribution/notes/版本码-版本名.md`，缺少它时带标签的正式构建会中断。「更多设置」从安装包读取版本号。设置页改版后更新 `docs/images/settings.png`，更换模块图标后同步导出 `listing/icon.png`。
 2. 已完成 [1Password 正式签名配置](SIGNING.md) 时运行 `.\build.ps1 -Release -OnePassword`，也可加上 `-RunTests` 和 `-Python`。使用本地密钥库时，按下方示例指定仓库外的路径和别名，签名密码由 apksigner 在终端提示输入。
 
 ```powershell
