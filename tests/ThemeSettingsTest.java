@@ -22,12 +22,27 @@ public final class ThemeSettingsTest {
 
         ThemeSettings restored = ThemeSettings.decode(pair.encode());
         check(pair.equals(restored) && pair.hashCode() == restored.hashCode(), "round trip");
-        check(restored.encode().length == 22, "value layout");
+        check(restored.encode().length == 35, "value layout");
         check(restored.encode()[0] == GlassStyle.AUTO && restored.encode()[1] == 31
                         && restored.encode()[9] == 190 && restored.encode()[10] == 69
                         && restored.encode()[18] == 40 && restored.encode()[19] == 0
                         && restored.encode()[20] == 1 && restored.encode()[21] == 0,
                 "old values lead the row");
+
+        check(ThemeSettings.decode(java.util.Arrays.copyOf(pair.encode(),22)).equals(pair), "2.3 migration");
+        GlassStyle placed = light.place(.18f,-.12f);
+        check(!placed.gravityActive() && placed.optics.placed() && placed.center().equals(light), "freeze motion");
+        check(placed.place(-.22f,.17f).center().equals(light), "refreeze remembers motion");
+        check(!dark.place(.22f,.15f).center().gravity, "restore a stationary look");
+        Optics full = new Optics(-400,500,1,4,3,5);
+        check(full.x()==-220 && full.y()==180 && full.horizontal(-.22f)>-.25f, "offset bounds");
+        ThemeSettings both = new ThemeSettings(0,placed,dark.withOptics(full),true);
+        check(ThemeSettings.decode(both.encode()).equals(both), "optics round trip");
+        check(both.withMode(2).dark.optics.equals(full), "optics survive mode changes");
+        int[] unknown = both.encode();
+        unknown[22] = 900;
+        check(ThemeSettings.decode(unknown).light.optics.equals(Optics.DEFAULT), "unknown schema");
+        check(new Optics(23,42,99,-1,7,9).equals(Optics.DEFAULT), "invalid optics");
 
         ThemeSettings fixed = pair.withMode(GlassStyle.DARK);
         check(fixed.mode == GlassStyle.DARK && fixed.light.mode == GlassStyle.DARK

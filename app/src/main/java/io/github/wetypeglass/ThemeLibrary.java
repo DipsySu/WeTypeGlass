@@ -79,7 +79,8 @@ final class ThemeLibrary {
                     String name = cleanName(item.optString(NAME, null));
                     if (name == null) continue;
                     JSONArray encoded = item.getJSONArray(SETTINGS);
-                    if (encoded.length() != ThemeSettings.LEGACY_SIZE && encoded.length() != ThemeSettings.SIZE)
+                    if (encoded.length() != ThemeSettings.LEGACY_SIZE && encoded.length() != ThemeSettings.V23_SIZE
+                            && encoded.length() != ThemeSettings.SIZE)
                         continue;
                     int[] values = new int[encoded.length()];
                     for (int value = 0; value < values.length; value++) values[value] = encoded.getInt(value);

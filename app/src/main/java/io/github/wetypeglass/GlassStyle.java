@@ -15,6 +15,7 @@ final class GlassStyle {
     final int hue1, hue2;
     /** Moves an active gradient with the phone's filtered tilt. */
     final boolean gravity;
+    final Optics optics;
 
     GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent) {
         this(mode,transparency,blur,roundness,shine,accent,0,DEFAULT_GRADIENT_STRENGTH);
@@ -32,6 +33,12 @@ final class GlassStyle {
 
     GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
                int gradient, int strength, int hue1, int hue2, boolean gravity) {
+        this(mode,transparency,blur,roundness,shine,accent,gradient,strength,hue1,hue2,gravity,Optics.DEFAULT);
+    }
+
+    GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
+               int gradient, int strength, int hue1, int hue2, boolean gravity, Optics optics) {
+        this.optics = optics;
         this.mode = mode == LIGHT || mode == DARK ? mode : AUTO;
         this.transparency = clamp(transparency, 0, 80);
         this.blur = clamp(blur, 0, 34);
@@ -47,10 +54,23 @@ final class GlassStyle {
 
     GlassStyle withGravity(boolean gravity) {
         return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,
-                hue1,hue2,gravity);
+                hue1,hue2,gravity,optics);
     }
 
-    boolean gravityActive() { return gravity && gradient != 0 && strength > 0; }
+    GlassStyle withOptics(Optics next) {
+        return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,
+                hue1,hue2,gravity,next);
+    }
+
+    GlassStyle place(float x,float y) {
+        return withOptics(optics.place(x,y,gravity)).withGravity(false);
+    }
+
+    GlassStyle center() {
+        return withOptics(optics.center()).withGravity(gravity || optics.pose()==Optics.RESTORE_MOTION);
+    }
+
+    boolean gravityActive() { return gravity && ((gradient != 0 && strength > 0) || (optics.placed() && shine > 0)); }
 
     private static int clamp(int value, int low, int high) {
         return Math.min(high, Math.max(low, value));
@@ -94,11 +114,11 @@ final class GlassStyle {
         return mode == s.mode && transparency == s.transparency && blur == s.blur
                 && roundness == s.roundness && shine == s.shine && accent == s.accent
                 && gradient == s.gradient && strength == s.strength && hue1 == s.hue1 && hue2 == s.hue2
-                && gravity == s.gravity;
+                && gravity == s.gravity && optics.equals(s.optics);
     }
 
     @Override public int hashCode() {
         return Objects.hash(mode, transparency, blur, roundness, shine, accent, gradient, strength, hue1, hue2,
-                gravity);
+                gravity,optics);
     }
 }

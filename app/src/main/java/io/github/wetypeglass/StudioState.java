@@ -30,7 +30,7 @@ final class StudioState {
     void gradient(int preset, int hue1, int hue2) {
         GlassStyle s = current();
         update(new GlassStyle(s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,
-                preset,s.strength,hue1,hue2,s.gravity));
+                preset,s.strength,hue1,hue2,s.gravity,s.optics));
     }
 
     void adjust(Dial dial, int value) {
@@ -41,19 +41,19 @@ final class StudioState {
                 dial == Dial.RADIUS ? value : s.roundness,
                 dial == Dial.SHINE ? value : s.shine,
                 s.accent,s.gradient,dial == Dial.STRENGTH ? value : s.strength,
-                s.hue1,s.hue2,s.gravity));
+                s.hue1,s.hue2,s.gravity,s.optics));
     }
 
     void resetGlass() {
         GlassStyle s = current(), defaults = GlassStyle.DEFAULT;
         update(new GlassStyle(s.mode,defaults.transparency,defaults.blur,s.roundness,defaults.shine,
-                s.accent,s.gradient,s.strength,s.hue1,s.hue2,s.gravity));
+                s.accent,s.gradient,s.strength,s.hue1,s.hue2,s.gravity,s.optics));
     }
 
     void accent(int color) {
         GlassStyle s = current();
         update(new GlassStyle(s.mode,s.transparency,s.blur,s.roundness,s.shine,color,
-                s.gradient,s.strength,s.hue1,s.hue2,s.gravity));
+                s.gradient,s.strength,s.hue1,s.hue2,s.gravity,s.optics));
     }
 
     int previewBackdrop() { return tab == GLASS ? backdrop : 0; }

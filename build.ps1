@@ -121,6 +121,7 @@ try {
         Invoke-BuildTool "$bin\javac.exe" @('--release', '17', '-proc:none', '-encoding', 'UTF-8',
             '-classpath', $platform, '-d', $testClasses.FullName,
             "$app\java\io\github\wetypeglass\EditorTone.java", "$tests\EditorToneTest.java",
+            "$app\java\io\github\wetypeglass\Optics.java",
             "$app\java\io\github\wetypeglass\GlassStyle.java", "$tests\GlassStyleTest.java",
             "$app\java\io\github\wetypeglass\ThemeSettings.java", "$tests\ThemeSettingsTest.java",
             "$app\java\io\github\wetypeglass\TiltFilter.java", "$tests\TiltFilterTest.java",

@@ -10,7 +10,10 @@ final class ThemeSettings {
     static final int LEGACY_SIZE = PRESS_INDEX + 1;
     static final int LIGHT_GRAVITY_INDEX = LEGACY_SIZE;
     static final int DARK_GRAVITY_INDEX = LIGHT_GRAVITY_INDEX + 1;
-    static final int SIZE = DARK_GRAVITY_INDEX + 1;
+    static final int V23_SIZE = DARK_GRAVITY_INDEX + 1;
+    private static final int VERSION = 1, STRIDE = 6;
+    private static final int LIGHT_OPTICS = V23_SIZE + 1, DARK_OPTICS = LIGHT_OPTICS + STRIDE;
+    static final int SIZE = DARK_OPTICS + STRIDE;
     static final ThemeSettings DEFAULT = new ThemeSettings(GlassStyle.AUTO, GlassStyle.DEFAULT, GlassStyle.DEFAULT, true);
 
     final int mode;
@@ -43,6 +46,9 @@ final class ThemeSettings {
         values[PRESS_INDEX] = press ? 1 : 0;
         values[LIGHT_GRAVITY_INDEX] = light.gravity ? 1 : 0;
         values[DARK_GRAVITY_INDEX] = dark.gravity ? 1 : 0;
+        values[V23_SIZE] = VERSION;
+        putOptics(values,LIGHT_OPTICS,light.optics);
+        putOptics(values,DARK_OPTICS,dark.optics);
         return values;
     }
 
@@ -55,13 +61,31 @@ final class ThemeSettings {
         boolean press = values.length <= PRESS_INDEX || values[PRESS_INDEX] != 0;
         light = light.withGravity(values.length > LIGHT_GRAVITY_INDEX && values[LIGHT_GRAVITY_INDEX] != 0);
         dark = dark.withGravity(values.length > DARK_GRAVITY_INDEX && values[DARK_GRAVITY_INDEX] != 0);
+        if (values.length >= SIZE && values[V23_SIZE] == VERSION) {
+            light = light.withOptics(optics(values,LIGHT_OPTICS));
+            dark = dark.withOptics(optics(values,DARK_OPTICS));
+        }
         return new ThemeSettings(mode,light,dark,press);
     }
 
     private GlassStyle match(GlassStyle value) {
         GlassStyle style = value == null ? GlassStyle.DEFAULT : value;
+        if (style.mode == mode) return style;
         return new GlassStyle(mode,style.transparency,style.blur,style.roundness,style.shine,style.accent,
-                style.gradient,style.strength,style.hue1,style.hue2,style.gravity);
+                style.gradient,style.strength,style.hue1,style.hue2,style.gravity,style.optics);
+    }
+
+    private static void putOptics(int[] row,int i,Optics o) {
+        row[i] = o.x();
+        row[i+1] = o.y();
+        row[i+2] = o.pose();
+        row[i+3] = o.shape();
+        row[i+4] = o.finish();
+        row[i+5] = o.cycle();
+    }
+
+    private static Optics optics(int[] row,int i) {
+        return new Optics(row[i],row[i+1],row[i+2],row[i+3],row[i+4],row[i+5]);
     }
 
     private static void put(int[] values, int offset, GlassStyle style) {

@@ -22,7 +22,9 @@ public final class StyleProvider extends ContentProvider {
             "mode","transparency","blur","roundness","shine","accent","gradient","strength","hue1","hue2",
             "dark_transparency","dark_blur","dark_roundness","dark_shine","dark_accent",
             "dark_gradient","dark_strength","dark_hue1","dark_hue2","press",
-            "gravity","dark_gravity"
+            "gravity","dark_gravity","optics_version",
+            "light_x","light_y","pose","shape","finish","cycle",
+            "dark_light_x","dark_light_y","dark_pose","dark_shape","dark_finish","dark_cycle"
     };
 
     static boolean grant(Context context) {
