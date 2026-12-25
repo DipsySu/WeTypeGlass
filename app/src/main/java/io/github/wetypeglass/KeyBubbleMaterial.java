@@ -7,22 +7,30 @@ import android.graphics.RuntimeShader;
 final class KeyBubbleMaterial {
     private final RuntimeShader shader = new RuntimeShader(SOURCE);
 
-    /** x and y place the bubble in the glass sheet, whose size is sheetWidth by sheetHeight. */
-    KeyBubbleMaterial(int width, int height, float x, float y, float sheetWidth,
-                      float sheetHeight, boolean light, GlassStyle style) {
-        shader.setFloatUniform("size", (float) width, (float) height);
+    private float lastTiltX = Float.NaN, lastTiltY;
+
+    KeyBubbleMaterial(boolean light, GlassStyle style) {
         shader.setFloatUniform("daylight", light ? 1f : 0f);
         shader.setFloatUniform("transmission", style.transmission());
         shader.setFloatUniform("shine", style.edgeLight());
         shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,
                 ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
-        shader.setFloatUniform("sheet", x, y, Math.max(1f, sheetWidth), Math.max(1f, sheetHeight));
         GradientPalette.bind(shader, style);
+    }
+
+    // Only geometry changes between keys. The effect snapshots the sheet coordinates.
+    void layout(int width,int height,float x,float y,float sheetWidth,float sheetHeight) {
+        shader.setFloatUniform("size", (float)width, (float)height);
+        shader.setFloatUniform("sheet", x, y, Math.max(1f, sheetWidth), Math.max(1f, sheetHeight));
     }
 
     RenderEffect effect(float depth, float tiltX, float tiltY) {
         shader.setFloatUniform("push",depth);
-        GradientPalette.position(shader,tiltX,tiltY);
+        if (lastTiltX != tiltX || lastTiltY != tiltY) {
+            GradientPalette.position(shader,tiltX,tiltY);
+            lastTiltX = tiltX;
+            lastTiltY = tiltY;
+        }
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 

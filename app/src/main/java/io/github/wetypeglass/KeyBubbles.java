@@ -48,7 +48,8 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 height = v.getHeight();
                 x = nx;
                 y = ny;
-                shader = new KeyBubbleMaterial(width,height,x,y,sheetWidth,sheetHeight,light,style);
+                if (shader == null) shader = new KeyBubbleMaterial(light,style);
+                shader.layout(width,height,x,y,sheetWidth,sheetHeight);
                 effect = null;
             }
             if (effect == null) effect = shader.effect(0,tiltX,tiltY);
