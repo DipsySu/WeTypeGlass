@@ -163,6 +163,8 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
     builder.setUniform("tilt", list(tilt))
+    direction = np.array(tilt) / [.22, .18] if gradient and strength else np.zeros(2)
+    builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))
     for index, colour in enumerate(gradient_stops(gradient, hues)):
         builder.setUniform("tint" + str(index),
                            [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
@@ -1010,6 +1012,8 @@ def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
     builder.setUniform("tilt", list(tilt))
+    direction = np.array(tilt) / [.22, .18] if gradient and strength else np.zeros(2)
+    builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))
     for index, colour in enumerate(gradient_stops(gradient, hues)):
         builder.setUniform("tint" + str(index),
                            [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
@@ -1137,6 +1141,27 @@ def check_key_bubbles():
     assert difference.max() > 4, "bubble shine has no visible effect"
 
 
+def check_side_light():
+    # A moving light must reverse the contrast of the opposing rims on
+    # both surfaces, without changing the glyph or the silhouette.
+    for day in (True, False):
+        cap = portrait_fixture()
+        popup = bubble_fixture(210, (251, 251, 251))
+        popup[60:150,100:110,:3] = 25
+        def exposure(x):
+            options = dict(daylight=day, gradient=7, strength=1, tilt=(x,0.))
+            return (render(cap, True, 0, 3.5, (9,200,130,366), **options),
+                    render_bubble(popup, **options))
+        left, bubble_l = exposure(-.22)
+        right, bubble_r = exposure(.22)
+        for a,b,y,x1,x2,ink in [(left,right,280,18,119,69),
+                                (bubble_l,bubble_r,100,9,200,105)]:
+            assert luma(a[y,x1])-luma(b[y,x1]) > 18, (day,"left bevel",a[y,x1],b[y,x1])
+            assert luma(b[y,x2])-luma(a[y,x2]) > 18, (day,"right bevel",a[y,x2],b[y,x2])
+            assert abs(luma(a[y,ink])-luma(b[y,ink])) <= 1, "moving ink"
+            assert np.array_equal(a[:,:,3],b[:,:,3]), "side light changed alpha"
+
+
 def check_bubble_tilt():
     # A popup samples the same shifted field as the sheet below it. It retains
     # its transparent exterior and its glyph while the colour moves.
@@ -1194,4 +1219,5 @@ if __name__ == "__main__":
     check_press()
     check_key_bubbles()
     check_bubble_tilt()
+    check_side_light()
     print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles and glass press feedback")

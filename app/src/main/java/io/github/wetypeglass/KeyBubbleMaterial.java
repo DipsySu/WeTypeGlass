@@ -22,7 +22,7 @@ final class KeyBubbleMaterial {
 
     RenderEffect effect(float depth, float tiltX, float tiltY) {
         shader.setFloatUniform("push",depth);
-        shader.setFloatUniform("tilt",tiltX,tiltY);
+        GradientPalette.position(shader,tiltX,tiltY);
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 
@@ -108,7 +108,8 @@ final class KeyBubbleMaterial {
             // A thin specular rim follows the original shoulders and stem.
             float2 stepPx = float2(2.6*scale,0.0);
             float top = 1.0 - coverage(p-stepPx.yx);
-            float side = 1.0 - min(coverage(p-stepPx),coverage(p+stepPx));
+            float left = coverage(p-stepPx), right = coverage(p+stepPx);
+            float side = 1.0 - min(left,right);
             float bottom = 1.0 - coverage(p+stepPx.yx);
             float shoulder = (1.0-top)*(1.0-coverage(p-3.0*stepPx.yx));
             float t = clamp(p.y/size.y,0.0,1.0);
@@ -124,6 +125,10 @@ final class KeyBubbleMaterial {
                 face = mix(face,glass,strength);
             }
             float glint = shine*(0.24*top + 0.105*side + 0.06*bottom);
+            float edgeLight = clamp(dot(incident,float2(left-right,bottom-top)),-1.0,1.0);
+            float edgePower = min(1.25,shine);
+            face *= 1.0+min(edgeLight,0.0)*edgePower*0.22;
+            glint += max(edgeLight,0.0)*edgePower*(0.48+0.12*push);
             if (push > 0.0) {
                 float stem = smoothstep(0.45,0.80,t);
                 float lip = 1.0-coverage(p+stepPx.yx*3.0);

@@ -41,12 +41,23 @@ final class GradientPalette {
         }
     }
 
+    // The keyboard and its floating preview share the same projected light.
+    // Compute direction once per effect snapshot, never once per pixel.
+    static void position(RuntimeShader shader, float x, float y) {
+        shader.setFloatUniform("tilt",x,y);
+        float dx = x / .22f, dy = y / .18f;
+        float length = dx*dx + dy*dy;
+        float scale = length > 1f ? 1f/(float)Math.sqrt(length) : 1f;
+        shader.setFloatUniform("incident",dx*scale,dy*scale);
+    }
+
     // Shared by the keyboard sheet and the key bubbles, so a bubble continues
     // the colour under it. The including shader declares daylight and luma().
     static final String FIELD = """
             uniform float gradient;
             uniform float strength;
             uniform float2 tilt;
+            uniform float2 incident;
             uniform float3 tint0;
             uniform float3 tint1;
             uniform float3 tint2;

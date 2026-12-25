@@ -46,7 +46,7 @@ final class GlassMaterial {
 
     RenderEffect effect(float x, float y, float depth, float tiltX, float tiltY) {
         shader.setFloatUniform("press", x, y, depth);
-        shader.setFloatUniform("tilt", tiltX, tiltY);
+        GradientPalette.position(shader,tiltX,tiltY);
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 
@@ -285,6 +285,16 @@ final class GlassMaterial {
                     boost = modifierInk();
                 }
                 glass = mix(glass,float4(1.0),shine*(0.103*rim+0.025*shoulder));
+            }
+            // Only the bevel catches side light. The ink is composited afterwards.
+            if (depth < 10.0 && shine > 0.0) {
+                float2 n = sign(d)*arc/max(len,0.01);
+                float light = dot(n,incident);
+                float band = 1.0-smoothstep(1.0,10.0,depth);
+                float edge = min(1.25,shine)*(0.42*rim+0.58*band);
+                float fade = 1.0-0.36*max(push,0.0);
+                glass.rgb *= 1.0+min(light,0.0)*edge*0.22;
+                glass.rgb = mix(glass.rgb,float3(1.0),max(light,0.0)*edge*0.51*fade);
             }
             // As the lens sinks, a slim reflection rolls onto the lower lip.
             // Shade the face before laying the original ink back on top.
