@@ -164,7 +164,7 @@ final class KeyboardPreview extends View {
             c.drawRect(0,0,WIDTH,HEIGHT,paint);
             paint.setShader(null);
         }
-        paint.setColor(source || light ? 0xfffcfcfc : 0xff33383f);
+        paint.setColor(source || light ? 0xfffcfcfc : cap);
         c.drawRoundRect(18, 71, 230, 184, 22, 22, paint);
         paint.setTextSize(68);
         paint.setColor(accent);

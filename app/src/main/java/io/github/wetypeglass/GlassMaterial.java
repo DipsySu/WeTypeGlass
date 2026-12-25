@@ -258,7 +258,8 @@ final class GlassMaterial {
         // Use two samples of its outside margin, never the characters. The
         // paint coverage can then be reconstructed from the green channel
         // excess instead of putting a bright edge around each glyph.
-        float4 suggestion(float2 q, float3 c, float lum, float night, float4 sheet) {
+        float4 suggestion(float2 q, float3 c, float lum, float night, float4 sheet,
+                          float4 plate) {
             float row = clamp(size.x * 0.159, size.y * 0.16, size.y * 0.27);
             if (q.y >= row || q.y < row*0.29) return sheet;
             float sampleY = origin + row*0.61;
@@ -280,10 +281,11 @@ final class GlassMaterial {
             // the glyph. Premultiplication keeps antialiasing on glass clean.
             float t = clamp((q.y/row-0.33)/0.60,0.0,1.0);
             float opacity = 1.0 - 0.085*frost*transmission;
-            float3 charcoal = mix(float3(0.198,0.219,0.251),
-                                  float3(0.170,0.186,0.213),t);
-            charcoal = mix(charcoal,float3(1.0),daylight);
-            float4 backing = float4(charcoal*opacity,opacity);
+            // The tile is a keycap in both palettes: white by day, and at
+            // night the same lift over the plate as a key, so it follows the
+            // gradient instead of sitting on it as a fixed cool grey.
+            float4 backing = mix(mix(plate,float4(1.0),mix(0.160,0.128,t)),
+                                 float4(float3(opacity),opacity),daylight);
             float coverage = tint ? clamp((excess-0.005)/mix(0.485,0.46,night),0.0,1.0) : 0.0;
             float4 accent = float4(accentRgb,1.0);
             return mix(sheet,mix(backing,accent,coverage),tint ? 1.0 : chip);
@@ -432,7 +434,7 @@ final class GlassMaterial {
             float mark = max(colorWeight, max(greenFace,whiteLabel));
             rgb = mix(rgb,artwork,mark);
             alpha = mix(alpha,1.0,mark);
-            float4 painted = suggestion(q,c,lum,night,float4(rgb,alpha));
+            float4 painted = suggestion(q,c,lum,night,float4(rgb,alpha),plate);
             return half4(painted * cover);
         }
         """;

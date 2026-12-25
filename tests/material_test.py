@@ -317,7 +317,8 @@ def check_style_controls():
 
         custom = sample((30, 120, 70, 281), accent=0xFF4589FF)
         assert np.allclose(custom[124, 50], [69, 137, 255, 255], atol=2), "custom colour"
-        assert min(custom[124, 32, 0], 69) < custom[124, 47, 0] < max(custom[124, 32, 0], 69)
+        # The night tile's red sits next to this accent's, so allow equality.
+        assert min(custom[124, 32, 0], 69) <= custom[124, 47, 0] <= max(custom[124, 32, 0], 69)
         assert np.array_equal(custom[190:281, 30:70], base[190:281, 30:70]), "accent recoloured keycaps"
 
 
@@ -392,7 +393,10 @@ def check_candidate_colour(blur):
     pixels[120:128, 20:44, :3] = np.repeat(art, 8, axis=0)
     out = render(pixels, blur, 0, clip=(90, 130)).astype(int)
     tile = out[42, 18]
-    assert tile[:3].max() < 100 and tile[3] > 210, f"candidate backing: {tile}"
+    # At night the tile is lifted over the plate like a keycap, not a fixed chip.
+    plate = out[42, 200]
+    assert plate[0] + 15 < tile[0] < 100 and tile[3] >= plate[3], \
+        f"candidate backing: {tile} over {plate}"
     for x, green in strokes:
         stroke = out[42, x:x + 9]
         assert np.allclose(stroke[3:6], [7, 193, 96, 255], atol=7), f"green fill: {green}"
