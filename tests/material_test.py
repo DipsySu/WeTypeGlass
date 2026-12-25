@@ -356,6 +356,22 @@ def check_portrait_cap():
     other = render(pixels, True, 0, density=3.5, clip=(136, 304))
     assert np.allclose(other[260:300, 15:123], other[280, 130], atol=2), "phantom cap"
 
+    # Other phones add a different strip below the rows. The caps stay put.
+    pixels = portrait_fixture()
+    for height in (999, 1022):
+        resized = np.full((height, 1272, 4), gap, np.uint8)
+        rows = min(height, 1008)
+        resized[:rows] = pixels[:rows]
+        fitted = render(resized, True, 0, density=3.5, clip=(136, 364))
+        assert np.allclose(fitted[196:364, :136].astype(int), out[196:364, :136].astype(int), atol=2), \
+            f"cap lost at a sheet height of {height}"
+    # A height this far off is another layout, even if the first probes agree.
+    stretched = np.full((1200, 1272, 4), gap, np.uint8)
+    stretched[:1008] = pixels
+    flat = render(stretched, True, 0, density=3.5, clip=(136, 364))
+    assert not np.allclose(flat[196:364, :136].astype(int), out[196:364, :136].astype(int), atol=2), \
+        "cap drawn on an unrelated sheet height"
+
 
 def check_legend_edges(blur):
     # Magnify the coverage ramp of a black letter and a pale grey icon on

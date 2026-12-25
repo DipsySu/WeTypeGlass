@@ -81,8 +81,9 @@ final class GlassMaterial {
         }
 
         // Sample only the paint of caps and gaps. Coordinates below are in
-        // the default portrait skin's 1272 x 1008 design space, not screen
-        // coordinates. A changed row pitch or a different skin opts out.
+        // the default portrait skin's design space, 1272 wide and measured
+        // from the top, not screen coordinates. A changed row pitch or a
+        // different skin opts out.
         float3 swatch(float x, float y, float scale) {
             return float3(content.eval(float2(x,y)*scale+float2(0.0,origin)).rgb);
         }
@@ -123,7 +124,13 @@ final class GlassMaterial {
             return -1.0;
         }
         float portrait(float s) {
-            if (abs(size.y/s-1008.0) > 2.0) return 0.0;
+            // WeType lays the rows out from the top at a pitch that follows
+            // the width, then adds a strip below them that does not. So the
+            // height is 1008 only on the phone this was drawn on (999 and
+            // 1022 at other widths). Accept that strip within a range; the
+            // probes below still reject a changed row pitch.
+            float tall = size.y/s;
+            if (tall < 960.0 || tall > 1060.0) return 0.0;
             float3 first = swatch(66.0,220.0,s);
             if (letterPaint(first.r) && gap(swatch(132.0,230.0,s))
                     && gap(swatch(56.0,410.0,s)) && letterPaint(swatch(120.0,409.0,s).r)
