@@ -212,6 +212,13 @@ final class GlassMaterial {
                     && gap(swatch(56.0,410.0,s)) && letterPaint(swatch(120.0,409.0,s).r)
                     && gap(swatch(635.0,555.0,s)) && letterPaint(swatch(635.0,600.0,s).r))
                 return 1.0;
+            // Symbol pages repeat the ten-column pitch on the second
+            // row, then use six wider punctuation keys. Do not guess the
+            // bottom category strip, which scrolls independently.
+            if (letterPaint(first.r) && gap(swatch(132.0,230.0,s))
+                    && letterPaint(swatch(66.0,408.0,s).r) && gap(swatch(132.0,408.0,s))
+                    && letterPaint(swatch(267.0,596.0,s).r) && gap(swatch(340.0,606.0,s)))
+                return 3.0;
             if (modifierPaint(first.r) && gap(swatch(236.0,250.0,s))
                     && gap(swatch(767.0,428.0,s)) && letterPaint(swatch(632.0,399.0,s).r)
                     && gap(swatch(635.0,734.0,s))) return 2.0;
@@ -223,7 +230,17 @@ final class GlassMaterial {
         // its own single, antialiased edge.
         float4 keyBox(float2 u, float panel) {
             float x = u.x;
-            if (panel > 1.5) {
+            if (panel == 3.0) {
+                if (u.y < 557.0) {
+                    float col = clamp(floor((x-6.0)/126.0),0.0,9.0);
+                    return float4(69.0+126.0*col,u.y < 371.0 ? 280.0 : 465.0,52.5,74.0);
+                }
+                if (x < 185.0 || x > 1086.0)
+                    return float4(x < 185.0 ? 91.5 : 1181.5,651.0,74.5,74.0);
+                float col = clamp(floor((x-193.0)/147.3),0.0,5.0);
+                return float4(267.5+147.3*col,651.0,63.0,74.0);
+            }
+            if (panel == 2.0) {
                 float y = u.y < 373.0 ? 284.0 : (u.y < 554.0 ? 463.0 :
                           (u.y < 736.0 ? 645.0 : 827.0));
                 if (x < 236.0 && u.y < 736.0) return float4(120.5,464.5,104.5,259.0);
@@ -299,7 +316,10 @@ final class GlassMaterial {
                 // Over a gradient the fixed pearl reads as a grey patch.
                 bool follows = !white && gradient > 0.5;
                 if (follows) surface.rgb = tinted(surface.rgb,plate,strength);
-                glass = mix(plate,surface,white ? 0.725+0.085*sky : 0.805);
+                // Ease uncoloured modifiers into the sheet. Keep the
+                // existing ink floor at high transparency and full tint.
+                float pearl = mix(0.65,0.805,smoothstep(0.0,0.10,strength)*step(0.5,gradient));
+                glass = mix(plate,surface,white ? 0.725+0.085*sky : pearl-0.09*sky);
                 // White key faces have little headroom. Add contrast just
                 // inside the bevel for reflections above the default level.
                 float shade = 0.052*max(shine-1.0,0.0)*shoulder*(1.0-rim);
@@ -404,6 +424,13 @@ final class GlassMaterial {
             }
             return mix(plate,glass,shape);
         }
+        // Detect an outside edge by its gutter paint, never by the
+        // width of the first word or by the shape of its strokes.
+        float marginAt(float2 p, float bg) {
+            float3 v = float3(content.eval(p).rgb);
+            return (1.0-smoothstep(0.008,0.032,abs(luma(v)-bg)))
+                    * (1.0-smoothstep(0.035,0.070,max(v.r,max(v.g,v.b))-min(v.r,min(v.g,v.b))));
+        }
         // The first suggestion has a selected tile, unlike the toolbar.
         // Use two samples of its outside margin, never the characters. The
         // paint coverage can then be reconstructed from the green channel
@@ -430,12 +457,24 @@ final class GlassMaterial {
             // One continuous compositing pass for the fill and all edges of
             // the glyph. Premultiplication keeps antialiasing on glass clean.
             float t = clamp((q.y/row-0.33)/0.60,0.0,1.0);
-            float opacity = 1.0 - 0.085*frost*transmission;
-            // The tile is a keycap in both palettes: white by day, and at
-            // night the same lift over the plate as a key, so it follows the
-            // gradient instead of sitting on it as a fixed cool grey.
-            float4 backing = mix(mix(plate,float4(1.0),mix(0.160,0.128,t)),
-                                 float4(float3(opacity),opacity),daylight);
+            if (!tint && chip < 0.001) return sheet;
+            float2 p = q+float2(0.0,origin);
+            float2 dx = float2(max(1.0,size.x*0.0021),0.0);
+            float2 n = float2(marginAt(p+dx,bg)-marginAt(p-dx,bg),
+                              marginAt(p+dx.yx,bg)-marginAt(p-dx.yx,bg));
+            float rim = min(1.0,length(n));
+            n /= max(1.0,length(n));
+            float2 pos = float2(smoothstep(0.01,0.20,q.x/size.x),t)*2.0-1.0;
+            float reflection = 0.10*rim+0.90*windowLight(n,pos);
+            float4 backing = mix(plate,float4(1.0),mix(0.17-0.05*t,0.81-0.13*t,daylight));
+            // Keep the chosen accent on a readable field even on bright
+            // wallpaper. Apply the moving highlight before compositing ink.
+            backing.a = max(backing.a,mix(0.89,0.91,daylight));
+            backing.rgb = coated(backing.rgb,backing.a,reflection,t);
+            float side = dot(n,incident);
+            float glint = shine*(0.34*reflection+0.20*max(side,0.0));
+            backing.rgb *= 1.0+min(side,0.0)*0.11*shine;
+            backing.rgb = mix(backing.rgb,float3(backing.a),min(1.0,glint));
             float coverage = tint ? clamp((excess-0.005)/mix(0.485,0.46,night),0.0,1.0) : 0.0;
             float4 accent = float4(accentRgb,1.0);
             return mix(sheet,mix(backing,accent,coverage),tint ? 1.0 : chip);
@@ -483,7 +522,7 @@ final class GlassMaterial {
             float3 paint = float3(0.0);
             float push = 0.0;
             bool hasLens = false;
-            if (panel > 0.5 && u.y >= 196.0) {
+            if (panel > 0.5 && u.y >= 196.0 && (panel != 3.0 || u.y < 744.0)) {
                 box = keyBox(u,panel);
                 float sampleY = box.y-box.w+14.0;
                 paint = swatch(box.x,sampleY,scale);
@@ -587,6 +626,19 @@ final class GlassMaterial {
                 if (gradient > 0.5) key = seeThrough(key,plate,modifier);
                 rgb = mix(rgb,key.rgb,day);
                 alpha = mix(alpha,key.a,day);
+            }
+            // Tool grids and clipboard tiles slide freely. Use their
+            // own silhouettes to carry the finish rather than imposing
+            // fixed key boxes on moving icons or user text.
+            if (panel < 0.5 && u.y >= 196.0 && size.y/scale >= 960.0 && size.y/scale <= 1060.0) {
+                float edgeLight = (lower-upper)*(0.55*incident.x+0.83*incident.y);
+                float rim = face*clamp(abs(lower-upper),0.0,1.0);
+                float3 coatedTile = coated(rgb,alpha,rim,uv.y);
+                rgb = mix(rgb,coatedTile,face);
+                rgb = mix(rgb,float3(alpha),min(1.0,shine*rim*(0.09+0.13*max(edgeLight,0.0))));
+                // Raise the contrast of quiet captions, leaving artwork
+                // and the underlying plate intact.
+                ink += 0.52*ink*(1.0-ink)*neutral;
             }
             float printLevel = mix(0.942,0.098,day);
             // On an unrecognised layout the stroke itself is neutral. Check

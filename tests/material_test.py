@@ -554,6 +554,52 @@ def check_candidate_colour(blur):
     assert np.allclose(toolbar[42, 28, :3], art[0], atol=3), "toolbar logo recoloured"
 
 
+def check_panel_glass():
+    # First suggestions have variable width. Only the painted outline
+    # should react to side light, even where a character touches the rim.
+    for night in (False, True):
+        gap = [32, 32, 32, 255] if night else [224, 225, 230, 255]
+        paper = 65 if night else 251
+        for day in (True, False):
+            for width in (136, 364):
+                pixels = np.full((1008, 1272, 4), gap, np.uint8)
+                pixels[71:184, 16:width, :3] = paper
+                pixels[96:154, 64:74, :3] = [38, 168, 107]
+                pixels[96:154, width+37:width+48, :3] = 243 if night else 25
+                left, right = [render(pixels, True, 0, 3.5, (440, 194), day,
+                                      tilt=(x, 0.)) for x in (-.22, .22)]
+                assert luma(left[125, 17]) > luma(right[125, 17]) + 10
+                assert luma(right[125, width-2]) > luma(left[125, width-2]) + 10
+                assert np.array_equal(left[100:150, 58:79], right[100:150, 58:79])
+                assert np.array_equal(left[:, width+4:], right[:, width+4:])
+                assert np.array_equal(left[:, :, 3], right[:, :, 3])
+
+        # Free-moving tool and clipboard tiles inherit the coating but
+        # preserve source artwork. Nothing is aligned to a fixed grid.
+        pixels = np.full((1008, 1272, 4), gap, np.uint8)
+        pixels[260:490, 420:640, :3] = paper
+        pixels[300:400, 498:510, :3] = [230, 141, 35]
+        raw, ice = [render(pixels, True, 0, 3.5, (390, 250, 650, 520), finish=f)
+                    for f in (0, 3)]
+        assert not np.array_equal(raw[325, 450], ice[325, 450])
+        assert np.array_equal(raw[325, 503], ice[325, 503])
+        assert np.array_equal(raw[501, 515], ice[501, 515])
+
+    # Ten columns on both upper rows, six wider items on row three.
+    pixels = np.full((1008, 1272, 4), [224, 225, 230, 255], np.uint8)
+    for y in (203, 388):
+        for x in (15, 141, 267):
+            pixels[y:y+153, x:x+108, :3] = 251
+    pixels[572:724, 203:332, :3] = 251
+    pixels[612:685, 264:270, :3] = 25
+    pixels[787:870, 35:165, :3] = [38, 195, 144]
+    a, b = [render(pixels, True, 0, 3.5, (365, 890), roundness=r) for r in (4, 12)]
+    for y, x in [(214, 22), (399, 22), (585, 211)]:
+        assert int(a[y, x, 0]) > int(b[y, x, 0]) + 20, "symbol key did not round"
+    assert np.array_equal(a[637, 266], b[637, 266])
+    assert np.array_equal(a[744:], b[744:]), "category strip became a key"
+
+
 def check_gradients():
     pixels = portrait_fixture()
     pixels[72:184, 16:124, :3] = 251
@@ -1333,6 +1379,7 @@ if __name__ == "__main__":
     check_tool_pages()
     check_sheet_range()
     check_custom_stops()
+    check_panel_glass()
     check_gradients()
     check_custom_gradient()
     check_light_gradients()
@@ -1348,4 +1395,4 @@ if __name__ == "__main__":
     check_dark_coatings()
     check_field_shapes()
     check_finishes()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, light direction, four day phases, shapes and finishes")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, symbol lenses, candidate glass, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, light direction, four day phases, shapes and finishes")
