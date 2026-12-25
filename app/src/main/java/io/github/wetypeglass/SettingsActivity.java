@@ -51,12 +51,14 @@ public final class SettingsActivity extends Activity {
     private TextView gravityHint;
     private boolean dense, narrow, shortWindow, granted;
     private long installed;
+    private int previewHour;
     private final Runnable persist = this::writeTheme;
 
     @Override protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         Configuration config = getResources().getConfiguration();
         boolean daylight = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        previewHour = DayCycle.localHour();
         persisted = StyleProvider.read(this);
         Object previous = getLastNonConfigurationInstance();
         history = previous instanceof StudioHistory h && h.current().equals(persisted)
@@ -182,7 +184,7 @@ public final class SettingsActivity extends Activity {
 
     private void compare(boolean held) {
         preview.removeCallbacks(endComparison);
-        preview.compare(held ? history.original().forLight(state.light) : null);
+        preview.compare(held ? history.original().forLight(state.light).atHour(previewHour) : null);
         if (compare != null) {
             compare.setPressed(held);
             compare.setText(held ? "调整前" : ui.largeType ? "对比" : "按住对比");
@@ -338,10 +340,13 @@ public final class SettingsActivity extends Activity {
         if (recolor) stage.setBackground(MistArtwork.sky(s,state.light));
         preview.setBackdrop(state.previewBackdrop());
         preview.setPressEnabled(state.theme.press);
-        preview.update(s,state.light);
-        if (gravityHint != null)
-            gravityHint.setText(s.optics.placed() ? "围绕定格位置流动，放稳即停" : s.gradient==0 ? "选择渐变配色后生效" : s.strength==0
-                    ? "调高渐变强度后生效" : "倾斜手机或横拖上方键盘，放稳即停");
+        preview.update(s.atHour(previewHour),state.light);
+        if (gravityHint != null) {
+            String hint = s.optics.placed() && s.shine>0 ? "围绕定格位置流动，放稳即停"
+                    : s.gradient==0 ? "选一款渐变，或横拖预览并定格侧光"
+                    : s.strength==0 ? "调高渐变强度后生效" : "倾斜手机随重力流动，横拖预览可定格";
+            gravityHint.setText(hint);
+        }
     }
 
     @Override public Object onRetainNonConfigurationInstance() { return history; }
@@ -465,6 +470,12 @@ public final class SettingsActivity extends Activity {
             showPreview(false);
             save();
         });
+        ui.divider(controls);
+        new StudioDaylight(controls,ui,previewHour,s.optics.cycle(),value -> {
+            GlassStyle now = state.current();
+            state.update(now.withOptics(now.optics.withCycle(value)));
+            showPreview(false);
+        },this::save);
     }
 
     private void tile(LinearLayout row,int column,String label,Drawable art,boolean active,Runnable select) {
@@ -752,6 +763,11 @@ public final class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         granted = StyleProvider.grant(this);
+        int hour = DayCycle.localHour();
+        if (previewHour != hour) {
+            previewHour = hour;
+            updateControls();
+        }
     }
 
     @Override protected void onPause() {
