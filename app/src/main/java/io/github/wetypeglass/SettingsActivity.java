@@ -29,6 +29,7 @@ import static io.github.wetypeglass.StudioState.MODES;
 
 /** Explicit LSPosed entry. No intent, caller or URI supplies theme values. */
 public final class SettingsActivity extends Activity {
+    private static final String[] SHAPES = {"原样","柔雾","极光","地平线","弥散","光带"};
     private static final String[] TABS = {"渐变","玻璃","按键"};
     private static final String[] BACKGROUNDS = {"自动","纯白","纯黑","壁纸"};
     private static final int[] COLORS = {0xff07c160,0xff168dd8,0xff546fee,0xff9e61de,0xffe05687,0xffe87926};
@@ -377,6 +378,15 @@ public final class SettingsActivity extends Activity {
         custom.addView(next,ui.size(26,26));
         controls.addView(custom,ui.full(dense ? 49 : 54));
         ui.divider(controls);
+        if (s.gradient != 0) {
+            ui.choices(controls,"渐变形态",SHAPES,s.optics.shape(),shape -> {
+                GlassStyle current = state.current();
+                state.update(current.withOptics(current.optics.withShape(shape)));
+                save();
+                updateControls();
+            });
+            ui.divider(controls);
+        }
         slider(Dial.STRENGTH,"渐变强度",0,100,s.strength,"%");
         ui.divider(controls);
         gravityHint = ui.toggle(controls,"重力流动","",s.gravity,on -> {

@@ -211,6 +211,37 @@ final class StudioUi {
         return (TextView)copy.getChildAt(1);
     }
 
+    /** Compact labelled choices. Extra-large type wraps into two rows. */
+    void choices(LinearLayout box,String label,String[] labels,int selected,IntConsumer choose) {
+        TextView title = text(label,14,muted);
+        pad(title,0,13,0,8);
+        box.addView(title,full(WRAP_CONTENT));
+        LinearLayout group = column();
+        group.setBackground(shape(soft,16));
+        pad(group,3,3,3,3);
+        int columns = largeType || host.getResources().getConfiguration().screenWidthDp < 345
+                ? 3 : labels.length;
+        LinearLayout row = null;
+        for (int i=0;i<labels.length;i++) {
+            if (i%columns == 0) {
+                row = row();
+                group.addView(row,full(largeType ? 48 : 40));
+            }
+            int index = i;
+            TextView item = action(labels[i],13,selected == i ? sea : muted,() -> choose.accept(index));
+            item.setSelected(i == selected);
+            if (i == selected) {
+                item.setBackground(shape(raised,13));
+                item.setElevation(dp(1));
+                item.setTypeface(Typeface.DEFAULT_BOLD);
+            }
+            row.addView(item,flex(MATCH_PARENT));
+        }
+        LinearLayout.LayoutParams lp = full(WRAP_CONTENT);
+        lp.bottomMargin = dp(13);
+        box.addView(group,lp);
+    }
+
     /** Keep the native accessibility and keyboard controls of SeekBar. */
     void slider(LinearLayout box,String label,int min,int max,int value,String unit,boolean enabled,
                 IntConsumer update,Runnable commit) {

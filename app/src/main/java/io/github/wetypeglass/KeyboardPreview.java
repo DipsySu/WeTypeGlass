@@ -314,8 +314,18 @@ final class KeyboardPreview extends View {
         if (!source && style.gradient != 0 && style.strength > 0) {
             // Approximation for devices that cannot run the live AGSL preview.
             float x = WIDTH * tiltX, y = crop() * tiltY;
-            paint.setShader(new LinearGradient(x,y,WIDTH+x,crop()+y,GradientPalette.stops(style),
-                    null,Shader.TileMode.CLAMP));
+            int[] stops = GradientPalette.stops(style);
+            paint.setShader(switch (style.optics.shape()) {
+                case 1 -> new RadialGradient(WIDTH*.52f+x,crop()*.47f+y,WIDTH*.60f,stops,null,Shader.TileMode.CLAMP);
+                case 2 -> new LinearGradient(x+600,y,x+220,y+160,stops,null,Shader.TileMode.MIRROR);
+                case 3 -> new LinearGradient(x,y,x+38,crop()+y,
+                        new int[]{stops[2],stops[0],stops[1],stops[3]},new float[]{0,.44f,.55f,1},Shader.TileMode.CLAMP);
+                case 4 -> new RadialGradient(x+212,y+160,WIDTH*.8f,
+                        new int[]{stops[3],stops[1],stops[2],stops[0]},null,Shader.TileMode.CLAMP);
+                case 5 -> new LinearGradient(x,y,WIDTH+x,crop()+y,
+                        new int[]{stops[3],stops[1],stops[0],stops[2]},new float[]{0,.35f,.45f,1},Shader.TileMode.CLAMP);
+                default -> new LinearGradient(x,y,WIDTH+x,crop()+y,stops,null,Shader.TileMode.CLAMP);
+            });
             paint.setAlpha(Math.round(style.strength*(light ? 0.74f : 0.64f)));
             c.drawRect(0,0,WIDTH,HEIGHT,paint);
             paint.setShader(null);

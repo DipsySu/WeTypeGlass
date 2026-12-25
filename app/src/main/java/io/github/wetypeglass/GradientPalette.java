@@ -32,6 +32,7 @@ final class GradientPalette {
     static void bind(RuntimeShader shader, GlassStyle style) {
         shader.setFloatUniform("gradient", (float) style.gradient);
         shader.setFloatUniform("strength", style.strength / 100f);
+        shader.setFloatUniform("pattern", (float)style.optics.shape());
         shader.setFloatUniform("tilt", 0f, 0f);
         int[] stops = stops(style);
         for (int i = 0; i < stops.length; i++) {
@@ -56,6 +57,7 @@ final class GradientPalette {
     static final String FIELD = """
             uniform float gradient;
             uniform float strength;
+            uniform float pattern;
             uniform float2 tilt;
             uniform float2 incident;
             uniform float3 tint0;
@@ -72,7 +74,42 @@ final class GradientPalette {
                 float x = uv.x, y = uv.y;
                 float3 c;
                 float saturation;
-                if (gradient < 1.5) {
+                if (pattern > 0.5) {
+                    // Shape is independent of the four colour stops. A zero choice
+                    // preserves the original per-preset field (including its saturation).
+                    float2 d = uv-float2(0.52,0.47);
+                    if (pattern < 1.5) {
+                        // Fog: a high luminous centre surrounded by a soft ellipse.
+                        d.y += 0.14*d.x;
+                        float haze = smoothstep(0.0,0.43,dot(d,d));
+                        c = mix(mix(tint0,tint1,haze),mix(tint2,tint3,x),0.15+0.80*haze);
+                    } else if (pattern < 2.5) {
+                        // Aurora: two asymmetrical, curved curtains over a dark field.
+                        float fold = x + 0.52*d.y*d.y - 0.34*y;
+                        float veil = 1.0-smoothstep(0.02,0.30,abs(fold-0.29));
+                        float lip = 1.0-smoothstep(0.0,0.105,abs(fold-0.51));
+                        c = mix(mix(tint3,tint2,y),mix(tint1,tint0,y),0.88*veil);
+                        c = mix(c,tint1,0.70*lip);
+                    } else if (pattern < 3.5) {
+                        // Horizon: warm light in a narrow gap between sky and ground.
+                        float level = y-0.44+0.06*d.x;
+                        c = mix(tint2,tint1,smoothstep(-0.50,0.02,level));
+                        c = mix(c,tint3,smoothstep(0.0,0.48,level));
+                        c = mix(c,tint0,0.78*(1.0-smoothstep(0.0,0.12,abs(level))));
+                    } else if (pattern < 4.5) {
+                        float2 a = uv-float2(0.17,0.23);
+                        float2 b = uv-float2(0.76,0.72);
+                        c = mix(tint1,tint2,smoothstep(0.0,1.0,x+0.2*y));
+                        c = mix(c,tint3,1.0-smoothstep(0.0,0.31,dot(a,a)));
+                        c = mix(c,tint0,1.0-smoothstep(0.0,0.24,dot(b,b)));
+                    } else {
+                        float beam = 0.72*x+0.53*y;
+                        c = mix(tint3,tint2,smoothstep(0.12,0.95,beam));
+                        c = mix(c,tint1,1.0-smoothstep(0.04,0.28,abs(beam-0.54)));
+                        c = mix(c,tint0,1.0-smoothstep(0.0,0.13,abs(beam-0.52)));
+                    }
+                    saturation = 0.77;
+                } else if (gradient < 1.5) {
                     // The overlapping teal, violet and amber folds of the original preview.
                     float3 sky = mix(tint0,tint3,smoothstep(0.08,1.05,x));
                     float3 wave = mix(tint1,tint2,smoothstep(0.04,0.85,x));

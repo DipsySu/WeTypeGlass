@@ -25,6 +25,8 @@ record Optics(int x, int y, int pose, int shape, int finish, int cycle) {
                 moving || pose==RESTORE_MOTION ? RESTORE_MOTION : PLACED,shape,finish,cycle);
     }
 
+    Optics withShape(int value) { return new Optics(x,y,pose,value,finish,cycle); }
+
     Optics center() { return new Optics(0,0,DEFAULT_POSE,shape,finish,cycle); }
 
     // Keep room for drift from a saved extreme without folding the field over.

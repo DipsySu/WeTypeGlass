@@ -50,6 +50,10 @@ public final class StudioStateTest {
         state.accent(0xff5079e8);
         check(state.current().accent == 0xff5079e8, "accent update");
 
+        state.update(state.current().withOptics(state.current().optics.withShape(3)));
+        state.gradient(4,13,230);
+        check(state.current().optics.shape()==3 && state.theme.dark.optics.shape()==0,
+                "changing palette retains shape in this profile only");
         int savedGradient = state.current().gradient;
         int savedRadius = state.current().roundness;
         state.resetGlass();
