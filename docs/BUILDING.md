@@ -27,6 +27,7 @@ py -3.10 -m venv .venv
 - `EditorToneTest.java` 使用本机 JVM 测试文字透明度、色差、亮度阈值及回退判断。
 - `GlassStyleTest.java` 验证默认值、越界处理、自定义渐变的取色和固定深色模式的透光范围。
 - `ThemeSettingsTest.java` 验证旧版单套外观迁移为深浅两套、配置编码、按压反馈开关和收藏使用的完整主题快照。
+- `CuratedThemesTest.java` 检查六套精选的顺序、深浅配对和还原。`ThemeFileTest.java` 覆盖 UTF-8 编码、版本、大小、整数范围和无损往返。`GalleryTest.java` 对照内置主题与 `gallery/themes` 下的文件，并验证社区目录下的主题可以解码。
 - `StudioHistoryTest.java` 验证原始快照、撤销和重做、分支、去重与 30 步上限。`DayCycleTest.java` 验证晨昏时段边界、自动选择和静态构图。
 - `StudioStateTest.java` 验证两套外观的独立编辑、固定模式、临时预览背景、自定义渐变和玻璃参数的局部重置。
 - `TiltFilterTest.java` 使用模拟加速度检查初始握姿、屏幕旋转、平滑过渡、位移边界和静止过滤。
@@ -57,6 +58,9 @@ py -3.10 -m venv .venv
 | `Optics.java`、`DayCycle.java`、`StudioDaylight.java` | 光向和构图、时段映射和晨昏色带 |
 | `StudioHistory.java`、`StudioTryout.java` | 本次打开设置的编辑历史和临时试打窗口 |
 | `StudioUi.java`、`StudioIcon.java`、`MistArtwork.java` | 原生控件、弹层、图标、渐变色卡与页首底色 |
+| `CuratedThemes.java`、`ThemeSwatch.java` | 精选外观与浅深双色预览 |
+| `ThemeFile.java`、`StudioExchange.java`、`ThemeShareProvider.java` | 本地文件编解码、系统文档选择器、分享面板与只读缓存 |
+| `ThemeSnapshots.java`、`ThemePoster.java` | 离屏渲染固定样例和生成分享图 |
 | `StudioLibrary.java`、`ThemeLibrary.java` | 收藏的保存、同名更新、应用、借用、重命名、排序、删除和本地存储 |
 | `ThemeSettings.java`、`GlassStyle.java`、`StyleProvider.java`、`StyleReader.java` | 深浅两套外观和各自的重力流动开关、模式与按压开关、定向只读授权、输入法异步读取 |
 | `GravityFlow.java`、`TiltFilter.java` | 仅在启用渐变的可见表面监听加速度计，以初始握姿为基准平滑位移，变化足够大时才更新渐变，每秒最多 24 次 |
@@ -72,6 +76,12 @@ py -3.10 -m venv .venv
 微信输入法 4.0.2（60201）的按键气泡是输入法窗口根视图下的独立子视图。普通气泡可用于定位按压反馈，长按选择气泡不参与该反馈。适配其他版本时需重新核对 `KeyBubbles` 中的视图类名和 `HOST_VERSION`。版本号或类名未匹配时保留原有气泡，避免影响其他浮层。键帽下压还要求键盘比例和原皮肤的字母键、间隙均匹配。
 
 调整布局时，先核对 `portrait` 和 `keyBox` 的匹配条件，再补合成样本。保留未匹配布局的回退路径。背景模糊使用系统内部接口，机型差异可能影响效果。
+
+## 主题文件
+
+`.wtg` 首行是 `WeTypeGlass/1`，第二行是主题名，第三行是用逗号分隔的 35 个十进制整数，行末保留换行。整数顺序由 `ThemeSettings.encode()` 定义。文件编码为 UTF-8，写入 LF，兼容 CRLF，最大 4096 字节。解析时将解码后的配置重新编码比对，拒绝需要纠正的数值和未知版本。更改内部数据格式时保留旧版文件测试和显式迁移。
+
+开发包和正式包各自使用包名加 `.style`、`.share` 作为两个独立接口的 authority。前者只用于微信输入法的配置通道，后者仅为临时导出文件授予读取权限。测试时可用系统文件选择器保存一份主题，比较文件内容，再分别验证取消导入、仅收藏、应用与撤销。
 
 ## 分享与发布
 
