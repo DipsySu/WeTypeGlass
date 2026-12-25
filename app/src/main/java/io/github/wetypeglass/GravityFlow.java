@@ -4,12 +4,13 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.View;
 
 /** One visible glass surface. Sensor callbacks and rendering run on the UI thread. */
-final class GravityFlow implements SensorEventListener, Runnable {
+final class GravityFlow implements SensorEventListener, DisplayManager.DisplayListener, Runnable {
     interface Frame { void draw(float x, float y); }
 
     private static final int FRAME_MS = 42; // cap gradient updates at 24 Hz
@@ -18,6 +19,8 @@ final class GravityFlow implements SensorEventListener, Runnable {
     private final TiltFilter filter = new TiltFilter();
     private final Runnable begin = this::register;
     private SensorManager manager;
+    private DisplayManager displays;
+    private int displayId;
     private boolean starting, pending;
     private long nextFrame;
     private int rotation;
@@ -28,7 +31,7 @@ final class GravityFlow implements SensorEventListener, Runnable {
     }
 
     void start() {
-        if (manager != null || starting || !view.isShown()) return;
+        if (displays != null || starting || !view.isShown()) return;
         // The IME can briefly display its previous profile while the editor's
         // tone and the latest preferences arrive. Let that first layout settle.
         starting = view.postDelayed(begin, 120);
@@ -39,19 +42,50 @@ final class GravityFlow implements SensorEventListener, Runnable {
         if (!view.isShown() || view.getWindowVisibility() != View.VISIBLE) return;
         try {
             Display display = view.getDisplay();
-            SensorManager sm = view.getContext().getSystemService(SensorManager.class);
-            if (display == null || sm == null) return;
-            Sensor sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            rotation = display.getRotation();
-            if (sensor != null && sm.registerListener(this, sensor, 50_000, 0)) manager = sm;
-        } catch (RuntimeException ignored) { /* Keep the static gradient. */ }
+            if (display == null) return;
+            displayId = display.getDisplayId();
+            displays = view.getContext().getSystemService(DisplayManager.class);
+            if (displays == null) return;
+            displays.registerDisplayListener(this,view.getHandler());
+            onDisplayChanged(displayId);
+        } catch (RuntimeException ignored) { stop(); }
     }
 
+    // Some IMEs stay shown while the display enters always-on mode. Suspend
+    // the accelerometer until this display returns, without a polling timer.
+    @Override public void onDisplayChanged(int id) {
+        if (displays == null || id != displayId) return;
+        try {
+            Display display = view.getDisplay();
+            if (display == null || display.getDisplayId() != id) { stop(); return; }
+            if (display.getState() != Display.STATE_ON) { pauseSensor(); return; }
+            if (!view.isShown() || view.getWindowVisibility() != View.VISIBLE) { stop(); return; }
+            if (manager != null) return;
+            SensorManager sm = view.getContext().getSystemService(SensorManager.class);
+            Sensor sensor = sm == null ? null : sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            rotation = display.getRotation();
+            if (sensor != null && sm.registerListener(this, sensor, 50_000, 0)) manager = sm;
+            else stop();
+        } catch (RuntimeException ignored) { stop(); }
+    }
+
+    @Override public void onDisplayAdded(int id) {}
+    @Override public void onDisplayRemoved(int id) { if (id == displayId) stop(); }
+
     void stop() {
-        SensorManager sm = manager;
-        manager = null;
         if (starting) view.removeCallbacks(begin);
         starting = false;
+        DisplayManager active = displays;
+        displays = null;
+        if (active != null) {
+            try { active.unregisterDisplayListener(this); } catch (RuntimeException ignored) {}
+        }
+        pauseSensor();
+    }
+
+    private void pauseSensor() {
+        SensorManager sm = manager;
+        manager = null;
         if (pending) view.removeCallbacks(this);
         pending = false;
         nextFrame = 0;
