@@ -35,7 +35,7 @@ public final class ThemeSettingsTest {
         check(placed.place(-.22f,.17f).center().equals(light), "refreeze remembers motion");
         check(!dark.place(.22f,.15f).center().gravity, "restore a stationary look");
         Optics full = new Optics(-400,500,1,4,3,5);
-        check(full.x()==-220 && full.y()==180 && full.horizontal(-.22f)>-.25f, "offset bounds");
+        check(full.x()==-245 && full.y()==235 && full.horizontal(-.22f)>-.25f, "offset bounds");
         ThemeSettings both = new ThemeSettings(0,placed,dark.withOptics(full),true);
         check(ThemeSettings.decode(both.encode()).equals(both), "optics round trip");
         check(both.withMode(2).dark.optics.equals(full), "optics survive mode changes");

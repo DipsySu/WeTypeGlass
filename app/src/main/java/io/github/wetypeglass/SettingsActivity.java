@@ -38,7 +38,7 @@ public final class SettingsActivity extends Activity {
     private ThemeSettings persisted;
     private StudioUi ui;
     private KeyboardPreview preview;
-    private LinearLayout stage, header, profiles, desk, nav, controls;
+    private LinearLayout stage, header, profiles, tools, desk, nav, controls;
     private ScrollView scroll;
     private TextView gravityHint;
     private boolean dense, narrow, shortWindow, granted;
@@ -88,6 +88,10 @@ public final class SettingsActivity extends Activity {
             ui.pad(profiles,0,8,0,2);
         }
         stage.addView(profiles,ui.full(ui.largeType ? WRAP_CONTENT : dense ? 58 : 69));
+
+        tools = ui.row();
+        stage.addView(tools,ui.full(44));
+        preview.onDraftChange(this::updateTools);
 
         desk = ui.column();
         LinearLayout.LayoutParams panel = ui.full(shortWindow ? WRAP_CONTENT : 0);
@@ -154,8 +158,41 @@ public final class SettingsActivity extends Activity {
             header.addView(library,ui.size(WRAP_CONTENT,38));
         }
         header.addView(ui.iconButton(Kind.DOTS,"更多设置",24,this::more),ui.size(44,44));
+        preview.discardDraft();
         updateProfiles();
+        updateTools();
         showTab(state.tab);
+    }
+
+    private void updateTools() {
+        tools.removeAllViews();
+        boolean draft = preview.hasDraft();
+        if (draft) {
+            tools.addView(ui.action("取消",14,ui.muted,preview::discardDraft),ui.size(58,44));
+            TextView hint = ui.text("仅预览",12,ui.muted);
+            hint.setGravity(Gravity.CENTER);
+            tools.addView(hint,ui.flex(44));
+        } else {
+            tools.addView(ui.text(state.current().optics.placed() ? "已定格 · 横拖重新构图" :
+                    "横拖键盘调整光影",12,ui.muted),ui.flex(44));
+        }
+        if (state.current().optics.placed() && !draft) {
+            tools.addView(ui.action("复原",13,ui.muted,() -> placeLight(true)),ui.size(50,44));
+        }
+        TextView freeze = ui.action("定格光影",14,ui.sea,() -> placeLight(false));
+        ui.pad(freeze,10,0,10,0);
+        freeze.setBackground(ui.shape(ui.light ? 0x95ffffff : 0x3d102337,19));
+        tools.addView(freeze,ui.size(WRAP_CONTENT,36));
+    }
+
+    private void placeLight(boolean reset) {
+        GlassStyle style = state.current();
+        state.update(reset ? style.center() : preview.freeze(style));
+        preview.discardDraft();
+        save();
+        updateControls();
+        updateTools();
+        Toast.makeText(this,reset ? "已复原光影" : "光影已定格，重力流动已关闭",Toast.LENGTH_SHORT).show();
     }
 
     private void updateProfiles() {
@@ -202,6 +239,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private void showTab(int index) {
+        preview.discardDraft();
         state.tab = index;
         nav.removeAllViews();
         int margin = narrow ? 15 : 20;
@@ -254,13 +292,14 @@ public final class SettingsActivity extends Activity {
         preview.setPressEnabled(state.theme.press);
         preview.update(s,state.light);
         if (gravityHint != null)
-            gravityHint.setText(s.gradient==0 ? "选择渐变配色后生效" : s.strength==0
+            gravityHint.setText(s.optics.placed() ? "围绕定格位置流动，放稳即停" : s.gradient==0 ? "选择渐变配色后生效" : s.strength==0
                     ? "调高渐变强度后生效" : "倾斜手机或横拖上方键盘，放稳即停");
     }
 
     private void save() {
         preview.removeCallbacks(persist);
         if (!persisted.equals(state.theme)) {
+            preview.discardDraft();
             StyleProvider.save(this,state.theme);
             persisted = state.theme;
         }
@@ -610,6 +649,7 @@ public final class SettingsActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        preview.discardDraft();
         save();
         super.onPause();
     }

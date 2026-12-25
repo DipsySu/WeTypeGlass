@@ -10,8 +10,8 @@ record Optics(int x, int y, int pose, int shape, int finish, int cycle) {
 
     Optics {
         pose = valid(pose,RESTORE_MOTION);
-        x = pose == DEFAULT_POSE ? 0 : Math.max(-220,Math.min(220,x));
-        y = pose == DEFAULT_POSE ? 0 : Math.max(-180,Math.min(180,y));
+        x = pose == DEFAULT_POSE ? 0 : Math.max(-245,Math.min(245,x));
+        y = pose == DEFAULT_POSE ? 0 : Math.max(-235,Math.min(235,y));
         shape = valid(shape,5);
         finish = valid(finish,5);
         cycle = valid(cycle,5);
@@ -28,12 +28,12 @@ record Optics(int x, int y, int pose, int shape, int finish, int cycle) {
     Optics center() { return new Optics(0,0,DEFAULT_POSE,shape,finish,cycle); }
 
     // Keep room for drift from a saved extreme without folding the field over.
-    float horizontal(float delta) { return offset(x,delta); }
-    float vertical(float delta) { return offset(y,delta); }
+    float horizontal(float delta) { return offset(x,delta,.245f); }
+    float vertical(float delta) { return offset(y,delta,.235f); }
 
-    private static float offset(int base,float delta) {
+    private static float offset(int base,float delta,float limit) {
         if (base == 0) return delta;
         float value = base*.001f;
-        return value + delta*(value*delta > 0 ? 1f-Math.abs(value)/.25f : .8f);
+        return Math.max(-limit,Math.min(limit,value + delta*(value*delta > 0 ? 1f-Math.abs(value)/.25f : .8f)));
     }
 }

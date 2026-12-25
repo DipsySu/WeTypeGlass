@@ -62,6 +62,8 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         decor = group;
         this.light = light;
         this.style = style;
+        tiltX = style.optics.horizontal(0);
+        tiltY = style.optics.vertical(0);
         frame.getLocationInWindow(pos);
         sheetLeft = pos[0];
         sheetTop = pos[1] + inset;

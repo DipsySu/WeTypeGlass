@@ -158,7 +158,9 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             boolean transmit = enabled
                     && (style.blur == 0 || style.transparency == 0 || backdrop != null);
             material = GlassMaterial.prepare(w,h,inset,radius,transmit,daylight,style);
-            resting = material.effect(0,0,0);
+            tiltX = style.optics.horizontal(0);
+            tiltY = style.optics.vertical(0);
+            resting = material.effect(0,0,0,tiltX,tiltY);
             frame.setRenderEffect(resting);
             applied = true;
             drew = true;
@@ -198,15 +200,16 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     }
 
     private void tiltFrame(float x, float y) {
-        tiltX = x;
-        tiltY = y;
+        tiltX = appliedStyle.optics.horizontal(x);
+        tiltY = appliedStyle.optics.vertical(y);
         drawFrame(true);
     }
 
     private void drawFrame(boolean moved) {
         if (material == null || closed) return;
         try {
-            frame.setRenderEffect(pressDepth == 0 && tiltX == 0 && tiltY == 0 ? resting
+            frame.setRenderEffect(pressDepth == 0 && tiltX == appliedStyle.optics.horizontal(0)
+                    && tiltY == appliedStyle.optics.vertical(0) ? resting
                     : material.effect(pressX,pressY,pressDepth,tiltX,tiltY));
             if (moved) bubbles.tilt(tiltX,tiltY);
             bubbles.deform(pressDepth);

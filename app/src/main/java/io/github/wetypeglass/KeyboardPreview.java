@@ -43,6 +43,9 @@ final class KeyboardPreview extends View {
     private boolean light, dirty = true, pressEnabled = true, trackingPress;
     private boolean compact, expanded, dragTilt, expandDown;
     private int backdrop;
+    private boolean draft;
+    private Runnable onDraft;
+    private float startX, startY;
     private boolean useShader = !"ranchu".equals(Build.HARDWARE) && !"goldfish".equals(Build.HARDWARE);
     private int appliedBlur = -1;
     private float pressX = -1f, pressY = -1f, pressDepth;
@@ -75,6 +78,7 @@ final class KeyboardPreview extends View {
         if (this.light != light || !style.equals(next)) { dirty = true; cancelPress(); }
         this.light = light;
         style = next;
+        applyTilt();
         updateFlow();
         if (dirty || appliedBlur != next.blur) postInvalidateOnAnimation();
     }
@@ -86,19 +90,34 @@ final class KeyboardPreview extends View {
     }
 
     private void applyTilt() {
-        tiltX = dragTilt ? dragTiltX : sensorTiltX;
-        tiltY = dragTilt ? dragTiltY : sensorTiltY;
+        float x = dragTilt || draft ? dragTiltX : style.optics.horizontal(sensorTiltX);
+        float y = dragTilt || draft ? dragTiltY : style.optics.vertical(sensorTiltY);
+        if (x == tiltX && y == tiltY) return;
+        tiltX = x;
+        tiltY = y;
         appliedPressDepth = Float.NaN;
         postInvalidateOnAnimation();
     }
 
+    void onDraftChange(Runnable listener) { onDraft = listener; }
+    boolean hasDraft() { return draft; }
+    GlassStyle freeze(GlassStyle raw) { return raw.place(tiltX,tiltY); }
+
+    void discardDraft() {
+        if (!draft && !dragTilt) return;
+        draft = dragTilt = false;
+        applyTilt();
+        updateFlow();
+        if (onDraft != null) onDraft.run();
+    }
+
     void updateFlow() {
-        if (useShader && style.gravityActive() && hasWindowFocus() && isShown()
+        if (!draft && useShader && style.gravityActive() && hasWindowFocus() && isShown()
                 && getWindowVisibility() == VISIBLE && getLocalVisibleRect(visible)) {
             flow.start();
         } else {
             flow.stop();
-            if (tiltX != 0 || tiltY != 0) tiltFrame(0,0);
+            if (sensorTiltX != 0 || sensorTiltY != 0) tiltFrame(0,0);
         }
     }
 
@@ -340,6 +359,13 @@ final class KeyboardPreview extends View {
                     paint.setColor(light ? 0xff93aabb : 0xffffffff);
                     paint.setAlpha(Math.round(style.shine * (light ? 0.45f : 0.85f)));
                     c.drawRoundRect(x-53, y-77, x+53, y+74, radius, radius, paint);
+                    if (tiltX != 0 || tiltY != 0) {
+                        paint.setShader(new LinearGradient(x-tiltX*255,y-tiltY*400,
+                                x+tiltX*255,y+tiltY*400,0x70334a60,0xe0ffffff,Shader.TileMode.CLAMP));
+                        paint.setAlpha(Math.round(Math.min(1f,Math.abs(tiltX)*4+Math.abs(tiltY)*5)*220));
+                        c.drawRoundRect(x-53,y-77,x+53,y+74,radius,radius,paint);
+                        paint.setShader(null);
+                    }
                     if (amount > 0f) {
                         paint.setStrokeWidth(4f);
                         paint.setColor(light ? 0xff71879a : Color.WHITE);
@@ -435,6 +461,8 @@ final class KeyboardPreview extends View {
     @Override public boolean onTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                startX = tiltX;
+                startY = tiltY;
                 downX = event.getX();
                 downY = event.getY();
                 expandDown = expandAt(downX,downY);
@@ -446,21 +474,27 @@ final class KeyboardPreview extends View {
                 return true;
             case MotionEvent.ACTION_MOVE:
                 float dx = event.getX()-downX, dy = event.getY()-downY;
-                if (!dragTilt && style.gravityActive() && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy)) {
+                if (!dragTilt && !expandDown && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy)) {
                     dragTilt = true;
+                    getParent().requestDisallowInterceptTouchEvent(true);
                     cancelPress();
                 }
                 if (dragTilt) {
-                    dragTiltX = Math.max(-0.22f,Math.min(0.22f,dx/getWidth()*0.44f));
-                    dragTiltY = Math.max(-0.18f,Math.min(0.18f,dy/getHeight()*0.24f));
+                    dragTiltX = Math.max(-0.22f,Math.min(0.22f,startX+dx/getWidth()*0.44f));
+                    dragTiltY = Math.max(-0.18f,Math.min(0.18f,startY+dy/getHeight()*0.36f));
                     applyTilt();
                 } else if (trackingPress) pressAt(event.getX(),event.getY());
                 return true;
             case MotionEvent.ACTION_UP:
                 if (dragTilt) {
                     dragTilt = false;
-                    dragTiltX = dragTiltY = 0;
+                    draft = true;
+                    // Show the same quantized position that a saved theme will use.
+                    dragTiltX = Math.round(dragTiltX*1000)*.001f;
+                    dragTiltY = Math.round(dragTiltY*1000)*.001f;
                     applyTilt();
+                    updateFlow();
+                    if (onDraft != null) onDraft.run();
                 } else if (expandDown && expandAt(event.getX(),event.getY())) {
                     performClick();
                 } else if (trackingPress) {
@@ -473,7 +507,8 @@ final class KeyboardPreview extends View {
             case MotionEvent.ACTION_CANCEL:
                 if (dragTilt) {
                     dragTilt = false;
-                    dragTiltX = dragTiltY = 0;
+                    dragTiltX = startX;
+                    dragTiltY = startY;
                     applyTilt();
                 }
                 dragTilt = false;
