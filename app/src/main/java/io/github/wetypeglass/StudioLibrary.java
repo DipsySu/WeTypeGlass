@@ -42,7 +42,7 @@ final class StudioLibrary {
         if (entries.isEmpty()) {
             picker.note("还没有收藏。把喜欢的浅色和深色搭配存到一起，下次可以一键切换。");
         } else {
-            for (ThemeLibrary.Entry entry : entries) addEntry(picker, entry);
+            for (int i=0;i<entries.size();i++) addEntry(picker,entries.get(i),i,entries.size());
         }
         picker.primary("收藏当前搭配", () -> {
             picker.dismiss();
@@ -51,7 +51,7 @@ final class StudioLibrary {
         picker.show();
     }
 
-    private void addEntry(StudioUi.Picker picker, ThemeLibrary.Entry entry) {
+    private void addEntry(StudioUi.Picker picker, ThemeLibrary.Entry entry, int index, int count) {
         LinearLayout line = ui.row();
         line.setMinimumHeight(ui.dp(72));
         ThemeSettings target = entry.settings;
@@ -81,12 +81,12 @@ final class StudioLibrary {
         applyButton.addView(copy,ui.flex(WRAP_CONTENT));
         line.addView(applyButton, ui.flex(WRAP_CONTENT));
         line.addView(ui.iconButton(StudioIcon.Kind.DOTS,"借用或管理 "+entry.name,21,
-                () -> options(entry,picker)),ui.size(44,44));
+                () -> options(entry,picker,index,count)),ui.size(44,44));
         picker.body.addView(line, ui.full(WRAP_CONTENT));
         ui.divider(picker.body);
     }
 
-    private void options(ThemeLibrary.Entry entry, StudioUi.Picker libraryPicker) {
+    private void options(ThemeLibrary.Entry entry, StudioUi.Picker libraryPicker, int index, int count) {
         StudioUi.Picker picker = ui.new Picker(entry.name);
         String name = light ? "浅色" : "深色";
         picker.note("只调整当前"+name+"外观，另一套和收藏保持不变。");
@@ -107,10 +107,22 @@ final class StudioLibrary {
             picker.body.addView(option,ui.full(WRAP_CONTENT));
             ui.divider(picker.body);
         }
-        picker.body.addView(ui.action("重命名",15,ui.ink,() -> {
+        LinearLayout manage = ui.row();
+        manage.addView(ui.action("重命名",15,ui.ink,() -> {
             picker.dismiss();
             editName(entry,libraryPicker);
-        }),ui.full(52));
+        }),ui.flex(52));
+        for (int delta : new int[]{-1,1}) {
+            if (index+delta < 0 || index+delta >= count) continue;
+            manage.addView(ui.action(delta < 0 ? "上移" : "下移",15,ui.ink,() -> {
+                boolean moved = library.move(entry.name,delta);
+                picker.dismiss();
+                libraryPicker.dismiss();
+                if (!moved) toast("未能调整顺序");
+                showFavorites();
+            }),ui.flex(52));
+        }
+        picker.body.addView(manage,ui.full(52));
         ui.divider(picker.body);
         picker.body.addView(ui.action("删除收藏",15,ui.danger,() -> {
             picker.dismiss();

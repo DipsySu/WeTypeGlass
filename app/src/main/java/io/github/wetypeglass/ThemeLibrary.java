@@ -69,6 +69,20 @@ final class ThemeLibrary {
         return true;
     }
 
+    boolean move(String name, int direction) {
+        if (direction != -1 && direction != 1) return false;
+        List<Entry> next = read();
+        for (int i=0;i<next.size();i++) {
+            if (!next.get(i).name.equals(name)) continue;
+            int target = i+direction;
+            if (target < 0 || target >= next.size()) return false;
+            Collections.swap(next,i,target);
+            preferences.edit().putString(KEY, encode(next)).apply();
+            return true;
+        }
+        return false;
+    }
+
     boolean remove(String name) {
         String clean = cleanName(name);
         if (clean == null) return false;
