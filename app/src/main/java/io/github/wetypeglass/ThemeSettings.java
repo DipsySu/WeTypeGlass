@@ -6,7 +6,11 @@ import java.util.Objects;
 final class ThemeSettings {
     private static final int STYLE_COLUMNS = 9;
     static final int DARK_OFFSET = 1 + STYLE_COLUMNS;
-    static final int SIZE = DARK_OFFSET + STYLE_COLUMNS + 1;
+    static final int PRESS_INDEX = DARK_OFFSET + STYLE_COLUMNS;
+    static final int LEGACY_SIZE = PRESS_INDEX + 1;
+    static final int LIGHT_GRAVITY_INDEX = LEGACY_SIZE;
+    static final int DARK_GRAVITY_INDEX = LIGHT_GRAVITY_INDEX + 1;
+    static final int SIZE = DARK_GRAVITY_INDEX + 1;
     static final ThemeSettings DEFAULT = new ThemeSettings(GlassStyle.AUTO, GlassStyle.DEFAULT, GlassStyle.DEFAULT, true);
 
     final int mode;
@@ -36,7 +40,9 @@ final class ThemeSettings {
         values[0] = mode;
         put(values,1,light);
         put(values,DARK_OFFSET,dark);
-        values[values.length - 1] = press ? 1 : 0;
+        values[PRESS_INDEX] = press ? 1 : 0;
+        values[LIGHT_GRAVITY_INDEX] = light.gravity ? 1 : 0;
+        values[DARK_GRAVITY_INDEX] = dark.gravity ? 1 : 0;
         return values;
     }
 
@@ -44,16 +50,18 @@ final class ThemeSettings {
         if (values == null || values.length < 6) return DEFAULT;
         int mode = values[0];
         GlassStyle light = style(mode,values,1);
-        if (values.length < SIZE - 1) return new ThemeSettings(mode,light,light,true);
+        if (values.length < PRESS_INDEX) return new ThemeSettings(mode,light,light,true);
         GlassStyle dark = style(mode,values,DARK_OFFSET);
-        boolean press = values.length < SIZE || values[SIZE - 1] != 0;
+        boolean press = values.length <= PRESS_INDEX || values[PRESS_INDEX] != 0;
+        light = light.withGravity(values.length > LIGHT_GRAVITY_INDEX && values[LIGHT_GRAVITY_INDEX] != 0);
+        dark = dark.withGravity(values.length > DARK_GRAVITY_INDEX && values[DARK_GRAVITY_INDEX] != 0);
         return new ThemeSettings(mode,light,dark,press);
     }
 
     private GlassStyle match(GlassStyle value) {
         GlassStyle style = value == null ? GlassStyle.DEFAULT : value;
         return new GlassStyle(mode,style.transparency,style.blur,style.roundness,style.shine,style.accent,
-                style.gradient,style.strength,style.hue1,style.hue2);
+                style.gradient,style.strength,style.hue1,style.hue2,style.gravity);
     }
 
     private static void put(int[] values, int offset, GlassStyle style) {

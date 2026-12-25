@@ -32,6 +32,7 @@ final class GradientPalette {
     static void bind(RuntimeShader shader, GlassStyle style) {
         shader.setFloatUniform("gradient", (float) style.gradient);
         shader.setFloatUniform("strength", style.strength / 100f);
+        shader.setFloatUniform("tilt", 0f, 0f);
         int[] stops = stops(style);
         for (int i = 0; i < stops.length; i++) {
             int rgb = stops[i];
@@ -45,6 +46,7 @@ final class GradientPalette {
     static final String FIELD = """
             uniform float gradient;
             uniform float strength;
+            uniform float2 tilt;
             uniform float3 tint0;
             uniform float3 tint1;
             uniform float3 tint2;
@@ -53,6 +55,9 @@ final class GradientPalette {
             // Evaluate a continuous colour field in sheet coordinates. No texture,
             // screenshot, animation loop or per-key gradient repaints.
             float3 backdropTint(float2 uv) {
+                // Drift the colour pools under the glass, anchored at each edge.
+                // The bounded offset keeps the field smooth without clamped bands.
+                uv -= tilt * (4.0 * uv * (1.0 - uv));
                 float x = uv.x, y = uv.y;
                 float3 c;
                 float saturation;

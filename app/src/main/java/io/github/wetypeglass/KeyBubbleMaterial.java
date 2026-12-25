@@ -20,8 +20,9 @@ final class KeyBubbleMaterial {
         GradientPalette.bind(shader, style);
     }
 
-    RenderEffect effect(float depth) {
+    RenderEffect effect(float depth, float tiltX, float tiltY) {
         shader.setFloatUniform("push",depth);
+        shader.setFloatUniform("tilt",tiltX,tiltY);
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 

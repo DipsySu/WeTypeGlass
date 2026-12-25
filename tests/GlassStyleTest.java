@@ -22,6 +22,11 @@ public final class GlassStyleTest {
         GlassStyle changedStrength = new GlassStyle(0,44,23,8,50,0x07c160,0,74);
         if (defaults.equals(changedGradient) || defaults.equals(changedStrength))
             throw new AssertionError("gradient equality");
+        GlassStyle moving = changedGradient.withGravity(true);
+        if (!moving.gravity || !moving.gravityActive() || moving.equals(changedGradient)
+                || last.withGravity(true).gravityActive() || changedGradient.gravityActive()
+                || !changedStrength.withGravity(true).gravity || changedStrength.withGravity(true).gravityActive())
+            throw new AssertionError("gravity choice and active gradient guard");
         for (int mode : new int[] {GlassStyle.AUTO, GlassStyle.LIGHT, GlassStyle.DARK}) {
             float previous = -1;
             for (int i=0; i<=80; i++) {

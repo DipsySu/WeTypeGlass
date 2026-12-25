@@ -1,268 +1,617 @@
 package io.github.wetypeglass;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
-import android.text.InputFilter;
-import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.inputmethod.EditorInfo;
-import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Explicit LSPosed settings entry. No intent, caller or URI can supply preferences. */
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+import static io.github.wetypeglass.StudioIcon.Kind;
+import static io.github.wetypeglass.StudioState.Dial;
+import static io.github.wetypeglass.StudioState.MODES;
+
+/** Explicit LSPosed entry. No intent, caller or URI supplies theme values. */
 public final class SettingsActivity extends Activity {
-    private static final int FULL = -1, WRAP = -2;
-    private static final String[] THEMES = {"跟随应用", "固定浅色", "固定深色"};
-    private static final int STRENGTH = 4;
-    private static final String[] LABELS = {"透光度", "模糊半径", "键帽圆角", "边缘高光", "渐变强度"};
-    private static final int[] MIN = {0, 0, 3, 0, 0}, MAX = {80, 34, 14, 100, 100};
+    private static final String[] TABS = {"渐变","玻璃","按键"};
+    private static final String[] BACKGROUNDS = {"自动","纯白","纯黑","壁纸"};
     private static final int[] COLORS = {0xff07c160,0xff168dd8,0xff546fee,0xff9e61de,0xffe05687,0xffe87926};
     private static final String[] NAMES = {"微信绿","湖蓝","靛蓝","鸢尾紫","玫瑰粉","琥珀橙"};
-    private final TextView[] tabs = new TextView[THEMES.length];
-    private final TextView[] values = new TextView[LABELS.length];
-    private final SeekBar[] sliders = new SeekBar[LABELS.length];
-    private final Swatch[] swatches = new Swatch[COLORS.length];
-    private final SeekBar[] hues = new SeekBar[2];
-    private static final int PRESETS = GlassStyle.CUSTOM;
-    private boolean dark, binding;
-    private int ink, muted, accent, panel, track;
-    private ThemeSettings saved;
-    private ThemeLibrary library;
-    private boolean editingLight;
-    private LinearLayout editors;
-    private final ProfileChoice[] profiles = new ProfileChoice[2];
-    private Switch press;
-    private final GradientChoice[] gradients = new GradientChoice[GradientPalette.NAMES.length];
-    private int colorIndex, gradient;
-    private TextView colorName, status, runtime;
-    private KeyboardPreview preview;
-    private final Runnable persist = this::save;
-    private boolean granted;
-    private long installed;
-    private final Runnable refresh = this::refresh;
-    // A report is several keys in one edit. Read them once, after the last of them.
-    // Held in a field: SharedPreferences keeps its listeners weakly.
-    private final SharedPreferences.OnSharedPreferenceChangeListener reported = (prefs, key) -> {
-        runtime.removeCallbacks(refresh);
-        runtime.post(refresh);
-    };
 
-    @Override protected void onCreate(Bundle state) {
-        super.onCreate(state);
-        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        ink = dark ? 0xffedf3f1 : 0xff172421;
-        muted = dark ? 0xffa8bab5 : 0xff586b65;
-        accent = dark ? 0xff67dbb1 : 0xff007751;
-        panel = dark ? 0xff202825 : Color.WHITE;
-        track = dark ? 0xff36443f : 0xffe0e9e5;
+    private StudioState state;
+    private ThemeSettings persisted;
+    private StudioUi ui;
+    private KeyboardPreview preview;
+    private LinearLayout stage, header, profiles, desk, nav, controls;
+    private ScrollView scroll;
+    private TextView gravityHint;
+    private boolean dense, narrow, shortWindow, granted;
+    private long installed;
+    private final Runnable persist = this::save;
+
+    @Override protected void onCreate(Bundle bundle) {
+        super.onCreate(bundle);
+        Configuration config = getResources().getConfiguration();
+        boolean daylight = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        persisted = StyleProvider.read(this);
+        state = new StudioState(persisted,bundle==null ? daylight : bundle.getBoolean("light",daylight));
+        if (bundle != null) {
+            state.tab = bundle.getInt("tab");
+            state.backdrop = bundle.getInt("backdrop");
+        }
+        dense = config.screenHeightDp < 830;
+        narrow = config.screenWidthDp < 355 || config.fontScale > 1.12f;
+        shortWindow = config.screenHeightDp < 580 || config.screenWidthDp > config.screenHeightDp;
+        ui = new StudioUi(this,state.light,dense);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        FrameLayout base = new FrameLayout(this);
-        base.setForceDarkAllowed(false);
-        int bg = dark ? 0xff121816 : 0xfff1f5f3;
-        base.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{dark ? 0xff142922 : 0xffe0f2e9, bg, bg}));
-        base.setOnApplyWindowInsetsListener((v,insets) -> {
-            Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(i.left,i.top,i.right,i.bottom);
-            return insets;
-        });
-        setContentView(base);
-        int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : bars, bars);
-        LinearLayout content = column();
-        int width = getResources().getConfiguration().screenWidthDp > 560 ? dp(536) : FULL;
-        base.addView(content,new FrameLayout.LayoutParams(width,FULL,Gravity.CENTER_HORIZONTAL));
-        content.setPadding(dp(17),0,dp(17),0);
-        LinearLayout header = row();
-        content.addView(header,full(62));
-        TextView back = text("‹",33,ink);
-        back.setGravity(Gravity.CENTER);
-        back.setContentDescription("返回");
-        back.setBackground(ripple());
-        back.setOnClickListener(v -> finish());
-        header.addView(back,new LinearLayout.LayoutParams(dp(40),dp(48)));
-        TextView title = text("雾光",23,ink);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(title);
-        TextView version = text("  2.2",13,muted);
-        header.addView(version,flex());
-        TextView favorites = text("主题收藏",14,accent);
-        favorites.setGravity(Gravity.CENTER);
-        favorites.setBackground(ripple());
-        favorites.setOnClickListener(v -> showFavorites());
-        header.addView(favorites,new LinearLayout.LayoutParams(dp(76),dp(48)));
-        TextView reset = text("恢复默认",14,accent);
-        reset.setGravity(Gravity.CENTER);
-        reset.setMinWidth(dp(76));
-        reset.setBackground(ripple());
-        reset.setOnClickListener(v -> confirmReset());
-        header.addView(reset,new LinearLayout.LayoutParams(WRAP,dp(48)));
+        try { installed = getPackageManager().getPackageInfo(getPackageName(),0).lastUpdateTime; }
+        catch (Exception ignored) { /* Any report counts. */ }
 
-        ScrollView scroll = new ScrollView(this);
+        FrameLayout root = new FrameLayout(this);
+        root.setForceDarkAllowed(false);
+        LinearLayout page = ui.column();
+        int width = config.screenWidthDp > 460 ? ui.dp(460) : MATCH_PARENT;
+        stage = ui.column();
+        stage.setClipChildren(false);
+        stage.setClipToPadding(false);
+        page.addView(stage,ui.full(WRAP_CONTENT));
+        header = ui.row();
+        stage.addView(header,ui.full(dense ? 55 : 66));
+        preview = new KeyboardPreview(this);
+        preview.setElevation(ui.dp(6));
+        preview.setOutlineAmbientShadowColor(0x50553a77);
+        preview.setOutlineSpotShadowColor(0x80402a62);
+        preview.setCompact(config.screenHeightDp < 695);
+        if (bundle != null) preview.setExpanded(bundle.getBoolean("expanded"));
+        stage.addView(preview,ui.full(WRAP_CONTENT));
+        profiles = ui.largeType ? ui.column() : ui.row();
+        if (ui.largeType) {
+            profiles.setGravity(Gravity.CENTER);
+            ui.pad(profiles,0,8,0,2);
+        }
+        stage.addView(profiles,ui.full(ui.largeType ? WRAP_CONTENT : dense ? 58 : 69));
+
+        desk = ui.column();
+        LinearLayout.LayoutParams panel = ui.full(shortWindow ? WRAP_CONTENT : 0);
+        panel.topMargin = -ui.dp(28);
+        if (!shortWindow) panel.weight = 1;
+        page.addView(desk,panel);
+        nav = ui.row();
+        desk.addView(nav,ui.full(dense ? 54 : 62));
+        controls = ui.column();
+        scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        LinearLayout controls = column();
-        controls.setPadding(0,0,0,dp(14));
-        scroll.addView(controls,new ScrollView.LayoutParams(FULL,WRAP));
-        preview = new KeyboardPreview(this);
-        // Keep the live sample in view unless vertical space is limited.
-        boolean compact = getResources().getConfiguration().screenHeightDp < 590;
-        (compact ? controls : content).addView(preview,full(WRAP));
-        content.addView(scroll,new LinearLayout.LayoutParams(FULL,0,1));
-        LinearLayout modes = row();
-        modes.setBackground(shape(dark ? 0xff27342f : 0xffdde8e3,16));
-        modes.setPadding(dp(4),dp(4),dp(4),dp(4));
-        controls.addView(modes,spaced(48,12));
-        for (int i=0;i<tabs.length;i++) {
-            int index = i;
-            tabs[i] = text(THEMES[i],14,ink);
-            tabs[i].setGravity(Gravity.CENTER);
-            tabs[i].setOnClickListener(v -> {
-                save();
-                applyTheme(saved.withMode(index),editingLight);
-            });
-            modes.addView(tabs[i],new LinearLayout.LayoutParams(0,FULL,1));
+        if (shortWindow) {
+            // Let the entire page move in landscape and very short split-screen windows.
+            desk.addView(controls,ui.full(WRAP_CONTENT));
+            scroll.addView(page);
+            scroll.setOnScrollChangeListener((v,x,y,oldX,oldY) -> preview.updateFlow());
+            root.addView(scroll,new FrameLayout.LayoutParams(width,MATCH_PARENT,Gravity.CENTER_HORIZONTAL));
+        } else {
+            scroll.addView(controls);
+            desk.addView(scroll,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
+            root.addView(page,new FrameLayout.LayoutParams(width,MATCH_PARENT,Gravity.CENTER_HORIZONTAL));
         }
-        editors = row();
-        for (int i=0;i<profiles.length;i++) {
-            boolean light = i == 0;
-            ProfileChoice choice = profiles[i] = new ProfileChoice();
-            choice.setOnClickListener(v -> {
-                if (editingLight == light) return;
-                save();
-                bind(saved,light);
-            });
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,dp(42),1);
-            if (i != 0) params.leftMargin = dp(8);
-            editors.addView(choice,params);
-        }
-        controls.addView(editors,spaced(42,8));
-        controls.addView(gradientPanel(),spaced(WRAP,14));
-        LinearLayout material = column();
-        material.setBackground(shape(panel,21));
-        material.setPadding(dp(16),dp(4),dp(14),dp(4));
-        controls.addView(material,spaced(WRAP,12));
-        for (int i=0;i<STRENGTH;i++) addControl(material,i);
-
-        LinearLayout motion = row();
-        motion.setBackground(shape(panel,21));
-        motion.setPadding(dp(16),dp(12),dp(14),dp(12));
-        LinearLayout description = column();
-        description.addView(text("液态玻璃按压反馈",15,ink),full(WRAP));
-        description.addView(text("浅色和深色共用，轻点顶部字母试试",12,muted),spaced(WRAP,4));
-        motion.addView(description,flex());
-        press = new Switch(this);
-        press.setContentDescription("液态玻璃按压反馈");
-        press.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked},{}},
-                new int[]{accent,muted}));
-        press.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked},{}},
-                new int[]{dark ? 0xff366553 : 0xff9fdbbf,track}));
-        press.setOnCheckedChangeListener((button,enabled) -> {
-            if (!binding) { render(); save(); }
+        root.setOnApplyWindowInsetsListener((v,insets) -> {
+            Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(i.left,0,i.right,0);
+            int pad = ui.dp(narrow ? 12 : 16);
+            stage.setPadding(pad,i.top,pad,ui.dp(28));
+            desk.setPadding(0,0,0,i.bottom);
+            return insets;
         });
-        motion.addView(press,new LinearLayout.LayoutParams(WRAP,dp(48)));
-        motion.setOnClickListener(v -> press.toggle());
-        controls.addView(motion,spaced(WRAP,12));
+        setContentView(root);
+        refreshPage();
+    }
 
-        LinearLayout colors = column();
-        colors.setBackground(shape(panel,21));
-        colors.setPadding(dp(12),dp(12),dp(12),dp(9));
-        controls.addView(colors,spaced(WRAP,12));
-        LinearLayout line = row();
-        line.setPadding(dp(4),0,dp(4),0);
-        line.addView(text("首选词颜色",15,ink),flex());
-        colorName = text("",13,muted);
-        line.addView(colorName);
-        colors.addView(line,full(WRAP));
-        LinearLayout palette = row();
-        colors.addView(palette,spaced(48,6));
-        for (int i=0;i<COLORS.length;i++) {
-            int index = i;
-            swatches[i] = new Swatch(i);
-            swatches[i].setOnClickListener(v -> { colorIndex = index; render(); save(); });
-            palette.addView(swatches[i],new LinearLayout.LayoutParams(0,FULL,1));
+    private void refreshPage() {
+        if (ui.light != state.light) ui = new StudioUi(this,state.light,dense);
+        int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(ui.light ? flags : 0,flags);
+        findViewById(android.R.id.content).setBackgroundColor(ui.paper);
+        desk.setBackground(ui.sheet());
+        GradientDrawable edge = ui.shape(Color.TRANSPARENT,20);
+        edge.setStroke(ui.dp(.8f),ui.light ? 0xbbffffff : 0x35ffffff);
+        preview.setForeground(edge);
+        header.removeAllViews();
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(getApplicationInfo().icon);
+        header.addView(logo,ui.size(34,34));
+        TextView title = ui.bold("雾光",23,ui.ink);
+        title.setLetterSpacing(.04f);
+        ui.pad(title,7,0,0,0);
+        header.addView(title,ui.flex(WRAP_CONTENT));
+        Runnable favorites = () -> library().showFavorites();
+        if (ui.largeType) {
+            header.addView(ui.iconButton(Kind.BOOK,"主题收藏",23,favorites),ui.size(44,44));
+        } else {
+            TextView library = ui.action("主题收藏",14,ui.ink,favorites);
+            ui.glyph(library,Kind.BOOK,17,false);
+            ui.pad(library,12,0,12,0);
+            GradientDrawable glass = ui.shape(ui.light ? 0x72ffffff : 0x24141e31,20);
+            glass.setStroke(ui.dp(.8f),ui.light ? 0xbcffffff : 0x38ffffff);
+            library.setBackground(glass);
+            header.addView(library,ui.size(WRAP_CONTENT,38));
         }
-        LinearLayout report = column();
-        report.setBackground(shape(panel,21));
-        report.setPadding(dp(16),dp(14),dp(16),dp(14));
-        controls.addView(report,spaced(WRAP,12));
-        report.addView(text("运行状态",15,ink),full(WRAP));
-        runtime = text("",13,muted);
-        runtime.setLineSpacing(dp(4),1);
-        report.addView(runtime,spaced(WRAP,8));
-        status = text("",12,muted);
-        status.setGravity(Gravity.CENTER);
-        status.setLineSpacing(dp(2),1);
-        controls.addView(status,spaced(WRAP,13));
-        try { installed = getPackageManager().getPackageInfo(getPackageName(),0).lastUpdateTime; }
-        catch (Exception ignored) { /* then any report counts */ }
-        library = new ThemeLibrary(this);
-        bind(StyleProvider.read(this),state == null ? !dark : state.getBoolean("editingLight",!dark));
+        header.addView(ui.iconButton(Kind.DOTS,"更多设置",24,this::more),ui.size(44,44));
+        updateProfiles();
+        showTab(state.tab);
     }
 
-    @Override protected void onSaveInstanceState(Bundle state) {
-        state.putBoolean("editingLight",editingLight);
-        super.onSaveInstanceState(state);
+    private void updateProfiles() {
+        profiles.removeAllViews();
+        LinearLayout chooser = ui.row();
+        chooser.setBackground(ui.shape(ui.light ? 0x1231496e : 0x36000000,24));
+        ui.pad(chooser,4,4,4,4);
+        for (int n=0;n<2;n++) {
+            boolean light = n==0;
+            boolean active = state.light==light;
+            String label = light ? "浅色" : "深色";
+            String name = GradientPalette.NAMES[state.theme.forLight(light).gradient];
+            LinearLayout button = ui.row();
+            ui.pad(button,narrow ? 7 : 10,0,narrow ? 7 : 10,0);
+            button.setGravity(Gravity.CENTER);
+            button.setContentDescription(label+"用 "+name);
+            button.setSelected(active);
+            if (active) {
+                button.setBackground(ui.shape(ui.raised,19));
+                button.setElevation(ui.dp(1.5f));
+            }
+            TextView mode = ui.bold(label,13,active ? ui.ink : ui.muted);
+            if (!narrow) ui.glyph(mode,light ? Kind.SUN : Kind.MOON,16,false);
+            button.addView(mode);
+            TextView preset = ui.text(name,12,active ? ui.sea : ui.muted);
+            ui.pad(preset,5,0,0,0);
+            button.addView(preset);
+            ui.wire(button,() -> {
+                if (state.light == light) return;
+                state.select(light);
+                refreshPage();
+            });
+            if (!active && state.theme.mode!=GlassStyle.AUTO) {
+                button.setEnabled(false);
+                button.setAlpha(.5f);
+            }
+            chooser.addView(button,ui.largeType ? ui.flex(42) : ui.size(WRAP_CONTENT,34));
+        }
+        profiles.addView(chooser,ui.largeType ? ui.full(50) : ui.size(WRAP_CONTENT,42));
+        if (!ui.largeType) profiles.addView(new View(this),ui.flex(1));
+        TextView mode = ui.action(MODES[state.theme.mode],13,ui.ink,this::modes);
+        ui.glyph(mode,Kind.DOWN,16,true);
+        profiles.addView(mode,ui.size(WRAP_CONTENT,44));
     }
 
-    @Override protected void onStart() {
-        super.onStart();
-        // In split screen the page stays resumed while the keyboard comes up
-        // next to it, and a keyboard left alone only reports once it is gone.
-        StyleProvider.reports(this).registerOnSharedPreferenceChangeListener(reported);
+    private void showTab(int index) {
+        state.tab = index;
+        nav.removeAllViews();
+        int margin = narrow ? 15 : 20;
+        ui.pad(nav,margin,0,margin,0);
+        for (int i=0;i<TABS.length;i++) {
+            int tab = i;
+            boolean active = index == i;
+            FrameLayout cell = new FrameLayout(this);
+            TextView label = ui.action(TABS[i],16,active ? ui.ink : ui.muted,() -> showTab(tab));
+            label.setSelected(active);
+            if (active) label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            cell.addView(label,new FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT));
+            if (active) {
+                View mark = new View(this);
+                mark.setBackground(ui.shape(ui.sea,2));
+                cell.addView(mark,new FrameLayout.LayoutParams(ui.dp(22),ui.dp(3),
+                        Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+            }
+            LinearLayout.LayoutParams lp = ui.largeType ? ui.flex(MATCH_PARENT) : ui.size(44,MATCH_PARENT);
+            if (i!=0 && !ui.largeType) lp.leftMargin = ui.dp(narrow ? 12 : 22);
+            nav.addView(cell,lp);
+        }
+        if (!ui.largeType) nav.addView(new View(this),ui.flex(1));
+        TextView star = ui.action(ui.largeType ? "收藏" : "存为主题",13,ui.sea,() -> library().nameTheme());
+        if (ui.largeType) ui.pad(star,5,0,0,0);
+        ui.glyph(star,Kind.ADD,18,false);
+        nav.addView(star,ui.size(WRAP_CONTENT,48));
+        updateControls();
+        if (!shortWindow) scroll.scrollTo(0,0);
     }
 
-    @Override protected void onStop() {
-        StyleProvider.reports(this).unregisterOnSharedPreferenceChangeListener(reported);
-        runtime.removeCallbacks(refresh);
-        super.onStop();
+    private void updateControls() {
+        controls.removeAllViews();
+        gravityHint = null;
+        int margin = narrow ? 15 : 21;
+        ui.pad(controls,margin,0,margin,8);
+        ui.divider(controls);
+        switch (state.tab) {
+            case StudioState.GRADIENT -> gradients();
+            case StudioState.GLASS -> glass();
+            case StudioState.KEYS -> keys();
+        }
+        showPreview(true);
     }
 
-    @Override public void onWindowFocusChanged(boolean focused) {
-        super.onWindowFocusChanged(focused);
-        if (focused && runtime != null) refresh();
+    private void showPreview(boolean recolor) {
+        GlassStyle s = state.current();
+        if (recolor) stage.setBackground(MistArtwork.sky(s,state.light));
+        preview.setBackdrop(state.previewBackdrop());
+        preview.setPressEnabled(state.theme.press);
+        preview.update(s,state.light);
+        if (gravityHint != null)
+            gravityHint.setText(s.gradient==0 ? "选择渐变配色后生效" : s.strength==0
+                    ? "调高渐变强度后生效" : "倾斜手机或横拖上方键盘，放稳即停");
+    }
+
+    private void save() {
+        preview.removeCallbacks(persist);
+        if (!persisted.equals(state.theme)) {
+            StyleProvider.save(this,state.theme);
+            persisted = state.theme;
+        }
+    }
+
+    private void setTheme(ThemeSettings next) {
+        state.apply(next);
+        save();
+        refreshPage();
+    }
+
+    private StudioLibrary library() {
+        save();
+        return new StudioLibrary(this,ui,state.theme,this::setTheme);
+    }
+
+    private void slider(Dial kind,String label,int low,int high,int value,String unit) {
+        ui.slider(controls,label,low,high,value,unit,
+                kind != Dial.STRENGTH || state.current().gradient!=0,v -> {
+                    state.adjust(kind,v);
+                    showPreview(kind==Dial.STRENGTH);
+                    preview.removeCallbacks(persist);
+                    preview.postDelayed(persist,180);
+                },this::save);
+    }
+
+    private void selectGradient(int id,int first,int second) {
+        state.gradient(id,first,second);
+        save();
+        updateProfiles();
+        updateControls();
+    }
+
+    private void gradients() {
+        GlassStyle s = state.current();
+        LinearLayout swatches = ui.column();
+        ui.pad(swatches,0,dense ? 10 : 16,0,dense ? 8 : 12);
+        for (int start=0;start<GlassStyle.CUSTOM;start+=4) {
+            LinearLayout row = ui.row();
+            for (int i=start;i<start+4;i++) {
+                int preset = i;
+                tile(row,i-start,GradientPalette.NAMES[i],MistArtwork.swatch(i,s,ui.dp(14)),
+                        s.gradient==i,() -> selectGradient(preset,s.hue1,s.hue2));
+            }
+            if (start>0) ui.pad(row,0,dense ? 5 : 8,0,0);
+            swatches.addView(row,ui.full(WRAP_CONTENT));
+        }
+        controls.addView(swatches,ui.full(WRAP_CONTENT));
+        ui.divider(controls);
+        LinearLayout custom = ui.row();
+        custom.setSelected(s.gradient==GlassStyle.CUSTOM);
+        ui.wire(custom,this::customGradient);
+        View wheel = new View(this);
+        GradientDrawable spectrum = new GradientDrawable();
+        spectrum.setShape(GradientDrawable.OVAL);
+        spectrum.setGradientType(GradientDrawable.SWEEP_GRADIENT);
+        spectrum.setColors(new int[]{0xffffc584,0xffcde9a7,0xff79dece,0xff82b9fd,0xffb897ee,0xfff096bb,0xffffc584});
+        wheel.setBackground(spectrum);
+        wheel.setForeground(new android.graphics.drawable.InsetDrawable(ui.shape(ui.paper,6),ui.dp(6)));
+        custom.addView(wheel,ui.size(21,21));
+        TextView title = ui.text("自定义渐变",15,custom.isSelected() ? ui.sea : ui.ink);
+        ui.pad(title,10,0,0,0);
+        custom.addView(title,ui.flex(WRAP_CONTENT));
+        int[] mixed = s.customStops();
+        View mix = new View(this);
+        GradientDrawable ends = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{mixed[1],mixed[2],mixed[3]});
+        ends.setCornerRadius(ui.dp(12));
+        mix.setBackground(ends);
+        custom.addView(mix,ui.size(50,21));
+        ImageView next = new ImageView(this);
+        next.setImageDrawable(ui.icon(custom.isSelected() ? Kind.CHECK : Kind.RIGHT,
+                custom.isSelected() ? ui.sea : ui.muted,17));
+        next.setScaleType(ImageView.ScaleType.CENTER);
+        custom.addView(next,ui.size(26,26));
+        controls.addView(custom,ui.full(dense ? 49 : 54));
+        ui.divider(controls);
+        slider(Dial.STRENGTH,"渐变强度",0,100,s.strength,"%");
+        ui.divider(controls);
+        gravityHint = ui.toggle(controls,"重力流动","",s.gravity,on -> {
+            state.update(state.current().withGravity(on));
+            showPreview(false);
+            save();
+        });
+    }
+
+    private void tile(LinearLayout row,int column,String label,Drawable art,boolean active,Runnable select) {
+        LinearLayout item = ui.column();
+        ui.wire(item,select);
+        item.setContentDescription(label);
+        item.setSelected(active);
+        FrameLayout frame = new FrameLayout(this);
+        View image = new View(this);
+        image.setBackground(art);
+        GradientDrawable rim = ui.shape(Color.TRANSPARENT,14);
+        rim.setStroke(ui.dp(.65f),0x18233849);
+        image.setForeground(rim);
+        ui.pad(frame,4,4,4,4);
+        frame.addView(image,new FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT));
+        if (active) {
+            GradientDrawable outline = ui.shape(Color.TRANSPARENT,18);
+            outline.setStroke(ui.dp(1.8f),ui.sea);
+            frame.setBackground(outline);
+            ImageView check = new ImageView(this);
+            check.setImageDrawable(ui.icon(Kind.CHECK,ui.sea,13));
+            check.setScaleType(ImageView.ScaleType.CENTER);
+            check.setBackground(ui.shape(ui.raised,11));
+            check.setElevation(ui.dp(1));
+            FrameLayout.LayoutParams pos = new FrameLayout.LayoutParams(ui.dp(18),ui.dp(18),
+                    Gravity.END|Gravity.BOTTOM);
+            pos.rightMargin = pos.bottomMargin = ui.dp(5);
+            frame.addView(check,pos);
+        }
+        item.addView(frame,ui.full(dense ? 55 : 65));
+        TextView name = active ? ui.bold(label,13,ui.sea) : ui.text(label,13,ui.muted);
+        name.setGravity(Gravity.CENTER);
+        name.setMaxLines(1);
+        if (ui.largeType) {
+            name.setAutoSizeTextTypeUniformWithConfiguration(14,23,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+        }
+        item.addView(name,ui.full(ui.largeType ? 34 : 24));
+        LinearLayout.LayoutParams cell = ui.flex(WRAP_CONTENT);
+        if (column>0) cell.leftMargin = ui.dp(narrow ? 2 : 6);
+        row.addView(item,cell);
+    }
+
+    private void glass() {
+        GlassStyle s = state.current();
+        slider(Dial.TRANSPARENCY,"透光度",0,80,s.transparency,"%");
+        ui.divider(controls);
+        slider(Dial.BLUR,"模糊半径",0,34,s.blur," dp");
+        ui.divider(controls);
+        slider(Dial.SHINE,"边缘高光",0,100,s.shine,"%");
+        ui.divider(controls);
+        LinearLayout label = ui.row();
+        label.addView(ui.text("预览背景",15,ui.ink),ui.flex(WRAP_CONTENT));
+        label.addView(ui.text("只影响上方预览",12,ui.muted));
+        label.setMinimumHeight(ui.dp(55));
+        controls.addView(label,ui.full(WRAP_CONTENT));
+        LinearLayout options = ui.row();
+        for (int i=0;i<BACKGROUNDS.length;i++) {
+            int index = i;
+            Drawable background = switch (i) {
+                case 1 -> ui.shape(Color.WHITE,14);
+                case 2 -> ui.shape(Color.BLACK,14);
+                case 3 -> wallpaper();
+                default -> MistArtwork.swatch(s.gradient,s,ui.dp(14));
+            };
+            tile(options,i,BACKGROUNDS[i],background,state.backdrop==i,() -> {
+                state.backdrop = index;
+                updateControls();
+            });
+        }
+        controls.addView(options,ui.full(WRAP_CONTENT));
+        TextView reset = ui.action("还原玻璃参数",13,ui.muted,() -> {
+            state.resetGlass();
+            save();
+            updateControls();
+        });
+        ui.glyph(reset,Kind.RESET,16,false);
+        LinearLayout.LayoutParams p = ui.size(WRAP_CONTENT,50);
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        p.topMargin = ui.dp(13);
+        controls.addView(reset,p);
+    }
+
+    private Drawable wallpaper() {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff385d86,0xffa275b9,0xffe9a57e,0xff1d6e82});
+        g.setCornerRadius(ui.dp(14));
+        return g;
+    }
+
+    private void keys() {
+        GlassStyle s = state.current();
+        slider(Dial.RADIUS,"键帽圆角",3,14,s.roundness," dp");
+        ui.divider(controls);
+        ui.toggle(controls,"液态玻璃按压反馈","浅色和深色共用，轻点上方字母试试",state.theme.press,on -> {
+            state.apply(state.theme.withPress(on));
+            showPreview(false);
+            save();
+        });
+        ui.divider(controls);
+        LinearLayout title = ui.row();
+        title.addView(ui.text("首选词颜色",15,ui.ink),ui.flex(WRAP_CONTENT));
+        TextView chosen = ui.text("",13,ui.muted);
+        title.addView(chosen);
+        controls.addView(title,ui.full(53));
+        LinearLayout palette = ui.row();
+        for (int i=0;i<COLORS.length;i++) {
+            int color = COLORS[i];
+            boolean selected = s.accent==color;
+            if (selected) chosen.setText(NAMES[i]);
+            FrameLayout target = new FrameLayout(this);
+            target.setSelected(selected);
+            target.setContentDescription(NAMES[i]);
+            ui.wire(target,() -> {
+                state.accent(color);
+                save();
+                updateControls();
+            });
+            int size = narrow ? 29 : 33;
+            ImageView dot = new ImageView(this);
+            dot.setScaleType(ImageView.ScaleType.CENTER);
+            dot.setBackground(ui.shape(color,20));
+            if (selected) {
+                dot.setImageDrawable(ui.icon(Kind.CHECK,Color.WHITE,19));
+                View mark = new View(this);
+                GradientDrawable edge = ui.shape(Color.TRANSPARENT,24);
+                edge.setStroke(ui.dp(1.8f),ui.ink);
+                mark.setBackground(edge);
+                target.addView(mark,new FrameLayout.LayoutParams(ui.dp(size+9),ui.dp(size+9),Gravity.CENTER));
+            }
+            target.addView(dot,new FrameLayout.LayoutParams(ui.dp(size),ui.dp(size),Gravity.CENTER));
+            palette.addView(target,ui.flex(48));
+        }
+        controls.addView(palette,ui.full(48));
+    }
+
+    private void customGradient() {
+        StudioUi.Picker picker = ui.new Picker("自定义渐变");
+        StudioState draft = new StudioState(state.theme,state.light);
+        GlassStyle s = state.current();
+        View art = new View(this);
+        picker.body.addView(art,ui.full(94));
+        Runnable update = () -> art.setBackground(MistArtwork.swatch(GlassStyle.CUSTOM,
+                draft.current(),ui.dp(16)));
+        update.run();
+        ui.slider(picker.body,"起始色",0,359,s.hue1,"°",true,x -> {
+            draft.gradient(GlassStyle.CUSTOM,x,draft.current().hue2);
+            update.run();
+        },() -> {});
+        ui.slider(picker.body,"结束色",0,359,s.hue2,"°",true,x -> {
+            draft.gradient(GlassStyle.CUSTOM,draft.current().hue1,x);
+            update.run();
+        },() -> {});
+        picker.primary("使用渐变",() -> {
+            picker.dismiss();
+            selectGradient(GlassStyle.CUSTOM,draft.current().hue1,draft.current().hue2);
+        });
+        picker.show();
+    }
+
+    private void modes() {
+        StudioUi.Picker picker = ui.new Picker("键盘配色");
+        for (int i=0;i<MODES.length;i++) {
+            int option = i;
+            boolean active = state.theme.mode==i;
+            LinearLayout line = ui.row();
+            line.setSelected(active);
+            String hint = i==0 ? "根据输入框切换浅色和深色" : "始终使用"+MODES[i].substring(2)+"键盘";
+            line.addView(ui.caption(MODES[i],hint),ui.flex(WRAP_CONTENT));
+            if (active) {
+                ImageView mark = new ImageView(this);
+                mark.setImageDrawable(ui.icon(Kind.CHECK,ui.sea,21));
+                line.addView(mark,ui.size(22,22));
+            }
+            ui.wire(line,() -> {
+                picker.dismiss();
+                setTheme(state.theme.withMode(option));
+            });
+            if (i>0) ui.divider(picker.body);
+            line.setMinimumHeight(ui.dp(66));
+            ui.pad(line,0,9,0,9);
+            picker.body.addView(line,ui.full(WRAP_CONTENT));
+        }
+        picker.show();
+    }
+
+    private void more() {
+        StudioUi.Picker picker = ui.new Picker("更多设置");
+        TextView runtime = ui.action("运行状态",15,ui.ink,() -> {
+            picker.dismiss();
+            showStatus();
+        });
+        runtime.setGravity(Gravity.CENTER_VERTICAL);
+        ui.glyph(runtime,Kind.RIGHT,18,true);
+        picker.body.addView(runtime,ui.full(56));
+        ui.divider(picker.body);
+        TextView reset = ui.action("恢复默认",15,ui.danger,() -> {
+            picker.dismiss();
+            StudioUi.Picker confirm = ui.new Picker("恢复默认外观？");
+            confirm.note("将还原两套外观、跟随应用和按压反馈。已收藏的主题会保留。");
+            confirm.primary("恢复默认",() -> {
+                confirm.dismiss();
+                state.tab = StudioState.GRADIENT;
+                state.backdrop = 0;
+                state.light = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                        != Configuration.UI_MODE_NIGHT_YES;
+                setTheme(ThemeSettings.DEFAULT);
+                Toast.makeText(this,"已恢复默认外观",Toast.LENGTH_SHORT).show();
+            });
+            confirm.show();
+        });
+        reset.setGravity(Gravity.CENTER_VERTICAL);
+        ui.glyph(reset,Kind.RESET,18,true);
+        picker.body.addView(reset,ui.full(56));
+        String version = "";
+        try { version = getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
+        catch (Exception ignored) {}
+        picker.note("雾光  "+version+"   ·   外观自动保存到本机");
+        picker.show();
+    }
+
+    private void showStatus() {
+        StudioUi.Picker picker = ui.new Picker("运行状态");
+        TextView runtime = ui.text("",14,ui.ink);
+        TextView status = ui.text("",13,ui.muted);
+        runtime.setLineSpacing(ui.dp(7),1f);
+        status.setLineSpacing(ui.dp(4),1f);
+        ui.pad(runtime,0,12,0,18);
+        ui.pad(status,0,15,0,10);
+        picker.body.addView(runtime,ui.full(WRAP_CONTENT));
+        ui.divider(picker.body);
+        picker.body.addView(status,ui.full(WRAP_CONTENT));
+        Runnable refresh = () -> {
+            runtime.setText(runtimeText());
+            status.setText(!granted ? "已保存到本机，请确认已安装微信输入法后重新打开此页"
+                    : StyleProvider.linked(this) ? "已连接微信输入法，重新调出键盘即可查看效果"
+                    : "微信输入法尚未读取过设置。请先重载输入法，再回到此页，然后调出键盘。");
+        };
+        SharedPreferences reports = StyleProvider.reports(this);
+        SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs,key) -> {
+            runtime.removeCallbacks(refresh);
+            runtime.post(refresh);
+        };
+        picker.setOnDismissListener(d -> {
+            reports.unregisterOnSharedPreferenceChangeListener(listener);
+            runtime.removeCallbacks(refresh);
+        });
+        reports.registerOnSharedPreferenceChangeListener(listener);
+        refresh.run();
+        picker.show();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putBoolean("light",state.light);
+        out.putInt("tab",state.tab);
+        out.putInt("backdrop",state.backdrop);
+        out.putBoolean("expanded",preview.isExpanded());
+        super.onSaveInstanceState(out);
     }
 
     @Override protected void onResume() {
         super.onResume();
         granted = StyleProvider.grant(this);
-        refresh();
     }
 
-    private void refresh() {
-        runtime.setText(runtimeText());
-        status.setText(!granted ? "已保存到本机，请确认已安装微信输入法后重新打开此页"
-                : StyleProvider.linked(this) ? "自动保存 · 重新调出微信输入法即可查看效果"
-                : "自动保存 · 微信输入法尚未读取过设置\n请先重载输入法，再回到此页，然后调出键盘");
+    @Override protected void onPause() {
+        save();
+        super.onPause();
     }
 
     /** What the keyboard last drew, so a fallback is never silent. */
@@ -275,8 +624,7 @@ public final class SettingsActivity extends Activity {
         // An install time ahead of the clock says nothing about either.
         if (s != null && time < installed && installed <= now) s = null;
         if (s == null) {
-            // The same order as the line at the bottom of the page: a grant
-            // the keyboard has not kept yet does not survive its restart.
+            // The initial permission grant needs renewal after the IME restarts.
             out.append(granted ? "安装或更新后还没有收到微信输入法的上报。请先重载输入法，回到此页，再调出一次键盘。"
                     : "还没有收到微信输入法的上报。");
         } else if (s.backdrop == GlassStatus.SKIPPED) {
@@ -304,446 +652,5 @@ public final class SettingsActivity extends Activity {
         if (s != null && time > 0) out.append("\n上报：").append(now - time < DateUtils.MINUTE_IN_MILLIS ? "刚刚"
                 : DateUtils.getRelativeTimeSpanString(time,now,DateUtils.MINUTE_IN_MILLIS));
         return out.toString();
-    }
-
-    private LinearLayout gradientPanel() {
-        LinearLayout group = column();
-        group.setBackground(shape(panel,21));
-        group.setPadding(dp(16),dp(14),dp(14),0);
-        group.addView(text("键盘渐变",15,ink),full(WRAP));
-        for (int start=0;start<PRESETS;start+=4) {
-            LinearLayout line = row();
-            group.addView(line,spaced(62,6));
-            for (int i=start;i<Math.min(start+4,PRESETS);i++) {
-                int index = i;
-                gradients[i] = new GradientChoice(i);
-                gradients[i].setOnClickListener(v -> {
-                    gradient = index;
-                    render();
-                    save();
-                });
-                line.addView(gradients[i],new LinearLayout.LayoutParams(0,FULL,1));
-            }
-        }
-        // The user's own gradient: its swatch, and one rainbow per end.
-        LinearLayout own = row();
-        group.addView(own,spaced(84,6));
-        gradients[PRESETS] = new GradientChoice(PRESETS);
-        gradients[PRESETS].setOnClickListener(v -> { gradient = PRESETS; render(); save(); });
-        own.addView(gradients[PRESETS],new LinearLayout.LayoutParams(0,dp(62),1));
-        LinearLayout mix = column();
-        own.addView(mix,new LinearLayout.LayoutParams(0,FULL,3));
-        for (int i=0;i<hues.length;i++) mix.addView(hues[i] = hueSlider(i),new LinearLayout.LayoutParams(FULL,0,1));
-        addControl(group,STRENGTH);
-        return group;
-    }
-
-    private SeekBar hueSlider(int index) {
-        SeekBar bar = new SeekBar(this);
-        bar.setMax(359);
-        bar.setSplitTrack(false);
-        bar.setContentDescription(index == 0 ? "自定义渐变的起始色相" : "自定义渐变的结束色相");
-        int[] rainbow = new int[13];
-        for (int i=0;i<rainbow.length;i++) rainbow[i] = Color.HSVToColor(new float[]{i*30f%360f,0.55f,0.95f});
-        GradientDrawable track = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,rainbow);
-        track.setCornerRadius(dp(5));
-        LayerDrawable line = new LayerDrawable(new Drawable[]{track});
-        line.setLayerHeight(0,dp(10));
-        line.setLayerGravity(0,Gravity.CENTER_VERTICAL);
-        bar.setProgressDrawable(line);
-        GradientDrawable thumb = new GradientDrawable();
-        thumb.setShape(GradientDrawable.OVAL);
-        thumb.setColor(Color.WHITE);
-        thumb.setStroke(dp(2),dark ? 0xff101614 : 0xff8a9a95);
-        thumb.setSize(dp(22),dp(22));
-        // Keep the default offset of half a thumb: its centre then sits on the
-        // hue it selects, and a tap on the thumb leaves the value alone.
-        bar.setThumb(thumb);
-        bar.setPadding(dp(12),0,dp(12),0);
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar b,int value,boolean fromUser) {
-                if (binding || !fromUser) return;
-                // Moving a hue is choosing the gradient it belongs to.
-                gradient = PRESETS;
-                render();
-                preview.removeCallbacks(persist);
-                preview.postDelayed(persist,180);
-            }
-            @Override public void onStartTrackingTouch(SeekBar b) {}
-            @Override public void onStopTrackingTouch(SeekBar b) { save(); }
-        });
-        return bar;
-    }
-
-    private final class GradientChoice extends TextView {
-        private final GradientDrawable sample;
-        private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        GradientChoice(int i) {
-            super(SettingsActivity.this);
-            setText(GradientPalette.NAMES[i]);
-            setTextSize(12);
-            setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            setPadding(0,0,0,dp(5));
-            setBackground(ripple());
-            setFocusable(true);
-            sample = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    i < PRESETS ? GradientPalette.COLORS[i] : GlassStyle.DEFAULT.customStops());
-            sample.setCornerRadius(dp(9));
-            outline.setStyle(Paint.Style.STROKE);
-            outline.setStrokeWidth(dp(1.7f));
-            outline.setColor(accent);
-        }
-
-        void stops(int[] colors) {
-            sample.setColors(colors);
-            invalidate();
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            sample.setBounds(dp(7),dp(5),getWidth()-dp(7),dp(35));
-            sample.draw(canvas);
-            if (isSelected()) canvas.drawRoundRect(dp(4),dp(2),getWidth()-dp(4),dp(38),
-                    dp(12),dp(12),outline);
-            super.onDraw(canvas);
-        }
-    }
-
-    /** Keep the swatch and label centred as one unit even for a shorter name. */
-    private final class ProfileChoice extends LinearLayout {
-        private final TextView label = text("",13,ink);
-        private final GradientDrawable sample = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                GradientPalette.COLORS[0]);
-        private int gradient = -1, hue1, hue2;
-
-        ProfileChoice() {
-            super(SettingsActivity.this);
-            setGravity(Gravity.CENTER);
-            setFocusable(true);
-            setPadding(dp(6),0,dp(6),0);
-            sample.setShape(GradientDrawable.OVAL);
-            sample.setBounds(0,0,dp(16),dp(16));
-            label.setCompoundDrawablesRelative(sample,null,null,null);
-            label.setCompoundDrawablePadding(dp(7));
-            label.setMaxLines(1);
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            addView(label,new LinearLayout.LayoutParams(WRAP,WRAP));
-        }
-
-        void show(GlassStyle style, boolean light, boolean active) {
-            boolean changed = gradient != style.gradient;
-            if (changed || (gradient == GlassStyle.CUSTOM && (hue1 != style.hue1 || hue2 != style.hue2))) {
-                gradient = style.gradient;
-                hue1 = style.hue1;
-                hue2 = style.hue2;
-                sample.setColors(GradientPalette.stops(style));
-            }
-            if (!changed && isSelected() == active) return;
-            String name = GradientPalette.NAMES[gradient];
-            label.setText((light ? "浅色用 " : "深色用 ")+name);
-            setContentDescription((light ? "浅色使用 " : "深色使用 ")+name
-                    + (active ? "，已选中" : "，点按调整这套外观"));
-            setSelected(active);
-            label.setTextColor(active ? accent : muted);
-            label.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            GradientDrawable fill = shape(active ? (dark ? 0xff233e34 : 0xffe0f4ea) : panel,14);
-            if (active) fill.setStroke(dp(1.25f),accent);
-            setBackground(fill);
-        }
-    }
-
-    private void addControl(LinearLayout container, int i) {
-        if (i > 0) {
-            View rule = new View(this);
-            rule.setBackgroundColor(dark ? 0xff303a36 : 0xffeef2f0);
-            container.addView(rule,new LinearLayout.LayoutParams(FULL,dp(0.65f)));
-        }
-        LinearLayout line = row();
-        container.addView(line,full(55));
-        TextView name = text(LABELS[i],15,ink);
-        line.addView(name,new LinearLayout.LayoutParams(dp(72),WRAP));
-        SeekBar slider = sliders[i] = new SeekBar(this);
-        slider.setMin(MIN[i]);
-        slider.setMax(MAX[i]);
-        slider.setSplitTrack(false);
-        slider.setContentDescription(LABELS[i]);
-        slider.setProgressTintList(ColorStateList.valueOf(accent));
-        slider.setProgressBackgroundTintList(ColorStateList.valueOf(track));
-        slider.setThumbTintList(ColorStateList.valueOf(accent));
-        slider.setPadding(dp(12),0,dp(12),0);
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar,int value,boolean fromUser) {
-                if (binding) return;
-                render();
-                if (fromUser) {
-                    preview.removeCallbacks(persist);
-                    preview.postDelayed(persist,180);
-                }
-            }
-            @Override public void onStartTrackingTouch(SeekBar bar) {}
-            @Override public void onStopTrackingTouch(SeekBar bar) { save(); }
-        });
-        line.addView(slider,new LinearLayout.LayoutParams(0,FULL,1));
-        values[i] = text("",13,muted);
-        values[i].setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        values[i].setFontFeatureSettings("tnum");
-        line.addView(values[i],new LinearLayout.LayoutParams(dp(52),WRAP));
-    }
-
-    private void bind(ThemeSettings theme, boolean light) {
-        preview.removeCallbacks(persist);
-        binding = true;
-        saved = theme;
-        editingLight = theme.mode == GlassStyle.AUTO ? light : theme.mode == GlassStyle.LIGHT;
-        GlassStyle s = theme.forLight(editingLight);
-        press.setChecked(theme.press);
-        gradient = s.gradient;
-        colorIndex = 0;
-        for (int i=0;i<COLORS.length;i++) if (COLORS[i] == s.accent) colorIndex = i;
-        int[] p = {s.transparency,s.blur,s.roundness,s.shine,s.strength};
-        for (int i=0;i<p.length;i++) sliders[i].setProgress(p[i]);
-        hues[0].setProgress(s.hue1);
-        hues[1].setProgress(s.hue2);
-        binding = false;
-        render();
-    }
-
-    private GlassStyle selection() {
-        return new GlassStyle(saved.mode,sliders[0].getProgress(),sliders[1].getProgress(),
-                sliders[2].getProgress(),sliders[3].getProgress(),COLORS[colorIndex],
-                gradient,sliders[STRENGTH].getProgress(),hues[0].getProgress(),hues[1].getProgress());
-    }
-
-    private void render() {
-        GlassStyle selected = selection();
-        editors.setVisibility(saved.mode == GlassStyle.AUTO ? View.VISIBLE : View.GONE);
-        for (int i=0;i<profiles.length;i++) {
-            boolean light = i == 0, active = editingLight == light;
-            GlassStyle style = active ? selected : saved.forLight(light);
-            profiles[i].show(style,light,active);
-        }
-        for (int i=0;i<tabs.length;i++) {
-            boolean active = saved.mode == i;
-            if (tabs[i].getBackground() != null && active == tabs[i].isSelected()) continue;
-            tabs[i].setSelected(active);
-            tabs[i].setBackground(active ? shape(panel,13) : ripple());
-            tabs[i].setTextColor(active ? accent : muted);
-            tabs[i].setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        }
-        for (int i=0;i<gradients.length;i++) {
-            boolean active = i == gradient;
-            gradients[i].setSelected(active);
-            gradients[i].setTextColor(active ? accent : muted);
-        }
-        gradients[PRESETS].stops(selected.customStops());
-        sliders[STRENGTH].setEnabled(gradient != 0);
-        sliders[STRENGTH].setAlpha(gradient != 0 ? 1f : 0.35f);
-        for (int i=0;i<values.length;i++) {
-            int n = sliders[i].getProgress();
-            values[i].setText(i == STRENGTH && gradient == 0 ? "关闭" :
-                    n + (i == 1 || i == 2 ? " dp" : "%"));
-        }
-        for (int i=0;i<swatches.length;i++) {
-            swatches[i].setSelected(i == colorIndex);
-            swatches[i].invalidate();
-        }
-        colorName.setText(NAMES[colorIndex]);
-        preview.setPressEnabled(press.isChecked());
-        preview.update(selected,editingLight);
-    }
-
-    private void save() {
-        preview.removeCallbacks(persist);
-        ThemeSettings selected = saved.withStyle(editingLight,selection()).withPress(press.isChecked());
-        if (!selected.equals(saved)) {
-            StyleProvider.save(this,selected);
-            saved = selected;
-        }
-    }
-
-    private void applyTheme(ThemeSettings next, boolean light) {
-        if (!next.equals(saved)) StyleProvider.save(this,next);
-        bind(next,light);
-    }
-
-    private AlertDialog.Builder dialog() {
-        return new AlertDialog.Builder(this,dark ? android.R.style.Theme_Material_Dialog_Alert
-                : android.R.style.Theme_Material_Light_Dialog_Alert);
-    }
-
-    private void showFavorites() {
-        save();
-        LinearLayout list = column();
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list);
-        list.setPadding(dp(16),dp(10),dp(16),0);
-        AlertDialog picker = dialog().setTitle("主题收藏").setView(scroll)
-                .setPositiveButton("收藏当前主题",(d,which) -> nameTheme())
-                .setNegativeButton("关闭",null).create();
-        for (ThemeLibrary.Entry e : library.entries()) {
-            ThemeSettings theme = e.settings;
-            LinearLayout line = row();
-            LinearLayout look = column();
-            look.setPadding(dp(8),dp(12),dp(4),dp(12));
-            look.setBackground(ripple());
-            look.setContentDescription("应用主题 "+e.name);
-            look.setOnClickListener(v -> {
-                picker.dismiss();
-                applyTheme(theme,editingLight);
-                Toast.makeText(this,"已应用「"+e.name+"」",Toast.LENGTH_SHORT).show();
-            });
-            boolean active = saved.equals(theme);
-            TextView name = text((active ? "✓  " : "")+e.name,16,active ? accent : ink);
-            name.setSingleLine();
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            look.addView(name,full(WRAP));
-            look.addView(text(THEMES[theme.mode]+"  ·  浅 "+GradientPalette.NAMES[theme.light.gradient]
-                    +"  /  深 "+GradientPalette.NAMES[theme.dark.gradient],12,muted),spaced(WRAP,4));
-            line.addView(look,flex());
-            TextView remove = text("删除",13,dark ? 0xffffada7 : 0xffac3634);
-            remove.setContentDescription("删除主题 "+e.name);
-            remove.setGravity(Gravity.CENTER);
-            remove.setBackground(ripple());
-            remove.setOnClickListener(v -> dialog().setTitle("删除「"+e.name+"」？")
-                    .setMessage("当前键盘外观不会改变。").setNegativeButton("取消",null)
-                    .setPositiveButton("删除",(d,which) -> {
-                        if (library.remove(e.name)) {
-                            picker.dismiss();
-                            showFavorites();
-                        } else Toast.makeText(this,"未能删除主题",Toast.LENGTH_SHORT).show();
-                    }).show());
-            line.addView(remove,new LinearLayout.LayoutParams(dp(48),dp(48)));
-            list.addView(line,full(WRAP));
-        }
-        if (list.getChildCount() == 0) {
-            TextView empty = text("收藏当前主题，一起保存浅色、深色外观和按压反馈。",14,muted);
-            empty.setPadding(dp(8),dp(6),dp(8),dp(8));
-            list.addView(empty,full(WRAP));
-        }
-        picker.show();
-    }
-
-    private void nameTheme() {
-        EditText input = new EditText(this);
-        input.setHint("主题名称");
-        input.setSingleLine(true);
-        input.setTextColor(ink);
-        input.setHintTextColor(muted);
-        input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ThemeLibrary.MAX_NAME)});
-        String light = GradientPalette.NAMES[saved.light.gradient];
-        String night = GradientPalette.NAMES[saved.dark.gradient];
-        input.setText(light.equals(night) ? light : light+" · "+night);
-        input.selectAll();
-        LinearLayout box = column();
-        box.setPadding(dp(20),dp(12),dp(20),0);
-        box.addView(input,full(WRAP));
-        AlertDialog editor = dialog().setTitle("收藏当前主题").setView(box)
-                .setPositiveButton("保存",null).setNegativeButton("取消",null).create();
-        editor.show();
-        View save = editor.getButton(AlertDialog.BUTTON_POSITIVE);
-        save.setOnClickListener(v -> {
-            String name = input.getText().toString().trim();
-            if (name.isEmpty()) { input.setError("请输入主题名称"); return; }
-            for (ThemeLibrary.Entry e : library.entries()) {
-                if (!e.name.equals(name)) continue;
-                dialog().setTitle("更新「"+name+"」？").setMessage("将用当前的两套外观和按压设置替换原收藏。")
-                        .setNegativeButton("取消",null)
-                        .setPositiveButton("更新",(d,which) -> storeTheme(editor,name)).show();
-                return;
-            }
-            storeTheme(editor,name);
-        });
-        input.setOnEditorActionListener((v,action,event) ->
-                action == EditorInfo.IME_ACTION_DONE && save.performClick());
-    }
-
-    private void storeTheme(AlertDialog editor, String name) {
-        boolean ok = library.put(name,saved);
-        if (ok) editor.dismiss();
-        Toast.makeText(this,ok ? "已收藏「"+name+"」" : "未能保存主题",Toast.LENGTH_SHORT).show();
-    }
-
-    @Override protected void onPause() {
-        save();
-        super.onPause();
-    }
-
-    private void confirmReset() {
-        dialog()
-                .setTitle("恢复默认外观？")
-                .setMessage("将恢复两套外观、跟随应用和按压反馈。已收藏的主题会保留。")
-                .setNegativeButton("取消",null)
-                .setPositiveButton("恢复", (dialog,which) -> {
-                    applyTheme(ThemeSettings.DEFAULT,!dark);
-                    Toast.makeText(this,"已恢复默认外观",Toast.LENGTH_SHORT).show();
-                }).show();
-    }
-
-    private final class Swatch extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path tick = new Path();
-        private final int index;
-        Swatch(int i) {
-            super(SettingsActivity.this);
-            index = i;
-            setFocusable(true);
-            setContentDescription(NAMES[i]);
-            setBackground(ripple());
-        }
-        @Override protected void onDraw(Canvas c) {
-            float x = getWidth()/2f, y = getHeight()/2f, r = Math.min(dp(14), x-dp(6));
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(COLORS[index]);
-            c.drawCircle(x,y,r,paint);
-            if (!isSelected()) return;
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1.8f));
-            c.drawCircle(x,y,r+dp(3.5f),paint);
-            paint.setColor(Color.WHITE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            tick.reset();
-            tick.moveTo(x-r*.43f,y);
-            tick.lineTo(x-r*.12f,y+r*.3f);
-            tick.lineTo(x+r*.45f,y-r*.32f);
-            c.drawPath(tick,paint);
-        }
-    }
-    private int dp(float value) { return Math.round(value*getResources().getDisplayMetrics().density); }
-    private TextView text(String value,int size,int color) {
-        TextView t = new TextView(this);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setText(value);
-        t.setGravity(Gravity.CENTER_VERTICAL);
-        return t;
-    }
-    private LinearLayout row() {
-        LinearLayout line = new LinearLayout(this);
-        line.setGravity(Gravity.CENTER_VERTICAL);
-        return line;
-    }
-    private LinearLayout column() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        return box;
-    }
-    private LinearLayout.LayoutParams full(int h) { return new LinearLayout.LayoutParams(FULL,h < 0 ? h : dp(h)); }
-    private LinearLayout.LayoutParams flex() { return new LinearLayout.LayoutParams(0,WRAP,1); }
-    private LinearLayout.LayoutParams spaced(int h,int top) {
-        LinearLayout.LayoutParams lp = full(h);
-        lp.topMargin = dp(top);
-        return lp;
-    }
-    private GradientDrawable shape(int color,float radius) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(radius));
-        return g;
-    }
-    private RippleDrawable ripple() {
-        return new RippleDrawable(ColorStateList.valueOf(0x267cb79e),null,shape(Color.WHITE,18));
     }
 }

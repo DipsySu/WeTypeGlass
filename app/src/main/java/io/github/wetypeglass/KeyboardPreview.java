@@ -7,6 +7,8 @@ import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.Shader;
@@ -18,13 +20,17 @@ import android.view.ViewOutlineProvider;
 /** Local sample only. The preview never needs an editor, IME or screenshot. */
 final class KeyboardPreview extends View {
     // Keep the complete portrait coordinate system for GlassMaterial's layout
-    // checks. The visible crop contains just the suggestion strip and two rows.
-    private static final int WIDTH = 1272, HEIGHT = 1008, TOP = 36, CROP = 520;
+    // checks. The crop starts below the floating top edge of the sample.
+    private static final int WIDTH = 1272, HEIGHT = 1008, TOP = 36;
+    private static final int COMPACT_CROP = 520, CROP = 716, EXPANDED_CROP = 910;
     private static final String[] ROWS = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
     private final RenderNode wallpaper = new RenderNode("GlassPreviewBackdrop");
     private final RenderNode keyboard = new RenderNode("GlassPreviewKeys");
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
+    private final Rect visible = new Rect();
+    private final int touchSlop;
+    private final GravityFlow flow = new GravityFlow(this,this::tiltFrame);
     private final PressPulse pulse = new PressPulse((x,y,depth) -> {
         pressX = x;
         pressY = y;
@@ -35,15 +41,22 @@ final class KeyboardPreview extends View {
     // Software GPU emulation can stall the first frame for seconds compiling
     // the full keyboard shader. Draw the known sample geometry directly there.
     private boolean light, dirty = true, pressEnabled = true, trackingPress;
+    private boolean compact, expanded, dragTilt, expandDown;
+    private int backdrop;
     private boolean useShader = !"ranchu".equals(Build.HARDWARE) && !"goldfish".equals(Build.HARDWARE);
     private int appliedBlur = -1;
     private float pressX = -1f, pressY = -1f, pressDepth;
+    private float tiltX, tiltY, sensorTiltX, sensorTiltY, dragTiltX, dragTiltY;
+    private float downX, downY;
     private float appliedPressX = Float.NaN, appliedPressY = Float.NaN, appliedPressDepth = Float.NaN;
     private GlassMaterial material;
 
     KeyboardPreview(Context context) {
         super(context);
-        setContentDescription("键盘效果预览");
+        touchSlop = android.view.ViewConfiguration.get(context).getScaledTouchSlop();
+        setContentDescription("键盘效果预览，展开底排");
+        setClickable(true);
+        setFocusable(true);
         setForceDarkAllowed(false);
         float radius = 20f * getResources().getDisplayMetrics().density;
         setOutlineProvider(new ViewOutlineProvider() {
@@ -53,7 +66,7 @@ final class KeyboardPreview extends View {
         });
         setClipToOutline(true);
         paint.setTextAlign(Paint.Align.CENTER);
-        wallpaper.setPosition(0, 0, WIDTH, CROP);
+        wallpaper.setPosition(0, 0, WIDTH, crop());
         keyboard.setPosition(0, 0, WIDTH, HEIGHT);
     }
 
@@ -62,7 +75,46 @@ final class KeyboardPreview extends View {
         if (this.light != light || !style.equals(next)) { dirty = true; cancelPress(); }
         this.light = light;
         style = next;
+        updateFlow();
         if (dirty || appliedBlur != next.blur) postInvalidateOnAnimation();
+    }
+
+    private void tiltFrame(float x, float y) {
+        sensorTiltX = x;
+        sensorTiltY = y;
+        applyTilt();
+    }
+
+    private void applyTilt() {
+        tiltX = dragTilt ? dragTiltX : sensorTiltX;
+        tiltY = dragTilt ? dragTiltY : sensorTiltY;
+        appliedPressDepth = Float.NaN;
+        postInvalidateOnAnimation();
+    }
+
+    void updateFlow() {
+        if (useShader && style.gravityActive() && hasWindowFocus() && isShown()
+                && getWindowVisibility() == VISIBLE && getLocalVisibleRect(visible)) {
+            flow.start();
+        } else {
+            flow.stop();
+            if (tiltX != 0 || tiltY != 0) tiltFrame(0,0);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        updateFlow();
+    }
+
+    @Override public void onVisibilityAggregated(boolean shown) {
+        super.onVisibilityAggregated(shown);
+        updateFlow();
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w,h,oldW,oldH);
+        updateFlow();
     }
 
     /** The sample has no IME connection. Its press is purely a local demonstration. */
@@ -72,17 +124,53 @@ final class KeyboardPreview extends View {
         cancelPress();
     }
 
+    /** Settings pages with less vertical room start with the familiar two rows. */
+    void setCompact(boolean compact) {
+        if (this.compact == compact) return;
+        this.compact = compact;
+        if (compact) expanded = false;
+        geometryChanged();
+    }
+
+    void setExpanded(boolean expanded) {
+        if (this.expanded == expanded) return;
+        this.expanded = expanded;
+        geometryChanged();
+    }
+
+    boolean isExpanded() { return expanded; }
+
+    /** 0 uses the normal calm backdrop. 1–3 are local contrast checks only. */
+    void setBackdrop(int value) {
+        int next = Math.max(0, Math.min(3, value));
+        if (backdrop == next) return;
+        backdrop = next;
+        wallpaper.discardDisplayList();
+        postInvalidateOnAnimation();
+    }
+
+    private void geometryChanged() {
+        setContentDescription(expanded ? "键盘效果预览，收起底排" : "键盘效果预览，展开底排");
+        wallpaper.discardDisplayList();
+        keyboard.discardDisplayList();
+        dirty = true;
+        requestLayout();
+        postInvalidateOnAnimation();
+    }
+
+    private int crop() { return expanded ? EXPANDED_CROP : compact ? COMPACT_CROP : CROP; }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
                 ? Math.round(360 * getResources().getDisplayMetrics().density)
                 : MeasureSpec.getSize(widthSpec);
-        setMeasuredDimension(width, resolveSize(Math.round(width * (CROP / (float) WIDTH)), heightSpec));
+        setMeasuredDimension(width, resolveSize(Math.round(width * (crop() / (float) WIDTH)), heightSpec));
     }
 
     private void recordWallpaper(int scale) {
-        if (wallpaper.getWidth() != WIDTH / scale) {
+        if (wallpaper.getWidth() != WIDTH / scale || wallpaper.getHeight() != crop() / scale) {
             wallpaper.discardDisplayList();
-            wallpaper.setPosition(0, 0, WIDTH / scale, CROP / scale);
+            wallpaper.setPosition(0, 0, WIDTH / scale, crop() / scale);
             appliedBlur = -1;
         }
         if (!wallpaper.hasDisplayList()) {
@@ -111,7 +199,7 @@ final class KeyboardPreview extends View {
             dirty = false;
         }
         if (appliedPressX != pressX || appliedPressY != pressY || appliedPressDepth != pressDepth) {
-            keyboard.setRenderEffect(material.effect(pressX,pressY,pressDepth));
+            keyboard.setRenderEffect(material.effect(pressX,pressY,pressDepth,tiltX,tiltY));
             appliedPressX = pressX;
             appliedPressY = pressY;
             appliedPressDepth = pressDepth;
@@ -120,13 +208,14 @@ final class KeyboardPreview extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         int save = canvas.save();
-        canvas.scale(getWidth() / (float) WIDTH, getHeight() / (float) CROP);
+        canvas.scale(getWidth() / (float) WIDTH, getHeight() / (float) crop());
         boolean hardware = useShader && canvas.isHardwareAccelerated();
         if (hardware) {
             try {
                 recordLayers();
             } catch (RuntimeException unavailable) {
                 useShader = hardware = false;
+                flow.stop();
             }
         }
         if (hardware) {
@@ -155,6 +244,8 @@ final class KeyboardPreview extends View {
     }
 
     @Override protected void onDetachedFromWindow() {
+        flow.stop();
+        tiltX = tiltY = sensorTiltX = sensorTiltY = dragTiltX = dragTiltY = 0f;
         cancelPress();
         wallpaper.discardDisplayList();
         keyboard.discardDisplayList();
@@ -167,13 +258,30 @@ final class KeyboardPreview extends View {
         super.onDetachedFromWindow();
     }
 
-    // Use a neutral page behind the sample. The keyboard shader supplies the
-    // selected palette, so Original and 0% do not inherit a demo-only gradient.
+    // Contrast backgrounds stay within the local sample. They neither inspect
+    // the foreground editor nor feed any data back to the settings page.
     private void drawWallpaper(Canvas c) {
-        c.drawColor(light ? 0xfffafaff : 0xff23242a);
-        paint.setColor(light ? 0xffe3e6ed : 0xff333540);
-        c.drawRoundRect(62,116,595,157,20,20,paint);
-        c.drawRoundRect(458,368,1180,422,27,27,paint);
+        if (backdrop == 1) {
+            c.drawColor(Color.WHITE);
+        } else if (backdrop == 2) {
+            c.drawColor(Color.BLACK);
+        } else if (backdrop == 3) {
+            paint.setShader(new LinearGradient(0,0,WIDTH,crop(),
+                    new int[] {0xff385d86,0xffa275b9,0xffe9a57e,0xff1d6e82},null,Shader.TileMode.CLAMP));
+            c.drawRect(0,0,WIDTH,crop(),paint);
+            paint.setShader(new RadialGradient(244,crop()*0.82f,360,
+                    new int[] {0xffffdc84,0x00ffdc84},null,Shader.TileMode.CLAMP));
+            c.drawCircle(244,crop()*0.82f,360,paint);
+            paint.setShader(new RadialGradient(1012,164,280,
+                    new int[] {0xffff8a8a,0x00ff8a8a},null,Shader.TileMode.CLAMP));
+            c.drawCircle(1012,164,280,paint);
+            paint.setShader(null);
+        } else {
+            c.drawColor(light ? 0xfffafaff : 0xff23242a);
+            paint.setColor(light ? 0xffe3e6ed : 0xff333540);
+            c.drawRoundRect(62,116,595,157,20,20,paint);
+            c.drawRoundRect(458,368,1180,422,27,27,paint);
+        }
     }
 
     private void drawSample(Canvas c, boolean source) {
@@ -186,7 +294,8 @@ final class KeyboardPreview extends View {
         c.drawRect(0, 0, WIDTH, HEIGHT, paint);
         if (!source && style.gradient != 0 && style.strength > 0) {
             // Approximation for devices that cannot run the live AGSL preview.
-            paint.setShader(new LinearGradient(0,0,WIDTH,CROP,GradientPalette.stops(style),
+            float x = WIDTH * tiltX, y = crop() * tiltY;
+            paint.setShader(new LinearGradient(x,y,WIDTH+x,crop()+y,GradientPalette.stops(style),
                     null,Shader.TileMode.CLAMP));
             paint.setAlpha(Math.round(style.strength*(light ? 0.74f : 0.64f)));
             c.drawRect(0,0,WIDTH,HEIGHT,paint);
@@ -201,21 +310,15 @@ final class KeyboardPreview extends View {
         c.drawText("午后", 362, 151, paint);
         c.drawText("微光", 598, 151, paint);
         c.drawText("五光十色", 912, 151, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(10);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        path.rewind();
-        path.moveTo(1157, 115);
-        path.lineTo(1183, 141);
-        path.lineTo(1209, 115);
-        c.drawPath(path, paint);
+        drawExpand(c,ink);
         paint.setStyle(Paint.Style.FILL);
-        paint.setTextSize(67);
         float radius = source ? 17f : style.roundness * 3.5f;
-        for (int row = 0; row < ROWS.length; row++) {
+        int count = compact && !expanded ? 2 : ROWS.length;
+        for (int row = 0; row < count; row++) {
             String letters = ROWS[row];
             float y = rowY(row);
+            if (row == 2) drawFunctionKey(c,90,y,true,source,ink,radius);
+            paint.setTextSize(67);
             for (int i = 0; i < letters.length(); i++) {
                 float x = keyX(row,i);
                 float amount = source ? 0f : pressAmount(x,y);
@@ -249,31 +352,132 @@ final class KeyboardPreview extends View {
                 c.drawText(letters, i, i+1, x, y+23, paint);
                 if (save >= 0) c.restoreToCount(save);
             }
+            if (row == 2) drawFunctionKey(c,1182,y,false,source,ink,radius);
         }
+        if (expanded) drawBottomRow(c,source,cap,ink,radius);
+    }
+
+    private void drawExpand(Canvas c,int ink) {
+        paint.setColor(ink);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(10);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        path.rewind();
+        if (expanded) {
+            path.moveTo(1157,141);
+            path.lineTo(1183,115);
+            path.lineTo(1209,141);
+        } else {
+            path.moveTo(1157,115);
+            path.lineTo(1183,141);
+            path.lineTo(1209,115);
+        }
+        c.drawPath(path,paint);
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawFunctionKey(Canvas c,float x,float y,boolean shift,boolean source,int ink,float radius) {
+        paint.setColor(source ? 0xffb7bcc4 : light ? 0xffdae1e9 : 0x48ffffff);
+        c.drawRoundRect(x-76,y-78,x+76,y+75,radius,radius,paint);
+        // System fonts disagree on the size and baseline of the Shift and Delete symbols.
+        int save = c.save();
+        c.translate(x,y-2);
+        paint.setColor(ink);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(5.5f);
+        path.rewind();
+        if (shift) {
+            path.moveTo(-30,4);
+            path.lineTo(0,-26);
+            path.lineTo(30,4);
+            path.lineTo(13,4);
+            path.lineTo(13,26);
+            path.lineTo(-13,26);
+            path.lineTo(-13,4);
+        } else {
+            path.moveTo(-33,0);
+            path.lineTo(-14,-22);
+            path.lineTo(30,-22);
+            path.lineTo(30,22);
+            path.lineTo(-14,22);
+            c.drawLine(-3,-10,17,10,paint);
+            c.drawLine(-3,10,17,-10,paint);
+        }
+        path.close();
+        c.drawPath(path,paint);
+        paint.setStyle(Paint.Style.FILL);
+        c.restoreToCount(save);
+    }
+
+    private void drawBottomRow(Canvas c,boolean source,int cap,int ink,float radius) {
+        float y = 837f;
+        drawBottomKey(c,100.5f,y,167,"123",source,cap,ink,radius);
+        drawBottomKey(c,256,y,105,"☺",source,cap,ink,radius);
+        drawBottomKey(c,381,y,105,"，",source,cap,ink,radius);
+        drawBottomKey(c,651.5f,y,393,"空格",source,cap,ink,radius);
+        drawBottomKey(c,928.5f,y,121,"拼",source,cap,ink,radius);
+        paint.setColor(source ? 0xff26a86b : style.accent);
+        c.drawRoundRect(1009,y-78,1256,y+75,radius,radius,paint);
+        paint.setColor(Color.WHITE);
+        paint.setTextSize(52);
+        c.drawText("完成",1132.5f,y+20,paint);
+    }
+
+    private void drawBottomKey(Canvas c,float x,float y,float width,String label,boolean source,int cap,int ink,float radius) {
+        paint.setColor("空格".equals(label) ? cap : source ? 0xffb7bcc4 : light ? 0xffe7ebef : 0x42ffffff);
+        c.drawRoundRect(x-width/2,y-78,x+width/2,y+75,radius,radius,paint);
+        paint.setColor(ink);
+        paint.setTextSize(label.length() > 1 ? 42 : 54);
+        c.drawText(label,x,y+20,paint);
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if (!pressEnabled) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                if (!pressAt(event.getX(),event.getY())) return false;
-                trackingPress = true;
-                setPressed(true);
+                downX = event.getX();
+                downY = event.getY();
+                expandDown = expandAt(downX,downY);
+                dragTilt = false;
+                if (!expandDown && pressEnabled && pressAt(downX,downY)) {
+                    trackingPress = true;
+                    setPressed(true);
+                }
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (!trackingPress) return false;
-                pressAt(event.getX(),event.getY());
+                float dx = event.getX()-downX, dy = event.getY()-downY;
+                if (!dragTilt && style.gravityActive() && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy)) {
+                    dragTilt = true;
+                    cancelPress();
+                }
+                if (dragTilt) {
+                    dragTiltX = Math.max(-0.22f,Math.min(0.22f,dx/getWidth()*0.44f));
+                    dragTiltY = Math.max(-0.18f,Math.min(0.18f,dy/getHeight()*0.24f));
+                    applyTilt();
+                } else if (trackingPress) pressAt(event.getX(),event.getY());
                 return true;
             case MotionEvent.ACTION_UP:
-                if (!trackingPress) return false;
-                trackingPress = false;
-                setPressed(false);
-                boolean activated = pressX >= 0f && pressY >= 0f;
-                pulse.up();
-                if (activated) performClick();
+                if (dragTilt) {
+                    dragTilt = false;
+                    dragTiltX = dragTiltY = 0;
+                    applyTilt();
+                } else if (expandDown && expandAt(event.getX(),event.getY())) {
+                    performClick();
+                } else if (trackingPress) {
+                    trackingPress = false;
+                    setPressed(false);
+                    pulse.up();
+                }
+                expandDown = false;
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                if (!trackingPress) return false;
+                if (dragTilt) {
+                    dragTilt = false;
+                    dragTiltX = dragTiltY = 0;
+                    applyTilt();
+                }
+                dragTilt = false;
+                expandDown = false;
                 cancelPress();
                 return true;
             default:
@@ -282,6 +486,7 @@ final class KeyboardPreview extends View {
     }
 
     @Override public boolean performClick() {
+        setExpanded(!expanded);
         super.performClick();
         return true;
     }
@@ -289,12 +494,12 @@ final class KeyboardPreview extends View {
     /** Convert the crop-local touch point back to the shader's design coordinates. */
     private boolean pressAt(float touchX, float touchY) {
         float scaleX = getWidth() / (float) WIDTH;
-        float scaleY = getHeight() / (float) CROP;
+        float scaleY = getHeight() / (float) crop();
         if (scaleX <= 0f || scaleY <= 0f) return false;
         float x = touchX / scaleX;
         float y = touchY / scaleY + TOP;
-        // Only the two visible alpha rows belong to the interactive sample.
-        for (int row = 0; row < 2; row++) {
+        int count = compact && !expanded ? 2 : ROWS.length;
+        for (int row = 0; row < count; row++) {
             float centerY = rowY(row);
             if (Math.abs(y-centerY) > 78f) continue;
             for (int column = 0; column < ROWS[row].length(); column++) {
@@ -323,6 +528,14 @@ final class KeyboardPreview extends View {
     }
 
     private static float rowY(int row) { return row == 0 ? 280f : row == 1 ? 465f : 651f; }
+
+    private boolean expandAt(float touchX,float touchY) {
+        float scaleX = getWidth() / (float) WIDTH;
+        float scaleY = getHeight() / (float) crop();
+        if (scaleX <= 0 || scaleY <= 0) return false;
+        float x = touchX / scaleX, y = touchY / scaleY + TOP;
+        return x >= 1120 && y >= 58 && y <= 192;
+    }
 
     private static float keyX(int row, int column) {
         return 126f*column + (row == 0 ? 69f+Math.min(column,1) : row == 1 ? 131f

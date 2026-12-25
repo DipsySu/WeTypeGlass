@@ -11,7 +11,7 @@ public final class ThemeSettingsTest {
     }
 
     public static void main(String[] args) {
-        GlassStyle light = style(GlassStyle.DARK,31,2,16,190);
+        GlassStyle light = style(GlassStyle.DARK,31,2,16,190).withGravity(true);
         GlassStyle dark = style(GlassStyle.LIGHT,69,GlassStyle.CUSTOM,300,40);
         ThemeSettings pair = new ThemeSettings(GlassStyle.AUTO,light,dark,false);
         check(pair.light.mode == GlassStyle.AUTO && pair.dark.mode == GlassStyle.AUTO,
@@ -22,10 +22,11 @@ public final class ThemeSettingsTest {
 
         ThemeSettings restored = ThemeSettings.decode(pair.encode());
         check(pair.equals(restored) && pair.hashCode() == restored.hashCode(), "round trip");
-        check(restored.encode().length == 20, "value layout");
+        check(restored.encode().length == 22, "value layout");
         check(restored.encode()[0] == GlassStyle.AUTO && restored.encode()[1] == 31
                         && restored.encode()[9] == 190 && restored.encode()[10] == 69
-                        && restored.encode()[18] == 40 && restored.encode()[19] == 0,
+                        && restored.encode()[18] == 40 && restored.encode()[19] == 0
+                        && restored.encode()[20] == 1 && restored.encode()[21] == 0,
                 "old values lead the row");
 
         ThemeSettings fixed = pair.withMode(GlassStyle.DARK);
@@ -33,12 +34,14 @@ public final class ThemeSettingsTest {
                         && fixed.dark.mode == GlassStyle.DARK,
                 "fixed mode applies to both boards");
         check(fixed.dark.transparency == 69 && !fixed.press, "mode preserves choices");
+        check(fixed.light.gravity && !fixed.dark.gravity, "mode preserves independent gravity choices");
 
         ThemeSettings edited = pair.withStyle(false,style(GlassStyle.LIGHT,52,4,90,290));
         check(edited.light.equals(pair.light) && edited.dark.transparency == 52
                         && edited.dark.mode == GlassStyle.AUTO,
                 "editing dark does not overwrite light");
         check(edited.withPress(true).press && !edited.press, "press copy");
+        check(edited.light.gravity && !edited.dark.gravity, "editing dark preserves light gravity");
 
         int[] legacySix = {GlassStyle.LIGHT,55,12,5,40,0xff07c160};
         ThemeSettings oldSix = ThemeSettings.decode(legacySix);
@@ -50,8 +53,14 @@ public final class ThemeSettingsTest {
         check(oldEight.light.equals(oldEight.dark) && oldEight.dark.gradient == 5
                         && oldEight.light.strength == 42 && oldEight.dark.hue1 == GlassStyle.DEFAULT_HUE1,
                 "eight columns migrate");
-        check(ThemeSettings.decode(java.util.Arrays.copyOf(pair.encode(),19)).equals(pair.withPress(true)),
-                "missing press flag defaults on without discarding profiles");
+        ThemeSettings oldProfiles = ThemeSettings.decode(java.util.Arrays.copyOf(pair.encode(),19));
+        check(oldProfiles.equals(new ThemeSettings(GlassStyle.AUTO,
+                        light.withGravity(false),dark.withGravity(false),true)),
+                "missing press and gravity flags default without discarding profiles");
+        ThemeSettings oldSaved = ThemeSettings.decode(java.util.Arrays.copyOf(pair.encode(),20));
+        check(!oldSaved.press && !oldSaved.light.gravity && !oldSaved.dark.gravity
+                        && oldSaved.light.transparency == 31 && oldSaved.dark.transparency == 69,
+                "legacy saved profile keeps press and defaults gravity off");
         int[] legacyTen = {GlassStyle.DARK,63,28,10,80,0xffe87926,6,37,11,251};
         ThemeSettings oldTen = ThemeSettings.decode(legacyTen);
         check(oldTen.light.equals(oldTen.dark) && oldTen.light.mode == GlassStyle.DARK

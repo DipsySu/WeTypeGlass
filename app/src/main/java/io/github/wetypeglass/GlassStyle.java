@@ -13,6 +13,8 @@ final class GlassStyle {
     final int mode, transparency, blur, roundness, shine, accent, gradient, strength;
     /** The two hues, in degrees, of the gradient the user mixes. Used only when gradient is CUSTOM. */
     final int hue1, hue2;
+    /** Moves an active gradient with the phone's filtered tilt. */
+    final boolean gravity;
 
     GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent) {
         this(mode,transparency,blur,roundness,shine,accent,0,DEFAULT_GRADIENT_STRENGTH);
@@ -25,6 +27,11 @@ final class GlassStyle {
 
     GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
                int gradient, int strength, int hue1, int hue2) {
+        this(mode,transparency,blur,roundness,shine,accent,gradient,strength,hue1,hue2,false);
+    }
+
+    GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
+               int gradient, int strength, int hue1, int hue2, boolean gravity) {
         this.mode = mode == LIGHT || mode == DARK ? mode : AUTO;
         this.transparency = clamp(transparency, 0, 80);
         this.blur = clamp(blur, 0, 34);
@@ -35,7 +42,15 @@ final class GlassStyle {
         this.strength = clamp(strength, 0, 100);
         this.hue1 = clamp(hue1, 0, 359);
         this.hue2 = clamp(hue2, 0, 359);
+        this.gravity = gravity;
     }
+
+    GlassStyle withGravity(boolean gravity) {
+        return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,
+                hue1,hue2,gravity);
+    }
+
+    boolean gravityActive() { return gravity && gradient != 0 && strength > 0; }
 
     private static int clamp(int value, int low, int high) {
         return Math.min(high, Math.max(low, value));
@@ -78,10 +93,12 @@ final class GlassStyle {
         if (!(other instanceof GlassStyle s)) return false;
         return mode == s.mode && transparency == s.transparency && blur == s.blur
                 && roundness == s.roundness && shine == s.shine && accent == s.accent
-                && gradient == s.gradient && strength == s.strength && hue1 == s.hue1 && hue2 == s.hue2;
+                && gradient == s.gradient && strength == s.strength && hue1 == s.hue1 && hue2 == s.hue2
+                && gravity == s.gravity;
     }
 
     @Override public int hashCode() {
-        return Objects.hash(mode, transparency, blur, roundness, shine, accent, gradient, strength, hue1, hue2);
+        return Objects.hash(mode, transparency, blur, roundness, shine, accent, gradient, strength, hue1, hue2,
+                gravity);
     }
 }

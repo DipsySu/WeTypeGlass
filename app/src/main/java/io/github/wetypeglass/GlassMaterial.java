@@ -38,10 +38,15 @@ final class GlassMaterial {
         return material;
     }
 
-    // RenderEffect snapshots the uniforms. Reuse the compiled shader for the
-    // few frames of a press, without rebuilding the backdrop or its geometry.
+    // RenderEffect snapshots the uniforms. Press and drift share one snapshot,
+    // without rebuilding the backdrop or its geometry.
     RenderEffect effect(float x, float y, float depth) {
+        return effect(x,y,depth,0,0);
+    }
+
+    RenderEffect effect(float x, float y, float depth, float tiltX, float tiltY) {
         shader.setFloatUniform("press", x, y, depth);
+        shader.setFloatUniform("tilt", tiltX, tiltY);
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 

@@ -24,6 +24,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     private View floated;
     private GlassStyle style;
     private boolean light;
+    private float tiltX, tiltY;
     private final int[] pos = new int[2];
     private int sheetLeft, sheetTop, sheetWidth, sheetHeight;
 
@@ -42,14 +43,15 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 nx = pos[0] - sheetLeft;
                 ny = pos[1] - sheetTop;
             }
-            if (effect == null || width != v.getWidth() || height != v.getHeight() || x != nx || y != ny) {
+            if (shader == null || width != v.getWidth() || height != v.getHeight() || x != nx || y != ny) {
                 width = v.getWidth();
                 height = v.getHeight();
                 x = nx;
                 y = ny;
                 shader = new KeyBubbleMaterial(width,height,x,y,sheetWidth,sheetHeight,light,style);
-                effect = shader.effect(0);
+                effect = null;
             }
+            if (effect == null) effect = shader.effect(0,tiltX,tiltY);
             return effect;
         }
     }
@@ -126,10 +128,25 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         pulse.down(x,y);
     }
 
+    void tilt(float x, float y) {
+        if (decor == null) return;
+        tiltX = x;
+        tiltY = y;
+        single.effect = symbols.effect = null;
+        // Only already recognised bubbles are revisited. The common case has none.
+        for (int i = 0; i < attached.size(); i++) {
+            View v = attached.keyAt(i);
+            Material material = SINGLE.equals(v.getClass().getName()) ? single : symbols;
+            RenderEffect base = material.get(v);
+            attached.setValueAt(i,base);
+            if (v != floated) v.setRenderEffect(base);
+        }
+    }
+
     void deform(float depth) {
         if (floated == null) return;
         RenderEffect base = attached.get(floated);
-        if (base != null) floated.setRenderEffect(depth <= 0 ? base : single.shader.effect(depth));
+        if (base != null) floated.setRenderEffect(depth <= 0 ? base : single.shader.effect(depth,tiltX,tiltY));
     }
 
     @Override public void onViewAttachedToWindow(View v) {}
@@ -161,5 +178,6 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         for (int i = attached.size() - 1; i >= 0; i--) onViewDetachedFromWindow(attached.keyAt(i));
         single.effect = symbols.effect = null;
         single.shader = symbols.shader = null;
+        tiltX = tiltY = 0f;
     }
 }

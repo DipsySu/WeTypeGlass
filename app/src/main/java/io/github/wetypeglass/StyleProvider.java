@@ -21,7 +21,8 @@ public final class StyleProvider extends ContentProvider {
     private static final String[] KEYS = {
             "mode","transparency","blur","roundness","shine","accent","gradient","strength","hue1","hue2",
             "dark_transparency","dark_blur","dark_roundness","dark_shine","dark_accent",
-            "dark_gradient","dark_strength","dark_hue1","dark_hue2","press"
+            "dark_gradient","dark_strength","dark_hue1","dark_hue2","press",
+            "gravity","dark_gravity"
     };
 
     static boolean grant(Context context) {

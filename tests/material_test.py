@@ -145,7 +145,7 @@ def check_custom_stops():
 
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
-           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.)):
+           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.)):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -162,6 +162,7 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
+    builder.setUniform("tilt", list(tilt))
     for index, colour in enumerate(gradient_stops(gradient, hues)):
         builder.setUniform("tint" + str(index),
                            [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
@@ -684,6 +685,52 @@ def check_light_gradients():
     assert np.mean(kept) > 1.0, f"light gradients carry less colour than dark ones: {np.mean(kept):.2f}"
 
 
+def check_gravity_tilt():
+    # The sensor moves only the colour field. It must leave alpha, host ink and
+    # the key deformation paths alone, while clearly moving a live gradient.
+    pixels = portrait_fixture()
+    line = dict(blur=True, inset=0, density=3.5, clip=(0, 744, 1272, 745), strength=100)
+    offsets = ((0.18, 0.13), (-0.18, -0.13))
+    xs = np.array([198, 462, 726, 990])
+    for daylight in (False, True):
+        label = "light" if daylight else "dark"
+        for gradient, hues, name in ((7, DEFAULT_HUES, "Wisteria"),
+                                     (CUSTOM, (0, 120), "custom")):
+            still = render(pixels, daylight=daylight, gradient=gradient, hues=hues, **line)[744, xs]
+            changed = [render(pixels, daylight=daylight, gradient=gradient, hues=hues,
+                              tilt=offset, **line)[744, xs] for offset in offsets]
+            for offset, moved in zip(offsets, changed):
+                assert np.max(np.abs(moved[:, :3].astype(int) - still[:, :3].astype(int))) > 8, \
+                    f"{label} {name}: tilt {offset} did not move the colour"
+                assert np.array_equal(moved[:, 3], still[:, 3]), \
+                    f"{label} {name}: tilt {offset} changed alpha"
+            assert not np.array_equal(changed[0][:, :3], changed[1][:, :3]), \
+                f"{label} {name}: opposite tilt directions collapsed"
+
+        original = render(pixels, daylight=daylight, gradient=0, tilt=offsets[0], **line)
+        plain = render(pixels, daylight=daylight, gradient=0, **line)
+        zero = render(pixels, daylight=daylight, gradient=7, strength=0, tilt=offsets[0],
+                      **{key: value for key, value in line.items() if key != "strength"})
+        assert np.array_equal(original, plain), f"{label}: original palette moved with tilt"
+        assert np.array_equal(zero, plain), f"{label}: zero-strength palette moved with tilt"
+
+        # A press still dents its cap when the field is shifted. Its exterior
+        # and alpha are unchanged by the colour-only movement.
+        keys = third_row(not daylight, "modifier")
+        pressed = dict(blur=True, inset=0, density=3.5, daylight=daylight, gradient=7,
+                       strength=100, press=(278., 655., 1.), clip=(190, 560, 320, 740))
+        rest = render(keys, tilt=(0., 0.), **pressed)
+        moved = render(keys, tilt=offsets[0], **pressed)
+        idle = render(keys, tilt=offsets[0], **{**pressed, "press": (0., 0., 0.)})
+        assert np.max(np.abs(rest[:, :, :3].astype(int) - moved[:, :, :3].astype(int))) > 5, \
+            f"{label}: tilt disappeared while pressing"
+        assert np.max(np.abs(idle[:, :, :3].astype(int) - moved[:, :, :3].astype(int))) > 14, \
+            f"{label}: press disappeared when tilt was active"
+        assert np.array_equal(rest[:, :, 3], moved[:, :, 3]), f"{label}: tilt changed press alpha"
+
+
+
+
 def third_row(night, ends):
     # The third row of the 26-key layout in either host skin: the '词 key, Z
     # and delete, each with one stroke. WeType paints the two end keys in a
@@ -947,7 +994,7 @@ def bubble_effect():
 
 def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
                   accent=0xFF07C160, gradient=0, strength=75, at=(0.0, 0.0),
-                  hues=DEFAULT_HUES, push=0.):
+                  hues=DEFAULT_HUES, push=0., tilt=(0., 0.)):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(bubble_effect())
@@ -962,6 +1009,7 @@ def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
     builder.setUniform("sheet", [float(at[0]), float(at[1]), 1272.0, 1008.0])
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
+    builder.setUniform("tilt", list(tilt))
     for index, colour in enumerate(gradient_stops(gradient, hues)):
         builder.setUniform("tint" + str(index),
                            [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
@@ -1089,6 +1137,38 @@ def check_key_bubbles():
     assert difference.max() > 4, "bubble shine has no visible effect"
 
 
+def check_bubble_tilt():
+    # A popup samples the same shifted field as the sheet below it. It retains
+    # its transparent exterior and its glyph while the colour moves.
+    sample = bubble_fixture(192, [255, 255, 255])
+    sample[154:194, 89:103] = [24, 24, 24, 255]
+    for daylight in (False, True):
+        label = "light" if daylight else "dark"
+        base = dict(daylight=daylight, gradient=7, strength=100, at=(510, 426))
+        still = render_bubble(sample, tilt=(0., 0.), **base)
+        moved = render_bubble(sample, tilt=(0.18, -0.13), **base)
+        assert moved[0, 0, 3] == still[0, 0, 3] == 0, f"{label}: tilt filled popup exterior"
+        assert np.array_equal(moved[:, :, 3], still[:, :, 3]), f"{label}: tilt changed popup alpha"
+        assert abs(moved[100, 60, :3].astype(int) - still[100, 60, :3].astype(int)).max() > 3, \
+            f"{label}: Wisteria popup did not follow tilt"
+        assert abs(int(moved[170, 96, :3].mean()) - int(moved[170, 70, :3].mean())) > 110, \
+            f"{label}: tilted popup label contrast"
+
+        own = dict(daylight=daylight, gradient=CUSTOM, strength=100, hues=(0, 120), at=(510, 426))
+        first = render_bubble(sample, tilt=(0.18, -0.13), **own)
+        second = render_bubble(sample, tilt=(-0.18, 0.13), **own)
+        assert abs(first[100, 60, :3].astype(int) - second[100, 60, :3].astype(int)).max() > 6, \
+            f"{label}: custom popup tilt directions collapsed"
+
+        neutral = render_bubble(sample, daylight=daylight)
+        assert np.array_equal(neutral, render_bubble(sample, daylight=daylight, gradient=0,
+                                                      tilt=(0.18, -0.13))), \
+            f"{label}: original popup changed with tilt"
+        assert np.array_equal(neutral, render_bubble(sample, daylight=daylight, gradient=7,
+                                                      strength=0, tilt=(0.18, -0.13))), \
+            f"{label}: zero-strength popup changed with tilt"
+
+
 if __name__ == "__main__":
     for blur in (False, True):
         check_light(blur)
@@ -1108,8 +1188,10 @@ if __name__ == "__main__":
     check_gradients()
     check_custom_gradient()
     check_light_gradients()
+    check_gravity_tilt()
     check_modifier_tint()
     check_modifier_legends_at_high_transparency()
     check_press()
     check_key_bubbles()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles and glass press feedback")
+    check_bubble_tilt()
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles and glass press feedback")
