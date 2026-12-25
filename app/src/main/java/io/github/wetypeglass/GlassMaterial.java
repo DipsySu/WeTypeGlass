@@ -52,6 +52,28 @@ final class GlassMaterial {
             return dot(c, float3(0.25, 0.65, 0.10));
         }
         """ + GradientPalette.FIELD + """
+
+        // A light modifier key over a gradient takes the colour of the sheet
+        // under it, a step deeper.
+        float3 tinted(float3 pearl, float4 plate, float amount) {
+            float3 under = plate.rgb/max(plate.a,0.01);
+            return mix(pearl,mix(under*0.84,float3(1.0),0.10),amount);
+        }
+
+        // An opaque face on a translucent sheet is only deeper than the sheet
+        // while the page behind is light. Over a dark page it melts into the
+        // sheet. So the face gives up the opacity it has over the sheet, and
+        // the white that opacity was hiding with it: on a white page nothing
+        // changes, and on any other page the step to the sheet stays what it
+        // is there. On the clearest sheets that would leave the face too dark
+        // for its own legend once the page is black, so there it keeps some
+        // of the white. Eases in over the first tenth of the strength, so
+        // that strength 0 is the plain keyboard.
+        float4 seeThrough(float4 key, float4 plate, float amount) {
+            float extra = max(key.a-plate.a,0.0)*amount*smoothstep(0.0,0.10,strength);
+            float hidden = min(extra,max(luma(key.rgb)-0.42,0.0));
+            return float4(clamp(key.rgb-hidden,0.0,key.a-extra),key.a-extra);
+        }
         float cap(float lum, float base, float night) {
             float normal = smoothstep(0.918, 0.969, lum);
             float special = smoothstep(0.60, 0.698, lum)
@@ -209,17 +231,15 @@ final class GlassMaterial {
                 bool white = tool || letterPaint(paint.r);
                 float4 surface = white ? float4(1.0)
                                     : float4(0.744,0.766,0.786,1.0);
-                // Over a gradient the fixed pearl reads as a grey patch. The
-                // modifiers take the colour under them instead, a step deeper.
-                if (!white && gradient > 0.5) {
-                    float3 under = plate.rgb/max(plate.a,0.01);
-                    surface.rgb = mix(surface.rgb,mix(under*0.84,float3(1.0),0.10),strength);
-                }
+                // Over a gradient the fixed pearl reads as a grey patch.
+                bool follows = !white && gradient > 0.5;
+                if (follows) surface.rgb = tinted(surface.rgb,plate,strength);
                 glass = mix(plate,surface,white ? 0.885 : 0.805);
                 // White key faces have little headroom. Add contrast just
                 // inside the bevel for reflections above the default level.
                 float shade = 0.052*max(shine-1.0,0.0)*shoulder*(1.0-rim);
                 glass.rgb *= 1.0-shade;
+                if (follows) glass = seeThrough(glass,plate,1.0);
                 glass = mix(glass,float4(1.0),shine*(0.103*rim+0.025*shoulder));
             }
             // A tighter radius reveals the host key's old corner. It holds
@@ -418,9 +438,13 @@ final class GlassMaterial {
             if (day > 0.0) {
                 float modifier = smoothstep(0.025,0.048,chroma)*(1.0-smoothstep(0.75,0.84,lum));
                 float3 pearlKey = mix(float3(1.0),float3(0.744,0.766,0.786),modifier);
+                // The same tint as on recognised layouts, see lens().
+                if (gradient > 0.5) pearlKey = tinted(pearlKey,plate,modifier*strength);
                 pearlKey = clamp(pearlKey+(shine-1.0)*edgeGlow,0.0,1.0);
-                rgb = mix(rgb,mix(plate.rgb,pearlKey,0.87*face),day);
-                alpha = mix(alpha,mix(plate.a,1.0,0.87*face),day);
+                float4 key = float4(mix(plate.rgb,pearlKey,0.87*face),mix(plate.a,1.0,0.87*face));
+                if (gradient > 0.5) key = seeThrough(key,plate,modifier);
+                rgb = mix(rgb,key.rgb,day);
+                alpha = mix(alpha,key.a,day);
             }
             rgb = mix(rgb, float3(mix(0.942,0.098,day)), ink);
             alpha = mix(alpha, 1.0, ink);

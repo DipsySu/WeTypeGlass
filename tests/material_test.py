@@ -1,5 +1,6 @@
 """Run with Python 3.10+ and skia-python. Synthetic colour patches, no device data."""
 from pathlib import Path
+import colorsys
 import re
 
 import numpy as np
@@ -24,6 +25,11 @@ RGBA = dict(
     colorType=skia.ColorType.kRGBA_8888_ColorType,
     alphaType=skia.AlphaType.kUnpremul_AlphaType,
 )
+
+
+def luma(colour):
+    # The shader's weights, applied to rendered 8-bit samples.
+    return np.asarray(colour)[..., :3] @ np.array([0.25, 0.65, 0.10])
 
 
 def corner_radius(width, sheet, density):
@@ -55,15 +61,91 @@ def gradient_colours():
                      r"(0x[0-9a-fA-F]{8})\s*,\s*(0x[0-9a-fA-F]{8})\s*\}",
                      palette.read_text(encoding="utf-8"))
     assert len(rows) == 8, "gradient palette must contain original plus seven presets"
+    # The ids are persisted, and the presets index COLORS directly: ids
+    # 0..CUSTOM-1 have a row each, and the custom gradient has none.
+    names = re.findall(r'"([^"]+)"', re.search(r"NAMES\s*=\s*\{(.*?)\}", palette.read_text(encoding="utf-8"),
+                                               re.S).group(1))
+    top, custom = map(int, re.search(r"MAX_GRADIENT\s*=\s*(\d+)\s*,\s*CUSTOM\s*=\s*(\d+)",
+                                     palette.with_name("GlassStyle.java").read_text(encoding="utf-8")).groups())
+    assert len(names) == top + 1, "every gradient id needs a name in GradientPalette.NAMES"
+    assert custom == len(rows) == top, \
+        ("presets are ids 0..CUSTOM-1 and index COLORS directly. A preset after the custom gradient also needs "
+         "GradientPalette.stops() and the swatches in SettingsActivity.gradientPanel() changed")
     return [[int(colour, 16) for colour in row] for row in rows]
 
 
 GRADIENTS = gradient_colours()
 
 
+def custom_recipe():
+    # The user's own gradient has no palette row. GlassStyle.customStops() mixes
+    # its stops from two hues. Take its number, the default hues and the tones
+    # from the Java. custom_stops() copies the two lines that find the middle hue.
+    style = SHADER.with_name("GlassStyle.java").read_text(encoding="utf-8")
+    number = re.search(r"MAX_GRADIENT\s*=\s*(\d+)\s*,\s*CUSTOM\s*=\s*(\d+)", style)
+    hues = re.search(r"DEFAULT_HUE1\s*=\s*(\d+)\s*,\s*DEFAULT_HUE2\s*=\s*(\d+)", style)
+    tones = re.search(r"\{\s*0xffffffff\s*,\s*hsv\(hue1,\s*([\d.]+)f,\s*([\d.]+)f\)\s*,\s*"
+                      r"hsv\(middle,\s*([\d.]+)f,\s*([\d.]+)f\)\s*,\s*"
+                      r"hsv\(hue2,\s*([\d.]+)f,\s*([\d.]+)f\)\s*\}", style)
+    copied = "int arc = ((hue2 - hue1 + 540) % 360) - 180; int middle = (hue1 + arc / 2 + 360) % 360;"
+    assert number and hues and tones and copied.replace(" ", "") in re.sub(r"\s+", "", style), \
+        "Update the fixture for GlassStyle.customStops()"
+    assert int(number[1]) == int(number[2]) == len(GRADIENTS), \
+        "the custom gradient must be the one number after the palette rows"
+    pairs = list(map(float, tones.groups()))
+    return int(number[2]), tuple(map(int, hues.groups())), list(zip(pairs[::2], pairs[1::2]))
+
+
+CUSTOM, DEFAULT_HUES, CUSTOM_TONES = custom_recipe()
+
+
+def hsv(hue, saturation, value):
+    # GlassStyle.hsv() in the same single precision, rounding halves up.
+    f = np.float32
+    h, c = f(hue) / f(60), f(value) * f(saturation)
+    x, m = c * (f(1) - abs(h % f(2) - f(1))), f(value) - c
+    rgb = [(c, x, 0), (x, c, 0), (0, c, x), (0, x, c), (x, 0, c), (c, 0, x)][int(h)]
+    r, g, b = (int(np.floor((f(channel) + m) * f(255) + f(0.5))) for channel in rgb)
+    return 0xFF000000 | r << 16 | g << 8 | b
+
+
+def custom_stops(hue1, hue2):
+    # White, the first hue, the hue halfway round the shorter arc, the second hue.
+    hue1, hue2 = (min(359, max(0, hue)) for hue in (hue1, hue2))
+    arc = (hue2 - hue1 + 540) % 360 - 180
+    middle = (hue1 + int(arc / 2) + 360) % 360  # Java halves towards zero
+    return [0xFFFFFFFF] + [hsv(hue, *tone) for hue, tone in zip((hue1, middle, hue2), CUSTOM_TONES)]
+
+
+def gradient_stops(gradient, hues):
+    # GradientPalette.stops(): a palette row, or the mix of the user's two hues.
+    return custom_stops(*hues) if gradient == CUSTOM else GRADIENTS[gradient]
+
+
+def check_custom_stops():
+    # GlassStyleTest holds customStops() to a table of hues and stops. The port
+    # above must give the same colours, or preset 8 here is not the app's.
+    table = (ROOT / "tests/GlassStyleTest.java").read_text(encoding="utf-8")
+    rows = re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*,\s*"
+                      + r"\s*,\s*".join([r"(0x[0-9a-fA-F]{8})"] * 4) + r"\s*\}", table)
+    assert len(rows) >= 4, "GlassStyleTest lost its table of custom stops"
+    for hue1, hue2, *stops in rows:
+        mixed = custom_stops(int(hue1), int(hue2))
+        assert mixed == [int(stop, 16) for stop in stops], \
+            f"custom stops for hues {hue1} and {hue2}: {' '.join(map(hex, mixed))}"
+
+    # Only Java can bind the uniforms. Hold it to the same choice of stops.
+    palette = SHADER.with_name("GradientPalette.java").read_text(encoding="utf-8")
+    assert re.search(r"style\.gradient\s*==\s*GlassStyle\.CUSTOM\s*\?\s*style\.customStops\(\)\s*:"
+                     r"\s*COLORS\[style\.gradient\]", palette), \
+        "GradientPalette.stops() no longer mixes preset 8 from the two hues"
+    assert re.search(r"int\[\]\s*stops\s*=\s*stops\(style\)\s*;", palette), \
+        "the shader uniforms bypass GradientPalette.stops()"
+
+
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
-           gradient=0, strength=75):
+           gradient=0, strength=75, hues=DEFAULT_HUES):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -79,7 +161,7 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
-    for index, colour in enumerate(GRADIENTS[gradient]):
+    for index, colour in enumerate(gradient_stops(gradient, hues)):
         builder.setUniform("tint" + str(index),
                            [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
     surface = skia.Surface(width, height)
@@ -455,31 +537,34 @@ def check_gradients():
     assert np.array_equal(original, baseline), "original gradient changed the default"
     assert np.array_equal(disabled, baseline), "zero gradient strength changed the default"
 
-    # The seven presets are deliberately distinct on both keyboard palettes.
+    # The seven presets, and the user's own gradient at its default hues, are
+    # deliberately distinct on both keyboard palettes.
     # Probe a background point, never a source glyph or keycap.
     for daylight in (False, True):
         samples = []
-        for gradient in range(1, 8):
+        for gradient in range(1, CUSTOM + 1):
             out = render(pixels, True, 0, density=3.5, daylight=daylight,
-                         gradient=gradient, strength=75, clip=(420, 570))
+                         gradient=gradient, strength=75, clip=(309, 349, 312, 352))
             samples.append(tuple(out[350, 310, :3]))
-        assert len(set(samples)) == 7, f"gradient presets collapsed in {'light' if daylight else 'dark'} mode"
+        assert len(set(samples)) == CUSTOM, f"gradient presets collapsed in {'light' if daylight else 'dark'} mode"
 
     # The added colour field lives below the host art. Text, selected words and
     # the top safety mask remain under their existing tests' rendering paths.
+    # A preset and the user's own gradient share these rules.
     masked = pixels.copy()
     masked[:20] = [0, 0, 0, 0]
-    gradient = render(masked, True, 0, density=3.5, daylight=True,
-                      accent=0xFF4589FF, gradient=6, strength=75,
-                      clip=(136, 304))
-    assert gradient[11, 17, 3] == 0, "gradient filled the protected top mask"
-    assert np.allclose(gradient[124, 48:56], [69, 137, 255, 255], atol=7), \
-        "gradient recoloured the selected candidate"
-    artwork = render(masked, True, 0, density=3.5, daylight=True,
-                     gradient=6, strength=75, clip=(136, 304))
-    assert np.allclose(artwork[124, 24:44:8, :3], art, atol=4), \
-        "gradient recoloured keyboard artwork"
-    assert gradient[280, 68, :3].max() < 90, "gradient reduced key legend contrast"
+    for preset in (6, CUSTOM):
+        gradient = render(masked, True, 0, density=3.5, daylight=True,
+                          accent=0xFF4589FF, gradient=preset, strength=75,
+                          clip=(136, 304))
+        assert gradient[11, 17, 3] == 0, f"gradient {preset} filled the protected top mask"
+        assert np.allclose(gradient[124, 48:56], [69, 137, 255, 255], atol=7), \
+            f"gradient {preset} recoloured the selected candidate"
+        artwork = render(masked, True, 0, density=3.5, daylight=True,
+                         gradient=preset, strength=75, clip=(136, 304))
+        assert np.allclose(artwork[124, 24:44:8, :3], art, atol=4), \
+            f"gradient {preset} recoloured keyboard artwork"
+        assert gradient[280, 68, :3].max() < 90, f"gradient {preset} reduced key legend contrast"
 
     # Gradients remain visible when compositor blur is unavailable and when
     # transmission is disabled. Both fallback paths must stay opaque.
@@ -489,10 +574,279 @@ def check_gradients():
                           transparency=transmission, strength=amount,
                           clip=(309, 349, 312, 352))[350, 310].astype(int)
 
-        plain, half, full = swatch(0, 100), swatch(4, 50), swatch(4, 100)
-        assert plain[3] == half[3] == full[3] == 255, f"{label} gradient lost opacity"
-        assert abs(full - plain).max() > 10, f"{label} gradient was not applied"
-        assert np.allclose(half, (plain + full) / 2, atol=2), f"{label} gradient strength"
+        plain = swatch(0, 100)
+        for preset in (4, CUSTOM):
+            half, full = swatch(preset, 50), swatch(preset, 100)
+            assert plain[3] == half[3] == full[3] == 255, f"{label} gradient {preset} lost opacity"
+            assert abs(full - plain).max() > 10, f"{label} gradient {preset} was not applied"
+            assert np.allclose(half, (plain + full) / 2, atol=2), f"{label} gradient {preset} strength"
+
+
+def check_custom_gradient():
+    # Preset 8 is the user's own: two hues, drawn as the pools of presets 6
+    # and 7. The first hue fills the left pool and the second the right one.
+    # Between them lies a hue from the shorter way round the wheel. Probe the
+    # bare plate in the gutter under the second row.
+    pixels = portrait_fixture()
+    # A selected candidate, for the comparison at strength 0.
+    pixels[72:184, 16:124, :3] = 251
+    pixels[96:154, 48:56, :3] = [38, 168, 107]
+
+    def pools(daylight, **style):
+        return render(pixels, True, 0, density=3.5, daylight=daylight, clip=(0, 558, 1272, 559),
+                      **style)[558, [100, 636, 1145]].astype(int)
+
+    def hue(colour):
+        return 360 * colorsys.rgb_to_hsv(*colour[:3] / 255)[0]
+
+    def apart(first, second):
+        return abs((first - second + 180) % 360 - 180)
+
+    for daylight in (False, True):
+        mode = "light" if daylight else "dark"
+        plain = pools(daylight)
+        plates = []
+        for hue1, hue2 in ((0, 120), (120, 240), (240, 0), DEFAULT_HUES):
+            label = f"{mode} gradient of hues {hue1} and {hue2}"
+            plate = pools(daylight, gradient=CUSTOM, strength=100, hues=(hue1, hue2))
+            assert abs(plate - plain)[:, :3].max(axis=1).min() > 10, f"{label} was not applied"
+            left, middle, right = map(hue, plate)
+            assert apart(left, hue1) < 30, f"{label}: left pool at {left:.0f} degrees"
+            assert apart(right, hue2) < 30, f"{label}: right pool at {right:.0f} degrees"
+            arc = apart(hue1, hue2)
+            assert apart(middle, hue1) < arc and apart(middle, hue2) < arc, \
+                f"{label}: middle at {middle:.0f} degrees, the long way round"
+            plates.append(tuple(plate[:, :3].ravel()))
+        assert len(set(plates)) == len(plates), f"{mode} custom gradients collapsed"
+
+        # Moving either hue alone moves its pool. Strength 0 leaves no trace
+        # on the plate, a keycap or the selected candidate.
+        base = pools(daylight, gradient=CUSTOM, strength=100, hues=(0, 120))
+        first = pools(daylight, gradient=CUSTOM, strength=100, hues=(60, 120))
+        second = pools(daylight, gradient=CUSTOM, strength=100, hues=(0, 180))
+        assert abs(first - base)[0].max() > 10, f"{mode}: the first hue does not move the gradient"
+        assert abs(second - base)[2].max() > 10, f"{mode}: the second hue does not move the gradient"
+        idle = render(pixels, True, 0, density=3.5, daylight=daylight, clip=(136, 304))
+        unmixed = render(pixels, True, 0, density=3.5, daylight=daylight, clip=(136, 304),
+                         gradient=CUSTOM, strength=0, hues=(0, 120))
+        assert np.array_equal(unmixed, idle), f"{mode}: zero strength custom gradient changed the default"
+
+
+def check_light_gradients():
+    # A hue offset reads weaker on a bright sheet than on a dark one, so the
+    # light keyboard has to carry at least as much of it. Compare the bare
+    # plate along the gutters between the key rows, at full strength.
+    pixels = portrait_fixture()
+
+    def plate(daylight, preset):
+        return np.concatenate([
+            render(pixels, True, 0, density=3.5, daylight=daylight, gradient=preset,
+                   strength=100, clip=(0, y, 1272, y + 1))[y, 40:1272:64, :3]
+            for y in (372, 744)]).astype(int)
+
+    def colour(samples):
+        return (samples.max(axis=1) - samples.min(axis=1)).mean()
+
+    kept = []
+    for preset in range(1, CUSTOM + 1):
+        dark, light = plate(False, preset), plate(True, preset)
+        kept.append(colour(light) / colour(dark))
+        assert kept[-1] > 0.9, \
+            f"gradient {preset} washed out on the light keyboard: {kept[-1]:.2f} of its dark colour"
+        # Deeper must still be a light keyboard, for the dark legends on it.
+        assert luma(light).min() > 128, f"gradient {preset} too deep for a light keyboard: {luma(light).min():.0f}"
+    assert np.mean(kept) > 1.0, f"light gradients carry less colour than dark ones: {np.mean(kept):.2f}"
+
+
+def third_row(night, ends):
+    # The third row of the 26-key layout in either host skin: the '词 key, Z
+    # and delete, each with one stroke. WeType paints the two end keys in a
+    # deeper grey than the letters. ends is "modifier", "letter" for a twin
+    # with letter paint in their place, or None for a sheet without this row.
+    gap, letter, deep, ink = (32, 95, 65, 236) if night else ([224, 225, 230], 251, [184, 189, 196], 28)
+    pixels = np.full((1008, 1272, 4), 255, np.uint8)
+    pixels[:, :, :3] = gap
+    # The three swatches of portrait_fixture() complete the layout probes.
+    pixels[203:354, 15:123, :3] = letter
+    pixels[395:427, 95:137, :3] = letter
+    pixels[580:617, 620:652, :3] = letter
+    if ends:
+        for left, right, paint in ((17, 166, deep), (204, 309, letter), (1107, 1256, deep)):
+            pixels[577:725, left:right, :3] = paint if ends == "modifier" else letter
+            middle = (left + right) // 2
+            pixels[620:683, middle - 4:middle + 4, :3] = ink
+    return pixels
+
+
+def over(colour, page):
+    # What the screen shows where a straight-alpha pixel lies on a grey page.
+    return (colour[:3] * colour[3] + page * (255 - colour[3])) / 255
+
+
+def contrast(first, second):
+    # The WCAG contrast ratio of two sRGB colours.
+    def light(colour):
+        part = np.asarray(colour, float) / 255
+        return np.where(part <= 0.04045, part / 12.92, ((part + 0.055) / 1.055) ** 2.4) @ [0.2126, 0.7152, 0.0722]
+    high, low = sorted((light(first), light(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def check_modifier_tint():
+    # On a light keyboard the modifiers are a cool pearl, one step deeper than
+    # the plate. Over a gradient they take the colour under them instead and
+    # keep that step. At night they stay the same glass as the letter caps.
+    # Every probe is on the middle line of the row: a face and a stroke for
+    # each end key, and the face of the letter between them.
+    ends, cap = ((45, 91), (1135, 1181)), 230
+    stock = np.array([0.744, 0.766, 0.786]) * 255
+
+    def strip(pixels, **style):
+        return render(pixels, True, 0, density=3.5, clip=(0, 651, 1272, 652), **style)[651].astype(int)
+
+    def steps(out, under, face):
+        return [luma(over(out[face], page)) - luma(over(under[face], page)) for page in (245, 128, 30)]
+
+    def hierarchy(out, under, label):
+        for face, stroke in ends:
+            assert luma(out[face]) < luma(under[face]) - 6, f"{label}: modifier is not deeper than the plate"
+            assert luma(out[face]) < luma(out[cap]) - 25, f"{label}: modifier is not deeper than a letter cap"
+            assert out[face, 3] >= under[face, 3], f"{label}: modifier clearer than the plate"
+            assert out[stroke, :3].max() < 90 and luma(out[face]) - luma(out[stroke]) > 100, \
+                f"{label}: modifier legend {out[stroke]} on {out[face]}"
+
+    for night in (False, True):
+        skin = "charcoal skin" if night else "light skin"
+        keys, twin, bare = (third_row(night, kind) for kind in ("modifier", "letter", None))
+
+        # The default look, and proof that these keys are lenses: the square
+        # corner of the host key is cut back to the plate.
+        plain, sheet = strip(keys, daylight=True), strip(bare, daylight=True)
+        corner, plate = (render(pixels, True, 0, density=3.5, daylight=True,
+                                clip=(17, 577, 22, 582))[579, 19].astype(int) for pixels in (keys, bare))
+        assert abs(corner - plate).max() <= 2, f"{skin}: modifier is not drawn as a lens"
+        hierarchy(plain, sheet, f"{skin}, no gradient")
+        for face, _ in ends:
+            pearl = plain[face, :3]
+            assert pearl[2] > pearl[0] and pearl.max() - pearl.min() < 20, f"{skin}: default modifier {pearl}"
+        for label, style in (("original", dict(gradient=0, strength=100)),
+                             ("zero strength", dict(gradient=7, strength=0)),
+                             ("zero strength custom", dict(gradient=CUSTOM, strength=0))):
+            assert np.array_equal(strip(keys, daylight=True, **style), plain), \
+                f"{skin}: {label} gradient changed the modifier row"
+
+        for preset in range(1, CUSTOM + 1):
+            label = f"{skin}, gradient {preset}"
+            out = strip(keys, daylight=True, gradient=preset, strength=100)
+            under = strip(bare, daylight=True, gradient=preset, strength=100)
+            hierarchy(out, under, label)
+            for face, _ in ends:
+                # What is left of each colour once its grey is taken out.
+                lean, cast = (colour[face, :3] - colour[face, :3].mean() for colour in (under, out))
+                share = (cast @ lean) / (lean @ lean)
+                assert share > 0.6, f"{label}: modifier {out[face]} carries {share:.2f} of the tint of {under[face]}"
+
+            # A dark keyboard has no deeper modifiers to tint.
+            dark = strip(keys, daylight=False, gradient=preset, strength=100)
+            letters = strip(twin, daylight=False, gradient=preset, strength=100)
+            for face, _ in ends:
+                assert np.array_equal(dark[face - 12:face + 13], letters[face - 12:face + 13]), \
+                    f"{label}: dark modifier is no longer the letter glass"
+
+        # The sheet is translucent, and so is a tinted key, by the same
+        # amount. Its step below the plate is then the same over a white page
+        # and over a dark one. An opaque key would be deeper than the plate
+        # on white only, and lost in it on grey. On white the key still looks
+        # like that opaque one: four parts tinted pearl to one part plate.
+        for preset in range(1, CUSTOM + 1):
+            for transparency, strength in ((44, 75), (44, 10), (60, 41), (80, 100), (80, 25), (80, 10)):
+                label = f"{skin}, gradient {preset} at {strength}% and transparency {transparency}"
+                style = dict(daylight=True, gradient=preset, strength=strength, transparency=transparency)
+                out, under = strip(keys, **style), strip(bare, **style)
+                for face, stroke in ends:
+                    assert under[face, 3] < 250, f"{label}: the plate is opaque, nothing to compare"
+                    assert abs(out[face, 3] - under[face, 3]) <= 1, \
+                        f"{label}: modifier alpha {out[face, 3]} on a plate of {under[face, 3]}"
+                    step = steps(out, under, face)
+                    assert -42 < min(step) and max(step) < -10, \
+                        f"{label}: modifier steps {np.round(step, 1)} from the plate"
+                    assert max(step) - min(step) < 1.5, \
+                        f"{label}: modifier step depends on the page, {np.round(step, 1)}"
+                    # The price: over a dark page the legend sits on a darker
+                    # face. Readable at the default transparency. On the
+                    # clearest sheets, where it would be lost over black, the
+                    # face stays lighter than the opaque key was instead.
+                    tint = 0.756 * under[face, :3] + 25.5
+                    opaque = 0.195 * over(under[face], 255) + 0.805 * (stock + (tint - stock) * strength / 100)
+                    lighter = over(out[face], 255) - opaque
+                    assert abs(lighter).max() < 3 or strength < 41 and transparency == 80 and -3 < lighter.min(), \
+                        f"{label}: modifier is {np.round(over(out[face], 255))} on white, not {np.round(opaque)}"
+                    legend = [contrast(over(out[stroke], page), over(out[face], page)) for page in (0, 30)]
+                    assert legend[0] > 3 and legend[1] > (5 if transparency == 44 else 3.4), \
+                        f"{label}: modifier legend contrast on black and on a dark page is {np.round(legend, 2)}"
+
+        # The key takes the plate's colour in step with the strength. It lets
+        # the page through from a tenth of the strength up, and below that it
+        # eases back to the pearl without a jump at the first step of the slider.
+        first, half, full = (strip(keys, daylight=True, gradient=4, strength=amount) for amount in (1, 50, 100))
+        for face, _ in ends:
+            step, whole = half[face, :3] - plain[face, :3], full[face, :3] - plain[face, :3]
+            part = (step @ whole) / (whole @ whole)
+            assert 0.45 < part < 0.75, f"{skin}: modifier tint at half strength is {part:.2f} of the whole"
+            assert abs(first[face] - plain[face]).max() <= 3, \
+                f"{skin}: modifier jumps from {plain[face]} to {first[face]} at 1% strength"
+
+    # A sheet too tall for the cap layout keeps the host's key outlines. Its
+    # modifiers are found by their paint and take the same tint.
+    keys, bare, twin = (np.concatenate([third_row(False, kind), np.full((92, 1272, 4), [224, 225, 230, 255], np.uint8)])
+                        for kind in ("modifier", None, "letter"))
+    plain = strip(keys, daylight=True)
+    assert np.array_equal(render(keys, True, 0, density=3.5, daylight=True, clip=(17, 577, 22, 582))[579, 19],
+                          plain[45]), "tall sheet: modifier is drawn as a lens"
+    for label, style in (("original", dict(gradient=0, strength=100)), ("zero strength", dict(gradient=7, strength=0))):
+        assert np.array_equal(strip(keys, daylight=True, **style), plain), \
+            f"tall sheet: {label} gradient changed the modifier row"
+    for preset in range(1, CUSTOM + 1):
+        label = f"tall sheet, gradient {preset}"
+        out, under = (strip(pixels, daylight=True, gradient=preset, strength=100) for pixels in (keys, bare))
+        for face, stroke in ends:
+            lean, cast = (colour[face, :3] - colour[face, :3].mean() for colour in (under, out))
+            share = (cast @ lean) / (lean @ lean)
+            assert share > 0.6, f"{label}: modifier {out[face]} carries {share:.2f} of the tint of {under[face]}"
+            assert out[stroke, :3].max() < 90, f"{label}: modifier legend {out[stroke]}"
+        # Only the modifiers: a letter stays a white cap, clearer than nothing
+        # and brighter than the plate.
+        assert luma(out[cap]) > luma(under[cap]) + 10 and out[cap, 3] > under[cap, 3] + 10, \
+            f"{label}: letter cap {out[cap]} on a plate of {under[cap]}"
+        for transparency, strength in ((44, 100), (80, 25)):
+            style = dict(daylight=True, gradient=preset, strength=strength, transparency=transparency)
+            out, under = strip(keys, **style), strip(bare, **style)
+            for face, _ in ends:
+                assert abs(out[face, 3] - under[face, 3]) <= 2, \
+                    f"{label}: modifier alpha {out[face, 3]} on a plate of {under[face, 3]}"
+                step = steps(out, under, face)
+                assert -45 < min(step) and max(step) < -12 and max(step) - min(step) < 1.5, \
+                    f"{label}: modifier steps {np.round(step, 1)} from the plate at {strength}%"
+        # And only by day. On a dark keyboard a modifier is the letter glass.
+        dark, letters = (strip(pixels, daylight=False, gradient=preset, strength=100) for pixels in (keys, twin))
+        for face, _ in ends:
+            assert abs(dark[face] - letters[face]).max() <= 2, \
+                f"{label}: dark modifier {dark[face]} is no longer the letter glass {letters[face]}"
+
+    # A green action key is no letter either, but it stays the same blue.
+    action = third_row(False, "modifier")
+    action[763:911, 1009:1256, :3] = [96, 196, 149]
+    blue, tinted = (render(action, True, 0, density=3.5, daylight=True, clip=(1048, 836, 1052, 838),
+                           **style)[837, 1050].astype(int) for style in ({}, dict(gradient=4, strength=100)))
+    assert blue[2] > blue[0] + 150 and np.array_equal(blue, tinted), f"gradient tinted the action key: {tinted}"
+
+    # Nor is a toolbar button a modifier. Over a gradient it stays a white cap
+    # that is brighter and more opaque than the plate next to it.
+    bar = render(toolbar_fixture(0), True, 0, density=3.5, daylight=True, gradient=4, strength=100,
+                 clip=(170, 101, 260, 102))[101].astype(int)
+    button, plate = bar[252], bar[180]
+    assert luma(button) > luma(plate) + 10 and button[3] > plate[3] + 10, \
+        f"gradient tinted a toolbar button: {button} on a plate of {plate}"
 
 
 def bubble_effect():
@@ -500,7 +854,8 @@ def bubble_effect():
 
 
 def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
-                  accent=0xFF07C160, gradient=0, strength=75, at=(0.0, 0.0)):
+                  accent=0xFF07C160, gradient=0, strength=75, at=(0.0, 0.0),
+                  hues=DEFAULT_HUES):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(bubble_effect())
@@ -514,7 +869,7 @@ def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
     builder.setUniform("sheet", [float(at[0]), float(at[1]), 1272.0, 1008.0])
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
-    for index, colour in enumerate(GRADIENTS[gradient]):
+    for index, colour in enumerate(gradient_stops(gradient, hues)):
         builder.setUniform("tint" + str(index),
                            [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
     surface = skia.Surface(width, height)
@@ -602,6 +957,23 @@ def check_key_bubbles():
             assert abs(int(out[170, 96, :3].mean()) - int(out[170, 70, :3].mean())) > 110, \
                 "tinted bubble label contrast"
 
+        # The user's own gradient reaches the bubble through the same stops.
+        # Hues 0 and 120: red leads over the left pool and green over the right.
+        own = dict(gradient=CUSTOM, strength=100, hues=(0, 120))
+        assert np.array_equal(plain, render_bubble(dark, daylight=daylight, gradient=CUSTOM, strength=0)), \
+            "zero strength custom gradient changed the bubble"
+        for at, lead in (((160, 400), 0), ((1040, 400), 1)):
+            out = render_bubble(dark, daylight=daylight, at=at, **own)
+            face = out[100, 60, :3].astype(int)
+            x, y = at[0] + 60, at[1] + 100
+            under = render(portrait_fixture(), True, 0, density=3.5, daylight=daylight, transparency=0,
+                           clip=(x, y, x + 1, y + 1), **own)[y, x, :3].astype(int)
+            assert out[0, 0, 3] == 0 and out[100, 60, 3] > 240, "custom bubble outline"
+            assert abs(face - plain[100, 60, :3]).max() > 6, "bubble ignored the custom gradient"
+            assert under.argmax() == face.argmax() == lead, f"custom bubble hue {face} over {under}"
+            assert abs(int(out[170, 96, :3].mean()) - int(out[170, 70, :3].mean())) > 110, \
+                "custom bubble label contrast"
+
     opaque = render_bubble(dark, daylight=True, transmission=0.0)
     assert opaque[170, 70, 3] == 255, "zero transmission should be opaque"
     dim = render_bubble(dark, daylight=True, shine=0.0)
@@ -625,6 +997,10 @@ if __name__ == "__main__":
     check_style_controls()
     check_toolbar_scroll()
     check_sheet_range()
+    check_custom_stops()
     check_gradients()
+    check_custom_gradient()
+    check_light_gradients()
+    check_modifier_tint()
     check_key_bubbles()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, gradients, highlights, legend edges, green candidates, artwork, action colour and key bubbles")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, gradients, custom gradient, light gradient depth, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour and key bubbles")
