@@ -26,8 +26,8 @@ py -3.10 -m venv .venv
 
 - `EditorToneTest.java` 使用本机 JVM 测试文字透明度、色差、亮度阈值及回退判断。
 - `GlassStyleTest.java` 验证默认值、越界处理、自定义渐变的取色和固定深色模式的透光范围。
-- `GlassStatusTest.java` 验证键盘比例的判断，以及对格式不对或越界的状态上报的处理。
-- `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键、渐变强度、七款渐变的深浅色和无模糊回退。无需手机或个人截图。
+- `GlassStatusTest.java` 验证键盘比例的判断、未套用玻璃和启用失败的上报、键盘收起时还要不要补报，以及对格式不对或越界的状态上报的处理。
+- `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键、工具栏滚动、按键气泡、渐变强度、七款渐变的深浅色和无模糊回退。另检查浅色键盘的渐变浓度，浅色功能键随底板着色、透明度与底板一致、深浅页面上都比底板深一档、白底上的样子与不透明键面相同、深色页面上字仍可读，工具栏按钮和深色键盘不随渐变改变，以及自定义渐变的两个色相在键盘和气泡上的落点。自定义渐变的取色与 `GlassStyleTest.java` 中的色表核对，`GlassStatus` 的键盘比例范围、渐变的编号和名称与着色器和色表核对。无需手机或个人截图。
 - 在真机上分别打开桌面搜索和设置搜索，检查大圆角与键面。在空白测试框输入拼音，检查左侧首字母、候选、数字面板和禁用模块后的恢复效果。分别在深浅色键盘上短按、长按 Q、F、P 并左右滑选，检查气泡边缘、选中底色和字母笔画。无需提交查询。
 
 ## 代码结构
@@ -46,9 +46,13 @@ py -3.10 -m venv .venv
 | `Backdrop.java` | 有限区域的背景模糊与失败回退 |
 | `SettingsActivity.java`、`KeyboardPreview.java` | LSPosed 设置入口、手绘样例、实时预览和恢复默认 |
 | `GlassStyle.java`、`StyleProvider.java`、`StyleReader.java` | 十项外观参数、定向只读授权、输入法异步读取 |
-| `GlassStatus.java` | 键盘向设置页上报的四个数字，以及键位比例是否匹配的判断 |
+| `GlassStatus.java` | 键盘向设置页上报的四个数字，以及键位比例是否匹配、玻璃是套用了、没有套用还是启用失败的判断 |
 
-预设 1 延续旧版「雾光」预览。其余配色参考观默的[柔雾渐变](https://x.com/guanmo_ai/status/2133805710861291976)、[电影胶片渐变](https://x.com/guanmo_ai/status/2132777694077010273)和[呼吸感柔雾渐变](https://x.com/guanmo_ai/status/2135919388473913687)。`GlassMaterial` 在键盘坐标中计算颜色和明暗，只修改玻璃底板。预设编号已持久化，增加新款时应追加，保留已有编号。
+预设 1 延续旧版「雾光」预览。预设 2 至 7 参考观默的[柔雾渐变](https://x.com/guanmo_ai/status/2133805710861291976)、[电影胶片渐变](https://x.com/guanmo_ai/status/2132777694077010273)和[呼吸感柔雾渐变](https://x.com/guanmo_ai/status/2135919388473913687)。编号 8 是「自定义」，四个色标由 `GlassStyle.customStops()` 按两个色相算出，`GradientPalette.COLORS` 里没有对应的一行，画法与预设 6、7 相同。
+
+渐变色场只在底板上计算。深色键帽、深色首选词底块、按键气泡和浅色键盘的功能键都从底板取色，浅色功能键连透明度也跟随底板。调整预设或浅色公式的上下限时，要一并检查功能键上字的对比度。
+
+编号已持久化，包括自定义的 8。增加新款时保留已有编号，从 9 起追加，并同步 `GlassStyle.MAX_GRADIENT`、`GradientPalette.stops()` 的取色下标、设置页 `gradientPanel()` 的色卡排布和 `material_test.py` 中的编号检查。
 
 微信输入法 4.0.2（60201）的按键气泡是输入法窗口根视图下的独立子视图。适配其他版本时需重新核对 `KeyBubbles` 中的两个视图类名和 `HOST_VERSION`。版本号或类名未匹配时保留原有气泡，避免影响其他浮层。
 
@@ -60,7 +64,7 @@ py -3.10 -m venv .venv
 
 **长期公开分发**　按 [LSPosed 收录与发布](PUBLISHING.md) 准备正式包。保留现有正式版签名。两个版本能共存，请先停用旧版本再启用另一个版本，不用卸载微信输入法。
 
-1. 更新清单中的 `versionCode` 和 `versionName`，同步入口日志中的版本、README 和版本记录。
+1. 更新清单中的 `versionCode` 和 `versionName`，同步 `GlassHook.java` 入口日志中的版本、`SettingsActivity.java` 标题旁的版本（只写到次版本，如 2.2）、README 的版本徽章和版本记录，并添加 `distribution/notes/版本码-版本名.md`，缺少它时带标签的正式构建会中断。标题旁的版本或设置页的界面变了，就重新截取 `docs/images/settings.png`。
 2. 已完成 [1Password 正式签名配置](SIGNING.md) 时运行 `.\build.ps1 -Release -OnePassword`，也可加上 `-RunTests` 和 `-Python`。使用本地密钥库时，按下方示例指定仓库外的路径和别名，签名密码由 apksigner 在终端提示输入。
 
 ```powershell

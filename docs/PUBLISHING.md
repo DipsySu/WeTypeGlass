@@ -15,6 +15,8 @@
 
 每次升级都需要增加清单中的版本号，添加对应的 `distribution/notes/版本码-版本名.md`。打包时会核验发布证书指纹、APK 内容、作用域和文件清单。保持正式密钥不变。
 
+公开介绍就是仓库根目录的 README。打包时只把 `src="docs/images/…"` 和 `src="listing/icon.png"` 改成模块仓库里的路径，其余内容原样发布。README 里的图片请沿用这两种 `<img>` 写法，其他链接写完整的 GitHub 地址。写成相对路径的链接和 `![]()` 图片在模块仓库里会失效，其中不以 `./` 开头的，校验脚本拦不下。徽章这类写完整地址的图片不受影响。新增图片时，同步 `scripts/lsp-common.ps1` 和 `scripts/publish-lsp.ps1` 里的文件清单，以及本页提到的图片数和文件数。
+
 ```powershell
 # 从已有的正式 APK 生成本地发布目录
 .\scripts\prepare-lsp.ps1
