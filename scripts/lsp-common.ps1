@@ -24,7 +24,7 @@ function Get-LspInputs($Plan) {
     $tag = $Plan.tag
     # Explicit list only. No wildcards, private documentation or source archives.
     [ordered]@{
-        'repo/README.md' = 'listing/README.md'
+        'repo/README.md' = 'README.md'
         'repo/PRIVACY.md' = 'listing/PRIVACY.md'
         'repo/SUMMARY' = 'listing/SUMMARY'
         'repo/icon.png' = 'listing/icon.png'
@@ -39,5 +39,6 @@ function Get-LspInputs($Plan) {
 }
 
 function Get-PublicReadme([string] $Path) {
-    (Get-Content -LiteralPath $Path -Raw -Encoding utf8).Replace('../docs/images/', './screenshots/')
+    # The source README is the listing. Only its image paths differ there.
+    (Get-Content -LiteralPath $Path -Raw -Encoding utf8).Replace('src="docs/images/', 'src="./screenshots/').Replace('src="listing/icon.png"', 'src="./icon.png"')
 }
