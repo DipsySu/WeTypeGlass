@@ -74,10 +74,18 @@ public final class StudioStateTest {
                         && state.current().accent == 0xff5079e8 && state.current().gravity,
                 "glass reset keeps other controls");
 
+        state.update(state.current().place(.16f,-.09f));
+        GlassStyle source = state.current();
+        state.copyToOther();
+        check(source.equals(state.current()) && source.equals(state.theme.dark)
+                && !state.theme.press && state.light, "exact light copy, keeps mode and press");
         state.apply(pair.withMode(GlassStyle.DARK));
         check(!state.light && state.theme.mode == GlassStyle.DARK, "fixed dark mode");
         state.select(true);
         check(!state.light, "fixed mode blocks profile selection");
+        state.copyToOther();
+        check(state.theme.dark.equals(state.theme.light) && state.theme.mode==GlassStyle.DARK
+                && state.current().gradient==4, "copy dark in fixed mode");
         state.apply(pair.withMode(GlassStyle.LIGHT));
         check(state.light && state.theme.mode == GlassStyle.LIGHT, "fixed light mode");
         state.apply(pair.withMode(GlassStyle.AUTO));

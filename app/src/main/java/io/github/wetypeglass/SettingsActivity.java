@@ -654,6 +654,25 @@ public final class SettingsActivity extends Activity {
 
     private void more() {
         StudioUi.Picker picker = ui.new Picker("更多设置");
+        String destination = state.light ? "深色" : "浅色";
+        String source = state.light ? "浅色" : "深色";
+        TextView copy = ui.action("将"+source+"外观复制到"+destination,15,ui.ink,() -> {
+            picker.dismiss();
+            StudioUi.Picker confirm = ui.new Picker("覆盖"+destination+"外观？");
+            confirm.note("用"+source+"的配色、光影、玻璃和按键设置替换"+destination+"外观。复制后可以撤销。");
+            confirm.primary("确认复制",() -> {
+                confirm.dismiss();
+                state.copyToOther();
+                save();
+                updateProfiles();
+                Toast.makeText(this,"已复制到"+destination,Toast.LENGTH_SHORT).show();
+            });
+            confirm.show();
+        });
+        copy.setGravity(Gravity.CENTER_VERTICAL);
+        ui.glyph(copy,Kind.RIGHT,18,true);
+        picker.body.addView(copy,ui.full(56));
+        ui.divider(picker.body);
         TextView runtime = ui.action("运行状态",15,ui.ink,() -> {
             picker.dismiss();
             showStatus();

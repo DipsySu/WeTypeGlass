@@ -25,6 +25,8 @@ final class StudioState {
         if (theme.mode == GlassStyle.AUTO) this.light = light;
     }
 
+    void copyToOther() { theme = theme.withStyle(!light,current()); }
+
     void update(GlassStyle value) { theme = theme.withStyle(light,value); }
 
     void gradient(int preset, int hue1, int hue2) {
