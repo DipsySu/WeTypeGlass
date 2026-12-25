@@ -319,7 +319,8 @@ final class GlassMaterial {
                 float edge = min(1.25,shine)*(0.42*rim+0.58*band);
                 float fade = 1.0-0.36*max(push,0.0);
                 glass.rgb *= 1.0+min(light,0.0)*edge*0.22;
-                glass.rgb = mix(glass.rgb,float3(1.0),max(light,0.0)*edge*0.51*fade);
+                // The lens is premultiplied. A reflection must respect its opacity.
+                glass.rgb = mix(glass.rgb,float3(glass.a),max(light,0.0)*edge*0.51*fade);
             }
             // As the lens sinks, a slim reflection rolls onto the lower lip.
             // Shade the face before laying the original ink back on top.
