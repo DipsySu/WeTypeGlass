@@ -58,7 +58,7 @@ final class KeyboardPreview extends View {
     KeyboardPreview(Context context) {
         super(context);
         touchSlop = android.view.ViewConfiguration.get(context).getScaledTouchSlop();
-        setContentDescription("键盘效果预览，展开底排");
+        setContentDescription("键盘效果预览，横拖调光，展开底排");
         setClickable(true);
         setFocusable(true);
         setForceDarkAllowed(false);
@@ -189,7 +189,7 @@ final class KeyboardPreview extends View {
     }
 
     private void geometryChanged() {
-        setContentDescription(expanded ? "键盘效果预览，收起底排" : "键盘效果预览，展开底排");
+        setContentDescription(expanded ? "键盘效果预览，横拖调光，收起底排" : "键盘效果预览，横拖调光，展开底排");
         wallpaper.discardDisplayList();
         keyboard.discardDisplayList();
         dirty = true;

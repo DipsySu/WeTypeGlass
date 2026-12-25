@@ -219,7 +219,8 @@ final class StudioUi {
         LinearLayout group = column();
         group.setBackground(shape(soft,16));
         pad(group,3,3,3,3);
-        int columns = largeType || host.getResources().getConfiguration().screenWidthDp < 345
+        int columns = host.getResources().getConfiguration().fontScale > 1.15f
+                || host.getResources().getConfiguration().screenWidthDp < 345
                 ? 3 : labels.length;
         LinearLayout row = null;
         for (int i=0;i<labels.length;i++) {

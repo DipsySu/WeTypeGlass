@@ -70,7 +70,8 @@ public final class SettingsActivity extends Activity {
         }
         dense = config.screenHeightDp < 830;
         narrow = config.screenWidthDp < 355 || config.fontScale > 1.12f;
-        shortWindow = config.screenHeightDp < 580 || config.screenWidthDp > config.screenHeightDp;
+        shortWindow = config.screenHeightDp < 620 || config.screenWidthDp > config.screenHeightDp
+                || (config.fontScale > 1.3f && config.screenHeightDp < 710);
         ui = new StudioUi(this,state.light,dense);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
@@ -156,6 +157,9 @@ public final class SettingsActivity extends Activity {
         header.addView(logo,ui.size(34,34));
         TextView title = ui.bold("雾光",23,ui.ink);
         title.setLetterSpacing(.04f);
+        title.setSingleLine();
+        if (narrow) title.setAutoSizeTextTypeUniformWithConfiguration(16,26,1,
+                android.util.TypedValue.COMPLEX_UNIT_DIP);
         ui.pad(title,7,0,0,0);
         header.addView(title,ui.flex(WRAP_CONTENT));
         undo = ui.iconButton(Kind.UNDO,"撤销",20,() -> recall(true));
@@ -193,7 +197,10 @@ public final class SettingsActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (!focused && preview != null) compare(false);
+        if (!focused && preview != null) {
+            compare(false);
+            preview.discardDraft();
+        }
     }
 
     private void updateTools() {
@@ -224,7 +231,13 @@ public final class SettingsActivity extends Activity {
                 save();
                 StudioTryout.show(this,ui);
             }),ui.size(50,44));
-            tools.addView(new View(this),ui.flex(1));
+            if (!state.current().optics.placed() && !narrow) {
+                TextView hint = ui.text("横拖预览调光",12,ui.muted);
+                hint.setGravity(Gravity.CENTER);
+                tools.addView(hint,ui.flex(44));
+            } else {
+                tools.addView(new View(this),ui.flex(1));
+            }
         }
         if (state.current().optics.placed() && !draft) {
             tools.addView(ui.action("复原",13,ui.muted,() -> placeLight(true)),ui.size(50,44));
@@ -242,7 +255,8 @@ public final class SettingsActivity extends Activity {
         save();
         updateControls();
         updateTools();
-        Toast.makeText(this,reset ? "已复原光影" : "光影已定格，重力流动已关闭",Toast.LENGTH_SHORT).show();
+        String message = reset ? "已复原光影" : style.gravity ? "已定格光影，重力流动已关闭" : "光影已定格";
+        Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
     }
 
     private void updateProfiles() {
@@ -396,6 +410,7 @@ public final class SettingsActivity extends Activity {
     private void slider(Dial kind,String label,int low,int high,int value,String unit) {
         ui.slider(controls,label,low,high,value,unit,
                 kind != Dial.STRENGTH || state.current().gradient!=0,v -> {
+                    preview.discardDraft();
                     state.adjust(kind,v);
                     showPreview(kind==Dial.STRENGTH);
                     preview.removeCallbacks(persist);
@@ -472,6 +487,7 @@ public final class SettingsActivity extends Activity {
         });
         ui.divider(controls);
         new StudioDaylight(controls,ui,previewHour,s.optics.cycle(),value -> {
+            preview.discardDraft();
             GlassStyle now = state.current();
             state.update(now.withOptics(now.optics.withCycle(value)));
             showPreview(false);
