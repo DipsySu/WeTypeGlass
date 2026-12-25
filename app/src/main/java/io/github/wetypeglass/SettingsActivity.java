@@ -229,6 +229,9 @@ public final class SettingsActivity extends Activity {
             tools.addView(compare,ui.size(72,44));
             tools.addView(ui.action("试打",13,ui.ink,() -> {
                 save();
+                // Force-stopping WeType during first setup clears the temporary
+                // grant even if the studio remains in the foreground.
+                if (!StyleProvider.linked(this)) granted = StyleProvider.grant(this);
                 StudioTryout.show(this,ui);
             }),ui.size(50,44));
             if (!state.current().optics.placed() && !narrow) {
