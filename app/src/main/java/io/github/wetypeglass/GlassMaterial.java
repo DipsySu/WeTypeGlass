@@ -310,6 +310,17 @@ final class GlassMaterial {
                     glass.rgb = mix(glass.rgb,plate.rgb*glass.a/max(plate.a,0.1),max(refraction,0.0));
                 }
                 glass.rgb = coated(glass.rgb,glass.a,rim,clamp(0.5+height*0.5,0.0,1.0));
+                if (daylight < 0.5) {
+                    // A bright wallpaper can wash out the white print on ice
+                    // and crystal. Bound the face over white without reading
+                    // the editor. Keep the bevel clear and the alpha independent
+                    // of the moving colour field.
+                    float face = smoothstep(3.5,11.0,depth);
+                    float alpha = max(glass.a,0.94-0.045*min(1.8,transmission));
+                    float peak = max(glass.r,max(glass.g,glass.b));
+                    float scale = min(1.0,(alpha-0.59)/max(peak,0.01));
+                    glass = mix(glass,float4(glass.rgb*scale,alpha),face);
+                }
             }
             // Only the bevel catches side light. The ink is composited afterwards.
             if (depth < 10.0 && shine > 0.0) {

@@ -1166,6 +1166,21 @@ def check_finishes():
         assert len(seen)==6 and len(bubbles)==6
 
 
+def check_dark_coatings():
+    # At maximum transparency a white page must not erase the letters.
+    cap = portrait_fixture()
+    for finish in range(1, 6):
+        for gradient in (0, 4, 7):
+            opts = dict(gradient=gradient, daylight=False, finish=finish, strength=100, pattern=5)
+            a, b = [render(cap, True, 0, 3.5, (9, 200, 130, 366), transparency=80,
+                           tilt=(x, .12), **opts).astype(float) for x in (-.22, .22)]
+            assert np.array_equal(a[:, :, 3], b[:, :, 3]), (finish, "moving opacity")
+            for img in (a, b):
+                for bg in (0, 255):
+                    ratio = contrast(over(img[280, 69], bg), over(img[280, 59], bg))
+                    assert ratio >= 4.5, (finish, gradient, bg, ratio)
+
+
 def check_day_phases():
     # The four snapshots use the same resolved values as DayCycle, including
     # on a busy page whose colour changes between the glyph and its surround.
@@ -1286,6 +1301,7 @@ if __name__ == "__main__":
     check_bubble_tilt()
     check_side_light()
     check_day_phases()
+    check_dark_coatings()
     check_field_shapes()
     check_finishes()
     print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass press feedback, light direction, four day phases, shapes and finishes")
