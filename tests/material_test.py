@@ -166,7 +166,7 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("finish", float(finish))
     builder.setUniform("warmth",float(warmth))
     builder.setUniform("tilt", list(tilt))
-    direction = np.array(tilt) / [.22, .18] if gradient and strength else np.zeros(2)
+    direction = np.array(tilt) / [.22, .18]
     builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))
     for index, colour in enumerate(gradient_stops(gradient, hues)):
         builder.setUniform("tint" + str(index),
@@ -691,7 +691,7 @@ def check_light_gradients():
 
 
 def check_gravity_tilt():
-    # The sensor moves only the colour field. It must leave alpha, host ink and
+    # The sensor moves the colour field and projected light. It must leave alpha, host ink and
     # the key deformation paths alone, while clearly moving a live gradient.
     pixels = portrait_fixture()
     line = dict(blur=True, inset=0, density=3.5, clip=(0, 744, 1272, 745), strength=100)
@@ -1018,7 +1018,7 @@ def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
     builder.setUniform("finish", float(finish))
     builder.setUniform("warmth",float(warmth))
     builder.setUniform("tilt", list(tilt))
-    direction = np.array(tilt) / [.22, .18] if gradient and strength else np.zeros(2)
+    direction = np.array(tilt) / [.22, .18]
     builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))
     for index, colour in enumerate(gradient_stops(gradient, hues)):
         builder.setUniform("tint" + str(index),
@@ -1166,6 +1166,32 @@ def check_finishes():
         assert len(seen)==6 and len(bubbles)==6
 
 
+def check_day_phases():
+    # The four snapshots use the same resolved values as DayCycle, including
+    # on a busy page whose colour changes between the glyph and its surround.
+    phases = [(-.055, -.032, .82, .70, .04), (.018, -.018, 1.10, 1.10, 0.),
+              (.075, .046, .84, .60, .06), (-.032, .058, .65, .45, -.04)]
+    pages = [(0, 0), (255, 255), (np.array([22, 83, 199]), np.array([238, 145, 46])),
+             (np.array([238, 145, 46]), np.array([22, 83, 199]))]
+    sample = portrait_fixture()
+    popup = bubble_fixture(210, (251, 251, 251))
+    popup[65:150, 100:110, :3] = 25
+    for day in (True, False):
+        plates, bubbles = set(), set()
+        for x, y, tint, shine, warmth in phases:
+            opts = dict(daylight=day, gradient=7 if day else 4, strength=75*tint,
+                        tilt=(x, y), warmth=warmth)
+            key = render(sample, True, 0, 3.5, (10, 200, 127, 358), shine=50*shine, **opts).astype(float)
+            pop = render_bubble(popup, shine=shine, **opts).astype(float)
+            plates.add(key[280, 19:60].tobytes())
+            bubbles.add(pop[105, 8:72].tobytes())
+            for ink, face in ((key[280, 69], key[280, 59]), (pop[105, 105], pop[105, 75])):
+                for first, second in pages:
+                    ratio = contrast(over(ink, first), over(face, second))
+                    assert ratio > 3, (day, x, y, ratio)
+        assert len(plates) == len(bubbles) == 4, (day, "collapsed day phase")
+
+
 def check_field_shapes():
     plate = portrait_fixture()
     bubble = bubble_fixture(210,(251,251,251))
@@ -1189,7 +1215,7 @@ def check_side_light():
         popup = bubble_fixture(210, (251, 251, 251))
         popup[60:150,100:110,:3] = 25
         def exposure(x):
-            options = dict(daylight=day, gradient=7, strength=1, tilt=(x,0.))
+            options = dict(daylight=day, gradient=0, tilt=(x,0.))
             return (render(cap, True, 0, 3.5, (9,200,130,366), **options),
                     render_bubble(popup, **options))
         left, bubble_l = exposure(-.22)
@@ -1225,13 +1251,12 @@ def check_bubble_tilt():
         assert abs(first[100, 60, :3].astype(int) - second[100, 60, :3].astype(int)).max() > 6, \
             f"{label}: custom popup tilt directions collapsed"
 
-        neutral = render_bubble(sample, daylight=daylight)
-        assert np.array_equal(neutral, render_bubble(sample, daylight=daylight, gradient=0,
-                                                      tilt=(0.18, -0.13))), \
-            f"{label}: original popup changed with tilt"
+        # An explicitly placed side light also works on the original palette.
+        # Zero-strength palettes share its lighting, without contributing pigment.
+        neutral = render_bubble(sample, daylight=daylight, tilt=(0.18, -0.13))
         assert np.array_equal(neutral, render_bubble(sample, daylight=daylight, gradient=7,
                                                       strength=0, tilt=(0.18, -0.13))), \
-            f"{label}: zero-strength popup changed with tilt"
+            f"{label}: zero-strength popup added pigment"
 
 
 if __name__ == "__main__":
@@ -1260,6 +1285,7 @@ if __name__ == "__main__":
     check_key_bubbles()
     check_bubble_tilt()
     check_side_light()
+    check_day_phases()
     check_field_shapes()
     check_finishes()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles and glass press feedback")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass press feedback, light direction, four day phases, shapes and finishes")
