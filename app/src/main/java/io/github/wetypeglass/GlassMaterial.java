@@ -252,34 +252,42 @@ final class GlassMaterial {
             return float4(1132.5,837.0,123.5,74.0);
         }
 
-        // Signed distance to a rounded glass cap. A 3 px directional bevel
-        // and a much wider, dimmer lower reflection share this one contour.
-        // Normalise antialiasing in physical pixels, not design units.
-        float4 lens(float2 d, float2 halfSize, float radius, float s,
-                    float3 c, float3 paint, bool tool, float4 plate, float push) {
-            halfSize -= float2(7.0,7.0)*push;
-            d.y -= 7.0*push;
+        // Outward normal and signed depth in design pixels. The bevel,
+        // refraction and contact shadow all follow the same pressed outline.
+        float3 contour(float2 d, float2 halfSize, float radius) {
             float2 a = abs(d)-halfSize+radius;
             float2 arc = max(a,float2(0.0));
             float len = length(arc);
-            float depth = radius-len-min(max(a.x,a.y),0.0);
-            if (daylight > 0.5 && depth < 1.0) {
-                // A short contact shadow stays inside the adjacent half-gap.
-                float falloff = smoothstep(-8.0,0.5,depth);
-                float shadow = falloff*(0.012+0.021*smoothstep(-0.65,0.85,d.y/halfSize.y))
-                             * (0.55 + 0.45*shine);
-                plate = mix(plate,float4(0.14,0.17,0.21,1.0),shadow);
+            return float3(sign(d)*arc/max(len,0.01),radius-len-min(max(a.x,a.y),0.0));
+        }
+
+        float4 lens(float2 d, float2 halfSize, float radius, float s,
+                    float3 c, float3 paint, bool tool, float4 plate, float push, float3 edge) {
+            float depth = edge.z;
+            float2 n = edge.xy;
+            if (depth < 0.85/s) {
+                // Tight occlusion at contact, softer falloff below the cap.
+                // Stay within the half-gap even with the keys fully raised.
+                float down = max(0.0,n.y);
+                float lift = 1.0-0.60*max(push,0.0);
+                float contact = smoothstep(-4.5,0.5,depth);
+                float soft = smoothstep(-lift*(8.0+5.0*down),0.5,depth);
+                float shadow = (0.040*contact+0.067*soft)*(0.38+0.62*down)*lift;
+                // The top of a toolbar button can touch the sheet corner.
+                if (tool) shadow *= down;
+                plate = mix(plate,float4(0.038,0.046,0.062,1.0),shadow*mix(1.85,1.0,daylight));
             }
             if (depth*s < -0.85) return plate;
             float shape = smoothstep(-0.82,0.82,depth*s);
-            float normalY = arc.y/max(len,0.01);
-            float height = d.y/halfSize.y;
+            float2 pos = d/halfSize;
+            float height = pos.y;
             float lower = smoothstep(0.52,1.0,height);
-            float rim = 1.0-smoothstep(1.55,3.55,depth);
+            float rim = 1.0-smoothstep(1.25,3.25,depth);
             float shoulder = 1.0-smoothstep(0.0,14.0,depth);
-            float bevel = 0.018*lower + shoulder*(0.009+0.019*lower)
-                        + rim*(0.020 + normalY*normalY*(0.045+0.012*lower));
-            float reflectance = 0.142 + 0.006*(1.0-height*height) + shine*bevel;
+            float window = windowLight(n,pos);
+            float sky = smoothstep(0.18,1.0,dot(pos,float2(-0.28,-0.72)));
+            float reflectance = 0.142 + 0.006*(1.0-height*height)
+                              + shine*(0.012*lower + 0.024*shoulder*window + 0.025*sky);
             float4 glass = mix(plate,float4(1.0),reflectance);
             float paper = luma(paint);
             float boost = 0.0;
@@ -291,7 +299,7 @@ final class GlassMaterial {
                 // Over a gradient the fixed pearl reads as a grey patch.
                 bool follows = !white && gradient > 0.5;
                 if (follows) surface.rgb = tinted(surface.rgb,plate,strength);
-                glass = mix(plate,surface,white ? 0.885 : 0.805);
+                glass = mix(plate,surface,white ? 0.725+0.085*sky : 0.805);
                 // White key faces have little headroom. Add contrast just
                 // inside the bevel for reflections above the default level.
                 float shade = 0.052*max(shine-1.0,0.0)*shoulder*(1.0-rim);
@@ -300,16 +308,16 @@ final class GlassMaterial {
                     glass = seeThrough(glass,plate,1.0);
                     boost = modifierInk();
                 }
-                glass = mix(glass,float4(1.0),shine*(0.103*rim+0.025*shoulder));
             }
+            // The curved shoulder transmits more of the sheet than the face.
+            // Keep the centre and the printed legends out of this band.
+            float band = shoulder*(1.0-rim);
+            float clear = finish > 1.5 && finish < 3.5 ? mix(0.32,0.46,daylight)
+                                                        : mix(0.15,0.32,daylight);
+            glass.rgb = mix(glass.rgb,plate.rgb*glass.a/max(plate.a,0.1),band*clear);
+            float reflection = rim*(0.065+0.935*window);
             if (finish > 0.5) {
-                // The inner shoulder refracts the plate colour, without
-                // sampling or displacing the glyph or the editor background.
-                if (finish > 1.5 && finish < 3.5) {
-                    float refraction = (shoulder-rim)*mix(0.22,0.37,daylight);
-                    glass.rgb = mix(glass.rgb,plate.rgb*glass.a/max(plate.a,0.1),max(refraction,0.0));
-                }
-                glass.rgb = coated(glass.rgb,glass.a,rim,clamp(0.5+height*0.5,0.0,1.0));
+                glass.rgb = coated(glass.rgb,glass.a,reflection,clamp(0.5+height*0.5,0.0,1.0));
                 if (daylight < 0.5) {
                     // A bright wallpaper can wash out the white print on ice
                     // and crystal. Bound the face over white without reading
@@ -322,16 +330,19 @@ final class GlassMaterial {
                     glass = mix(glass,float4(glass.rgb*scale,alpha),face);
                 }
             }
-            // Only the bevel catches side light. The ink is composited afterwards.
+            // Narrow highlights sit above a softer band of side light.
+            // Respect premultiplied alpha, even at maximum gloss.
             if (depth < 10.0 && shine > 0.0) {
-                float2 n = sign(d)*arc/max(len,0.01);
                 float light = dot(n,incident);
-                float band = 1.0-smoothstep(1.0,10.0,depth);
-                float edge = min(1.25,shine)*(0.42*rim+0.58*band);
+                float side = min(1.25,shine)*(0.62*rim+0.38*(1.0-smoothstep(1.0,10.0,depth)));
                 float fade = 1.0-0.36*max(push,0.0);
-                glass.rgb *= 1.0+min(light,0.0)*edge*0.22;
-                // The lens is premultiplied. A reflection must respect its opacity.
-                glass.rgb = mix(glass.rgb,float3(glass.a),max(light,0.0)*edge*0.51*fade);
+                float glint = shine*reflection*mix(0.31,0.77,daylight);
+                // A faint return on the shadow side gives pale glass a clear lip.
+                float returnLight = smoothstep(0.0,1.0,dot(n,float2(0.36,0.93)));
+                glass.rgb *= 1.0-daylight*shine*band*returnLight*0.035;
+                glint += max(light,0.0)*side*0.42;
+                glass.rgb *= 1.0+min(light,0.0)*side*0.20;
+                glass.rgb = mix(glass.rgb,float3(glass.a),min(1.0,glint*fade));
             }
             // As the lens sinks, a slim reflection rolls onto the lower lip.
             // Shade the face before laying the original ink back on top.
@@ -342,6 +353,8 @@ final class GlassMaterial {
                 glass.rgb *= 1.0-max(push,0.0)*mix(0.32,0.175,daylight);
                 glass = mix(glass,float4(1.0),min(0.85,abs(push)*gleam*shine));
             }
+            // The antialias fringe can overlap the host's baked shadow.
+            if (!tool && depth < 0.0) c = paint;
             // A tighter radius reveals the host key's old corner. It holds
             // gutter/shadow paint, not ink, so extend the key surface there.
             if (!tool && radius < 20.0 && min(halfSize.x-abs(d.x),halfSize.y-abs(d.y)) < 10.0
@@ -466,34 +479,26 @@ final class GlassMaterial {
             sheet = mix(sheet,pearl,day);
             float alpha = 1.0 - mix(0.435,0.26,day)*frost*transmission;
             float ring = smoothstep(-4.0*scale,-1.0*scale,dist);
-            float4 plate = float4(sheet*alpha,alpha);
-            if (gradient > 0.5 && strength > 0.0) {
-                // Blend the tint below the lenses. Keep some of the actual app
-                // visible at full strength and preserve an opaque fallback.
-                float opacity = mix(alpha,1.0,0.70);
-                plate = mix(plate,float4(backdropTint(uv)*opacity,opacity),strength);
-                // Only the clearest parts need help separating the key from
-                // the sheet. Adding equal RGB and alpha leaves white unchanged.
-                plate += float4(day*smoothstep(0.0,0.10,strength)*max(MIN_SHEET-luma(plate.rgb),0.0));
-            }
-            plate = mix(plate,float4(1.0),0.085*ring*shine);
+            float4 box = float4(0.0);
+            float3 paint = float3(0.0);
+            float push = 0.0;
+            bool hasLens = false;
             if (panel > 0.5 && u.y >= 196.0) {
-                float4 box = keyBox(u,panel);
+                box = keyBox(u,panel);
                 float sampleY = box.y-box.w+14.0;
-                float3 paint = swatch(box.x,sampleY,scale);
+                paint = swatch(box.x,sampleY,scale);
                 // Check both gutters of this specific cap before using it.
                 // A different bottom row, popup or pressed skin falls back.
                 bool plain = letterPaint(paint.r) || modifierPaint(paint.r)
                           || greenLevel(paint) > 0.25;
                 if (plain && gap(swatch(box.x-box.z-9.0,box.y,scale))
                           && gap(swatch(box.x+box.z+9.0,box.y,scale))) {
-                    float push = 0.0;
+                    hasLens = true;
                     if (press.z != 0.0 && panel == 1.0 && letterPaint(paint.r)
                             && all(lessThan(abs(press.xy-box.xy),box.zw))) {
                         push = press.z;
                         c = float3(content.eval(p-float2(0.0,floor(7.0*scale*push+0.5))).rgb);
                     }
-                    return half4(lens(u-box.xy,box.zw,keyRadius,scale,c,paint,false,plate,push)*cover);
                 }
             }
             if (toolbar) {
@@ -512,11 +517,37 @@ final class GlassMaterial {
                     found = first > 0.0 && abs(inside-x) < 49.0
                             && (between > 1074.0 || gap(swatch(between,101.0,scale)));
                 }
-                float3 paint = swatch(probe.x,probe.y,scale);
-                if (found && toolPaint(paint.r))
-                    return half4(lens(u-float2(x,101.0),float2(52.0),52.0,
-                                      scale,c,paint,true,plate,0.0)*cover);
+                paint = swatch(probe.x,probe.y,scale);
+                box = float4(x,101.0,52.0,52.0);
+                hasLens = found && toolPaint(paint.r);
             }
+
+            float3 profile = float3(0.0);
+            float capRadius = toolbar ? 52.0 : keyRadius;
+            if (hasLens) {
+                box.zw -= float2(7.0*push);
+                box.y += 7.0*push;
+                capRadius = min(capRadius,min(box.z,box.w));
+                profile = contour(u-box.xy,box.zw,capRadius);
+            }
+            float4 plate = float4(sheet*alpha,alpha);
+            if (gradient > 0.5 && strength > 0.0) {
+                float2 fieldUV = uv;
+                if (hasLens && profile.z > 0.0 && profile.z < 15.0) {
+                    float curve = smoothstep(0.0,2.8,profile.z)*(1.0-smoothstep(2.8,15.0,profile.z));
+                    fieldUV = bentUV(uv,profile.xy,curve*(1.0-0.35*push),size/scale);
+                }
+                // Blend the tint below the lenses. Keep some of the actual app
+                // visible at full strength and preserve an opaque fallback.
+                float opacity = mix(alpha,1.0,0.70);
+                plate = mix(plate,float4(backdropTint(fieldUV)*opacity,opacity),strength);
+                // Only the clearest parts need help separating the key from
+                // the sheet. Adding equal RGB and alpha leaves white unchanged.
+                plate += float4(day*smoothstep(0.0,0.10,strength)*max(MIN_SHEET-luma(plate.rgb),0.0));
+            }
+            plate = mix(plate,float4(1.0),0.085*ring*shine);
+            if (hasLens)
+                return half4(lens(u-box.xy,box.zw,capRadius,scale,c,paint,toolbar,plate,push,profile)*cover);
 
             // General path for the suggestion strip and unrecognised panels.
             float neutral = neutralInk(c);

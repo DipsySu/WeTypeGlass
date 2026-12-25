@@ -121,6 +121,9 @@ final class KeyBubbleMaterial {
             float bottom = 1.0 - coverage(p+stepPx.yx);
             float shoulder = (1.0-top)*(1.0-coverage(p-3.0*stepPx.yx));
             float t = clamp(p.y/size.y,0.0,1.0);
+            float2 n = float2(left-right,bottom-top);
+            n /= max(1.0,length(n));
+            float rimLight = windowLight(n,p/size*2.0-1.0);
             float3 dark = mix(float3(0.305,0.316,0.338),float3(0.205,0.212,0.226),t);
             float3 pearl = mix(float3(0.997,0.999,1.0),float3(0.900,0.924,0.955),t);
             float3 face = mix(dark,pearl,daylight);
@@ -128,16 +131,18 @@ final class KeyBubbleMaterial {
                 // Neutral grey looks hard on a tinted sheet. Continue the colour
                 // under the bubble, lifted to the brightness of a keycap.
                 float2 uv = clamp((sheet.xy+p)/sheet.zw,0.0,1.0);
+                uv = bentUV(uv,n,0.75-0.25*push,sheet.zw/scale);
                 float3 glass = mix(backdropTint(uv),float3(1.0),mix(0.20,0.74,daylight));
                 glass *= mix(1.0,mix(0.74,0.93,daylight),t);
                 face = mix(face,glass,strength);
             }
-            face = coated(face,1.0,max(side,max(top,bottom)),t);
-            float glint = shine*(0.24*top + 0.105*side + 0.06*bottom);
-            float edgeLight = clamp(dot(incident,float2(left-right,bottom-top)),-1.0,1.0);
+            float reflection = 0.065*max(side,max(top,bottom))+0.935*rimLight;
+            face = coated(face,1.0,reflection,t);
+            float glint = shine*0.38*reflection;
+            float edgeLight = dot(incident,n);
             float edgePower = min(1.25,shine);
             face *= 1.0+min(edgeLight,0.0)*edgePower*0.22;
-            glint += max(edgeLight,0.0)*edgePower*(0.48+0.12*push);
+            glint += max(edgeLight,0.0)*edgePower*(0.42+0.10*push);
             if (push > 0.0) {
                 float stem = smoothstep(0.45,0.80,t);
                 float lip = 1.0-coverage(p+stepPx.yx*3.0);
@@ -147,7 +152,7 @@ final class KeyBubbleMaterial {
                 glint += push*shine*(0.20*stem*lip+0.20*arc*rim+0.15*bottom+0.10*top);
             }
             face = mix(face,float3(1.0),clamp(glint,0.0,1.0));
-            face *= 1.0 - daylight*shine*(0.033*shoulder + 0.055*side + 0.086*bottom);
+            face *= 1.0 - daylight*shine*(0.039*shoulder + (0.055*side + 0.086*bottom)*(1.0-rimLight));
             // The keyboard immediately behind the bubble still has labels.
             // Keep transmission low enough that they never compete with the preview.
             float opacity = 1.0 - min(0.020,0.010*transmission);

@@ -448,9 +448,12 @@ def check_style_controls():
 def check_portrait_cap():
     pixels = portrait_fixture()
     gap = pixels[0, 0]
-    out = render(pixels, True, 0, density=3.5, clip=(136, 364))
-    plate = out[360, 60]
-    assert np.allclose(out[355:357, 40:100], plate, atol=2), "host shadow leaked"
+    out = render(pixels, True, 0, density=3.5, clip=(136, 371))
+    plate = out[369, 60]
+    clean = pixels.copy()
+    clean[354:357, 19:120] = gap
+    plain = render(clean, True, 0, density=3.5, clip=(136, 371))
+    assert np.array_equal(out, plain), "host shadow leaked"
     corner = out[212, 16:44, 0].astype(int)
     assert corner[0] == plate[0] and corner.max() > int(plate[0]) + 40, "square corner"
     assert np.any((corner > int(plate[0]) + 8) & (corner < corner.max() - 25)), "aliased arc"
@@ -1222,6 +1225,46 @@ def check_field_shapes():
             assert len(seen)==6 and len(popups)==6, (day,palette,"shape coupling")
 
 
+def check_glass_depth():
+    cap = portrait_fixture()
+    popup = bubble_fixture(192, (255, 255, 255))
+    for day in (False, True):
+        def sample(push):
+            return render(cap, True, 0, 3.5, (0, 196, 136, 371), daylight=day,
+                          press=(69., 280., push)).astype(int)
+
+        idle, down = sample(0.), sample(1.)
+        # The lower edge stays put during the press. Its shadow should get
+        # shorter, fade smoothly and end well before the next row.
+        for frame in (idle, down):
+            values = [luma(over(frame[y, 60], 124)) for y in (355, 357, 359, 362, 365, 370)]
+            assert min(np.diff(values)) >= -1, (day, "shadow banding", values)
+            assert np.array_equal(frame[367, 60], frame[370, 60]), "shadow crossed gap"
+        assert idle[355, 60, 3] > down[355, 60, 3] > idle[370, 60, 3]
+        assert np.array_equal(down[360, 60], idle[370, 60]), "shadow did not contract"
+        if day:
+            assert idle[207, 45, 0] > idle[210, 45, 0] + 6, "washed out bevel"
+        else:
+            assert idle[207, 45, 0] > idle[207, 89, 0] + 12, "uniform top rim"
+            assert idle[352, 89, 0] > idle[352, 45, 0] + 8, "missing lower reflection"
+            bubble = render_bubble(popup, daylight=False)
+            assert luma(bubble[9, 32]) > luma(bubble[9, 159]) + 20, "uniform popup rim"
+
+    # The right edge of T sits just beyond the warm beam. Inward bending
+    # brings that colour back into the shoulder without moving the ink.
+    cap[203:354, 521:627, :3] = 251
+    cap[248:309, 570:578, :3] = 25
+    for day in (False, True):
+        def beam(strength):
+            return render(cap, True, 0, 3.5, (500, 196, 645, 370), daylight=day,
+                          gradient=4, pattern=5, strength=strength).astype(int)
+
+        plain, lit = beam(0), beam(100)
+        assert np.array_equal(plain[248:309, 570:578], lit[248:309, 570:578]), "tinted ink"
+        red = lit[239, :, 0] - lit[239, :, 2]
+        assert red[623] - red[610] >= (14 if day else 8), (day, "missing refraction")
+
+
 def check_side_light():
     # A moving light must reverse the contrast of the opposing rims on
     # both surfaces, without changing the glyph or the silhouette.
@@ -1299,9 +1342,10 @@ if __name__ == "__main__":
     check_press()
     check_key_bubbles()
     check_bubble_tilt()
+    check_glass_depth()
     check_side_light()
     check_day_phases()
     check_dark_coatings()
     check_field_shapes()
     check_finishes()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass press feedback, light direction, four day phases, shapes and finishes")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, light direction, four day phases, shapes and finishes")

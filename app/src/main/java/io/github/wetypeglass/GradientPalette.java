@@ -68,6 +68,22 @@ final class GradientPalette {
             uniform float3 tint2;
             uniform float3 tint3;
 
+            // Bend only the synthetic colour field. span is the sheet size
+            // in design pixels, shared by the caps and the separate popup.
+            float2 bentUV(float2 uv, float2 normal, float curve, float2 span) {
+                float path = finish > 1.5 && finish < 3.5 ? 56.0 : 40.0;
+                return clamp(uv - normal*(path*curve)/span,0.0,1.0);
+            }
+
+            // A broad window above the left corner and a smaller return
+            // below the right. Vary along straight edges as well as arcs.
+            float windowLight(float2 normal, float2 pos) {
+                float along = normal.y*pos.x + normal.x*pos.y;
+                float sweep = smoothstep(-0.84,0.96,along);
+                float facing = dot(normal,float2(-0.51,-0.86));
+                return (0.18+0.82*sweep)*(max(facing,0.0)+0.64*max(-facing,0.0));
+            }
+
             // Apply the coating to glass only, before the original type and
             // selection are composited. No extra sampling of host content.
             float3 coated(float3 face, float alpha, float rim, float vertical) {
