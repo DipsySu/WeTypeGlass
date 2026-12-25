@@ -38,7 +38,7 @@ public final class GlassHook implements IXposedHookLoadPackage {
         listen("hideWindow");
         listen("onDestroy");
         if (Build.VERSION.SDK_INT >= 34) listenForAppearance();
-        Log.i(TAG, "2.1.0 IME display hooks registered");
+        Log.i(TAG, "2.2.0 IME display hooks registered");
     }
 
     private void listenForAppearance() {
