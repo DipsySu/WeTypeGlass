@@ -6,7 +6,7 @@
 
 **给微信输入法的默认皮肤换上磨砂玻璃键帽**
 
-![版本 2.2.0](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.2.0-4F8EF7) ![Android 13+](https://img.shields.io/badge/Android-13%2B-3DDC84?logo=android&logoColor=white) ![LSPosed 模块](https://img.shields.io/badge/LSPosed-%E6%A8%A1%E5%9D%97-4F8EF7) ![作用域仅微信输入法](https://img.shields.io/badge/%E4%BD%9C%E7%94%A8%E5%9F%9F-%E4%BB%85%E5%BE%AE%E4%BF%A1%E8%BE%93%E5%85%A5%E6%B3%95-07C160)
+![版本 2.2.1](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.2.1-4F8EF7) ![Android 13+](https://img.shields.io/badge/Android-13%2B-3DDC84?logo=android&logoColor=white) ![LSPosed 模块](https://img.shields.io/badge/LSPosed-%E6%A8%A1%E5%9D%97-4F8EF7) ![作用域仅微信输入法](https://img.shields.io/badge/%E4%BD%9C%E7%94%A8%E5%9F%9F-%E4%BB%85%E5%BE%AE%E4%BF%A1%E8%BE%93%E5%85%A5%E6%B3%95-07C160)
 
 </div>
 
