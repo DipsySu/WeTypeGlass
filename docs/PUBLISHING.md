@@ -5,7 +5,7 @@
 ## 首次提交前
 
 1. 通过[构建测试](BUILDING.md)和[正式签名配置](SIGNING.md)。正式 APK 应显示「微信键盘·雾光」，推荐作用域仅有微信输入法。开发版使用独立的应用 ID 和设置空间。
-2. 复核[介绍](../listing/README.md)、[摘要](../listing/SUMMARY)、[隐私声明](../listing/PRIVACY.md)和三张截图，避免包含真实聊天、剪贴板、账号或私人候选词。
+2. 复核[介绍](../listing/README.md)、[摘要](../listing/SUMMARY)、[隐私声明](../listing/PRIVACY.md)和四张图片，避免包含真实聊天、剪贴板、账号或私人候选词。
 3. 根据 [官方申请说明](https://github.com/Xposed-Modules-Repo/submission#readme)，在 [官方表单](https://modules.lsposed.org/submission/) 提交[申请草稿](../distribution/submission.md)。申请会生成公开 Issue。
 4. 接受维护邀请后，在模块仓库的 GitHub 首页编辑 About。LSPosed 会把 Description 显示为模块名，发布前请确认该字段已保存且非空。
 
@@ -31,7 +31,7 @@
 
 | 本地位置 | 处理方式 |
 | --- | --- |
-| `dist/lsposed/repo/` | 七个公开文件，包括介绍、隐私说明、摘要、图标和三张截图 |
+| `dist/lsposed/repo/` | 八个公开文件，包括介绍、隐私说明、摘要、图标、三张截图和配色海报 |
 | `dist/lsposed/release/` | APK 及其 SHA-256 校验文件作为 Release 附件，`notes.md` 作为发布正文 |
 | `dist/lsposed/metadata.json` | 本地校验依据，不上传 |
 | `dist/release/` | 构建产物。请勿将整个目录上传，可能含源码压缩包 |

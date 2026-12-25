@@ -18,7 +18,8 @@ if ($meta.repository -cne $repo -or $meta.tag -cne $tag -or
         $tag -cnotmatch '^[1-9][0-9]*-[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$' -or
         $meta.apk -cne "WeTypeGlass-$($meta.versionName).apk") { throw 'Unexpected release target.' }
 $listing = @('README.md', 'PRIVACY.md', 'SUMMARY', 'icon.png',
-    'screenshots/settings.png', 'screenshots/light-green.png', 'screenshots/dark-orange.png')
+    'screenshots/settings.png', 'screenshots/light-green.png', 'screenshots/dark-orange.png',
+    'screenshots/palette.jpg')
 $apk = "$stage/release/$($meta.apk)"
 $notes = "$stage/release/notes.md"
 Write-Host "Repository  $repo"

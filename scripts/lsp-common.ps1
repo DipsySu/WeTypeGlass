@@ -31,6 +31,7 @@ function Get-LspInputs($Plan) {
         'repo/screenshots/settings.png' = 'docs/images/settings.png'
         'repo/screenshots/light-green.png' = 'docs/images/light-green.png'
         'repo/screenshots/dark-orange.png' = 'docs/images/dark-orange.png'
+        'repo/screenshots/palette.jpg' = 'docs/images/palette.jpg'
         'release/notes.md' = "distribution/notes/$tag.md"
         "release/$apk" = "dist/release/$apk"
         "release/$apk.sha256" = "dist/release/$apk.sha256"
