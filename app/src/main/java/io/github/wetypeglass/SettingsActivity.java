@@ -40,6 +40,8 @@ public final class SettingsActivity extends Activity {
 
     private StudioState state;
     private ThemeSettings persisted;
+    private StudioHistory history;
+    private TextView undo, redo;
     private StudioUi ui;
     private KeyboardPreview preview;
     private LinearLayout stage, header, profiles, tools, desk, nav, controls;
@@ -47,13 +49,16 @@ public final class SettingsActivity extends Activity {
     private TextView gravityHint;
     private boolean dense, narrow, shortWindow, granted;
     private long installed;
-    private final Runnable persist = this::save;
+    private final Runnable persist = this::writeTheme;
 
     @Override protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         Configuration config = getResources().getConfiguration();
         boolean daylight = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
         persisted = StyleProvider.read(this);
+        Object previous = getLastNonConfigurationInstance();
+        history = previous instanceof StudioHistory h && h.current().equals(persisted)
+                ? h : new StudioHistory(persisted);
         state = new StudioState(persisted,bundle==null ? daylight : bundle.getBoolean("light",daylight));
         if (bundle != null) {
             state.tab = bundle.getInt("tab");
@@ -149,8 +154,13 @@ public final class SettingsActivity extends Activity {
         title.setLetterSpacing(.04f);
         ui.pad(title,7,0,0,0);
         header.addView(title,ui.flex(WRAP_CONTENT));
+        undo = ui.iconButton(Kind.UNDO,"撤销",20,() -> recall(true));
+        redo = ui.iconButton(Kind.REDO,"重做",20,() -> recall(false));
+        header.addView(undo,ui.size(44,44));
+        header.addView(redo,ui.size(44,44));
+        updateHistory();
         Runnable favorites = () -> library().showFavorites();
-        if (ui.largeType) {
+        if (narrow || getResources().getConfiguration().screenWidthDp < 400) {
             header.addView(ui.iconButton(Kind.BOOK,"主题收藏",23,favorites),ui.size(44,44));
         } else {
             TextView library = ui.action("主题收藏",14,ui.ink,favorites);
@@ -300,7 +310,31 @@ public final class SettingsActivity extends Activity {
                     ? "调高渐变强度后生效" : "倾斜手机或横拖上方键盘，放稳即停");
     }
 
+    @Override public Object onRetainNonConfigurationInstance() { return history; }
+
+    private void updateHistory() {
+        undo.setEnabled(history.canUndo());
+        redo.setEnabled(history.canRedo());
+        undo.setAlpha(undo.isEnabled() ? 1f : .30f);
+        redo.setAlpha(redo.isEnabled() ? 1f : .30f);
+    }
+
+    private void recall(boolean back) {
+        int y = scroll.getScrollY();
+        state.apply(back ? history.undo() : history.redo());
+        writeTheme();
+        refreshPage();
+        scroll.post(() -> scroll.scrollTo(0,y));
+    }
+
     private void save() {
+        history.record(state.theme);
+        updateHistory();
+        writeTheme();
+    }
+
+    // Persistence may be debounced during a drag. Only the final value is an edit.
+    private void writeTheme() {
         preview.removeCallbacks(persist);
         if (!persisted.equals(state.theme)) {
             preview.discardDraft();

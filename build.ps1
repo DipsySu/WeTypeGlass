@@ -126,6 +126,7 @@ try {
             "$app\java\io\github\wetypeglass\ThemeSettings.java", "$tests\ThemeSettingsTest.java",
             "$app\java\io\github\wetypeglass\TiltFilter.java", "$tests\TiltFilterTest.java",
             "$app\java\io\github\wetypeglass\StudioState.java", "$tests\StudioStateTest.java",
+            "$app\java\io\github\wetypeglass\StudioHistory.java", "$tests\StudioHistoryTest.java",
             "$app\java\io\github\wetypeglass\GlassStatus.java", "$tests\GlassStatusTest.java")
         Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform",
             'io.github.wetypeglass.EditorToneTest')
@@ -133,6 +134,7 @@ try {
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeSettingsTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.TiltFilterTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioStateTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioHistoryTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStatusTest')
         Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
     }

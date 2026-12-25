@@ -292,13 +292,15 @@ final class StudioUi {
         number.setMinWidth(dp(38));
         row.addView(number,size(WRAP_CONTENT,WRAP_CONTENT));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean tracking;
             @Override public void onProgressChanged(SeekBar v,int progress,boolean fromUser) {
                 if (!fromUser) return;
                 number.setText(progress+unit);
                 update.accept(progress);
+                if (!tracking) commit.run(); // keyboard and accessibility actions
             }
-            @Override public void onStartTrackingTouch(SeekBar v) {}
-            @Override public void onStopTrackingTouch(SeekBar v) { commit.run(); }
+            @Override public void onStartTrackingTouch(SeekBar v) { tracking = true; }
+            @Override public void onStopTrackingTouch(SeekBar v) { tracking = false; commit.run(); }
         });
         box.addView(row,full(WRAP_CONTENT));
         if (largeType) box.addView(bar,full(48));
