@@ -121,10 +121,12 @@ try {
         Invoke-BuildTool "$bin\javac.exe" @('--release', '17', '-proc:none', '-encoding', 'UTF-8',
             '-classpath', $platform, '-d', $testClasses.FullName,
             "$app\java\io\github\wetypeglass\EditorTone.java", "$tests\EditorToneTest.java",
-            "$app\java\io\github\wetypeglass\GlassStyle.java", "$tests\GlassStyleTest.java")
+            "$app\java\io\github\wetypeglass\GlassStyle.java", "$tests\GlassStyleTest.java",
+            "$app\java\io\github\wetypeglass\GlassStatus.java", "$tests\GlassStatusTest.java")
         Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform",
             'io.github.wetypeglass.EditorToneTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStyleTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStatusTest')
         Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
     }
 
@@ -141,7 +143,8 @@ try {
     # Generate both sides of the read-only settings channel from one identity.
     # Fully qualified Java component names and the Xposed entry are shared.
     $manifest.Save("$work\AndroidManifest.xml")
-    "package io.github.wetypeglass; final class ModuleIdentity { static final String AUTHORITY = `"$authority`"; }" |
+    $versionCode = [int] $manifest.manifest.GetAttribute('versionCode', $android)
+    "package io.github.wetypeglass; final class ModuleIdentity { static final String AUTHORITY = `"$authority`"; static final int VERSION_CODE = $versionCode; }" |
         Set-Content -LiteralPath "$work\gen\ModuleIdentity.java" -Encoding utf8
     Invoke-BuildTool "$tools\aapt2.exe" @('compile', '--dir', "$app\res", '-o', "$work\res.zip")
     Invoke-BuildTool "$tools\aapt2.exe" @('link', '-o', "$work\module.apk", '-I', $platform,

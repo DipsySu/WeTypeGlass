@@ -40,6 +40,15 @@ def corner_radius(width, sheet, density):
     return min(dp * density, width * width_fraction, sheet * height_fraction)
 
 
+def check_sheet_range():
+    # The settings page reports a fallback from the same range the shader uses.
+    status = SHADER.with_name("GlassStatus.java").read_text(encoding="utf-8")
+    java = re.search(r"MIN_TALL\s*=\s*([\d.]+)f\s*,\s*MAX_TALL\s*=\s*([\d.]+)f", status)
+    agsl = re.search(r"tall\s*<\s*([\d.]+)\s*\|\|\s*tall\s*>\s*([\d.]+)", SOURCE)
+    assert java and agsl, "Update the fixture for the sheet range"
+    assert tuple(map(float, java.groups())) == tuple(map(float, agsl.groups())), "sheet range drifted"
+
+
 def gradient_colours():
     palette = ROOT / "app/src/main/java/io/github/wetypeglass/GradientPalette.java"
     rows = re.findall(r"\{\s*(0x[0-9a-fA-F]{8})\s*,\s*(0x[0-9a-fA-F]{8})\s*,\s*"
@@ -615,6 +624,7 @@ if __name__ == "__main__":
     check_daylight()
     check_style_controls()
     check_toolbar_scroll()
+    check_sheet_range()
     check_gradients()
     check_key_bubbles()
     print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, gradients, highlights, legend edges, green candidates, artwork, action colour and key bubbles")

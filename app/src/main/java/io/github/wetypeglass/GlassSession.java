@@ -131,6 +131,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             frame.setRenderEffect(effect);
             applied = true;
             bubbles.start(root, frame, inset, daylight, style);
+            styles.report(new GlassStatus(w, sheet, backdrop != null ? GlassStatus.BLURRED
+                    : transmit ? GlassStatus.CLEAR : GlassStatus.SOLID, ModuleIdentity.VERSION_CODE));
             Log.i(GlassHook.TAG, "glass " + w + "x" + sheet + " inset=" + inset
                     + (backdrop != null ? " system blur" : transmit ? " transparent" : " solid"));
         } catch (Throwable e) {

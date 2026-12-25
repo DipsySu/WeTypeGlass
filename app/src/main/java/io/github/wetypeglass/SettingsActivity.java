@@ -2,6 +2,7 @@ package io.github.wetypeglass;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.pm.PackageInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -13,6 +14,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
+import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -42,7 +44,7 @@ public final class SettingsActivity extends Activity {
     private GlassStyle saved;
     private final GradientChoice[] gradients = new GradientChoice[GradientPalette.NAMES.length];
     private int mode, colorIndex, gradient;
-    private TextView colorName, status;
+    private TextView colorName, status, runtime;
     private KeyboardPreview preview;
     private final Runnable persist = this::save;
 
@@ -143,6 +145,14 @@ public final class SettingsActivity extends Activity {
             swatches[i].setOnClickListener(v -> { colorIndex = index; render(); save(); });
             palette.addView(swatches[i],new LinearLayout.LayoutParams(0,FULL,1));
         }
+        LinearLayout report = column();
+        report.setBackground(shape(panel,21));
+        report.setPadding(dp(16),dp(14),dp(16),dp(14));
+        controls.addView(report,spaced(WRAP,12));
+        report.addView(text("运行状态",15,ink),full(WRAP));
+        runtime = text("",13,muted);
+        runtime.setLineSpacing(dp(4),1);
+        report.addView(runtime,spaced(WRAP,8));
         status = text("",12,muted);
         status.setGravity(Gravity.CENTER);
         status.setLineSpacing(dp(2),1);
@@ -154,9 +164,39 @@ public final class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         boolean granted = StyleProvider.grant(this);
+        runtime.setText(runtimeText());
         status.setText(!granted ? "已保存到本机，请确认已安装微信输入法后重新打开此页"
                 : StyleProvider.linked(this) ? "自动保存 · 重新调出微信输入法即可查看效果"
                 : "自动保存 · 微信输入法尚未读取过设置\n请先重载输入法，再回到此页，然后调出键盘");
+    }
+
+    /** What the keyboard last drew, so a fallback is never silent. */
+    private String runtimeText() {
+        StringBuilder out = new StringBuilder();
+        GlassStatus s = StyleProvider.status(this);
+        if (s == null) {
+            out.append("微信输入法还没有上报过。调出一次键盘，再回到此页。");
+        } else {
+            out.append("键盘：").append(s.width).append(" × ").append(s.sheet)
+                    .append(s.fits() ? "，键位比例匹配" : "，键位比例不匹配，键帽沿用原轮廓");
+            out.append("\n背景：").append(s.backdrop == GlassStatus.BLURRED ? "系统模糊"
+                    : s.backdrop == GlassStatus.CLEAR ? "未叠加系统模糊" : "不透明底板，系统未开启跨窗口模糊");
+            if (s.module != ModuleIdentity.VERSION_CODE)
+                out.append("\n模块：输入法里运行的不是当前版本，请重载输入法");
+        }
+        try {
+            PackageInfo host = getPackageManager().getPackageInfo(StyleProvider.TARGET,0);
+            out.append("\n气泡：").append(host.getLongVersionCode() == KeyBubbles.HOST_VERSION
+                    ? "已适配微信输入法 " : "未适配微信输入法 ").append(host.versionName);
+            if (host.getLongVersionCode() != KeyBubbles.HOST_VERSION) out.append("，保留原气泡");
+        } catch (Exception e) {
+            out.append("\n气泡：未找到微信输入法");
+        }
+        long time = StyleProvider.statusTime(this);
+        long now = System.currentTimeMillis();
+        if (s != null && time > 0) out.append("\n上报：").append(now - time < DateUtils.MINUTE_IN_MILLIS ? "刚刚"
+                : DateUtils.getRelativeTimeSpanString(time,now,DateUtils.MINUTE_IN_MILLIS));
+        return out.toString();
     }
 
     private LinearLayout gradientPanel() {

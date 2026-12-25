@@ -17,6 +17,7 @@ public final class StyleProvider extends ContentProvider {
     static final Uri URI = Uri.parse("content://" + ModuleIdentity.AUTHORITY + "/theme");
     static final String TARGET = "com.tencent.wetype";
     private static final String FILE = "theme-v2";
+    private static final String REPORT = "status-v1";
     private static final String[] KEYS = {
             "mode","transparency","blur","roundness","shine","accent","gradient","strength"
     };
@@ -61,10 +62,29 @@ public final class StyleProvider extends ContentProvider {
         context.getContentResolver().notifyChange(URI,null,0);
     }
 
+    /** The keyboard's last report, or null. */
+    static GlassStatus status(Context context) {
+        SharedPreferences p = context.getSharedPreferences(REPORT, Context.MODE_PRIVATE);
+        if (!p.contains("width")) return null;
+        return new GlassStatus(p.getInt("width",0),p.getInt("sheet",0),p.getInt("backdrop",0),p.getInt("module",0));
+    }
+
+    static long statusTime(Context context) {
+        return context.getSharedPreferences(REPORT, Context.MODE_PRIVATE).getLong("time",0);
+    }
+
     @Override public boolean onCreate() { return true; }
 
     @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String order) {
         if (!URI.equals(uri) || !TARGET.equals(getCallingPackage())) throw new SecurityException();
+        if (GlassStatus.SELECTION.equals(selection)) {
+            // The one thing the keyboard may tell the module: four bounded numbers.
+            GlassStatus s = GlassStatus.decode(args);
+            if (s != null) getContext().getSharedPreferences(REPORT, Context.MODE_PRIVATE).edit()
+                    .putInt("width",s.width).putInt("sheet",s.sheet).putInt("backdrop",s.backdrop)
+                    .putInt("module",s.module).putLong("time",System.currentTimeMillis()).apply();
+            return null;
+        }
         GlassStyle s = read(getContext());
         MatrixCursor row = new MatrixCursor(KEYS,1);
         row.addRow(new Object[]{s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,

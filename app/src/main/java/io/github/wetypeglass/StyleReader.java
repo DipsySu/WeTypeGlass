@@ -28,6 +28,8 @@ final class StyleReader {
     };
     private static boolean persisted;
     // Touched on the IO thread only.
+    private static GlassStatus reported;
+    // Touched on the IO thread only.
     private static boolean settled;
     private static GlassStyle cached = GlassStyle.DEFAULT;
     private final Context app;
@@ -95,6 +97,20 @@ final class StyleReader {
             }
         } catch (RuntimeException ignored) { /* before the first settings visit */ }
         return null;
+    }
+
+    /**
+     * Tell the settings page what was drawn. The grant is read-only, so the
+     * numbers ride in the arguments of a query that returns nothing.
+     */
+    void report(GlassStatus status) {
+        if (closed) return;
+        IO.execute(() -> {
+            if (closed || status.equals(reported)) return;
+            try (Cursor none = resolver.query(StyleProvider.URI,null,GlassStatus.SELECTION,status.encode(),null)) {
+                reported = status;
+            } catch (RuntimeException ignored) { /* before the first settings visit */ }
+        });
     }
 
     private void keep(GlassStyle s) {

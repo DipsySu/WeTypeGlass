@@ -26,6 +26,7 @@ py -3.10 -m venv .venv
 
 - `EditorToneTest.java` 使用本机 JVM 测试文字透明度、色差、亮度阈值及回退判断。
 - `GlassStyleTest.java` 验证默认值、越界处理和固定深色模式的透光范围。
+- `GlassStatusTest.java` 验证键盘比例的判断，以及对格式不对或越界的状态上报的处理。
 - `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键、渐变强度、七款渐变的深浅色和无模糊回退。无需手机或个人截图。
 - 在真机上分别打开桌面搜索和设置搜索，检查大圆角与键面。在空白测试框输入拼音，检查左侧首字母、候选、数字面板和禁用模块后的恢复效果。分别在深浅色键盘上短按、长按 Q、F、P 并左右滑选，检查气泡边缘、选中底色和字母笔画。无需提交查询。
 
@@ -45,6 +46,7 @@ py -3.10 -m venv .venv
 | `Backdrop.java` | 有限区域的背景模糊与失败回退 |
 | `SettingsActivity.java`、`KeyboardPreview.java` | LSPosed 设置入口、手绘样例、实时预览和恢复默认 |
 | `GlassStyle.java`、`StyleProvider.java`、`StyleReader.java` | 八项外观参数、定向只读授权、输入法异步读取 |
+| `GlassStatus.java` | 键盘向设置页上报的四个数字，以及键位比例是否匹配的判断 |
 
 预设 1 延续旧版「雾光」预览。其余配色参考观默的[柔雾渐变](https://x.com/guanmo_ai/status/2133805710861291976)、[电影胶片渐变](https://x.com/guanmo_ai/status/2132777694077010273)和[呼吸感柔雾渐变](https://x.com/guanmo_ai/status/2135919388473913687)。`GlassMaterial` 在键盘坐标中计算颜色和明暗，只修改玻璃底板。预设编号已持久化，增加新款时应追加，保留已有编号。
 

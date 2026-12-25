@@ -15,7 +15,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     private static final String SINGLE = "com.tencent.wetype.plugin.hld.floatview.A";
     private static final String SYMBOLS = "com.tencent.wetype.plugin.hld.floatview.D";
     // The names above are obfuscated. In another build they can be any overlay.
-    private static final long HOST_VERSION = 60201;
+    static final long HOST_VERSION = 60201;
     private static Boolean known;
     private final ArrayMap<View, RenderEffect> attached = new ArrayMap<>();
     private final Material single = new Material(), symbols = new Material();
