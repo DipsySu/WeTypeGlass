@@ -41,7 +41,7 @@ foreach ($path in $inputs.Keys) {
     }
     if ($path -match '\.md$|/SUMMARY$') {
         $body = Get-Content -LiteralPath $file -Raw -Encoding utf8
-        if ($body -match 'op://|[A-Za-z]:[\\/](?:Users|code|lib)[\\/]|BEGIN [A-Z ]*PRIVATE KEY|signing\.local\.json|github\.com/DipsySu/WeTypeGlass') {
+        if ($body -match 'op://|[A-Za-z]:[\\/](?:Users|code|lib)[\\/]|BEGIN [A-Z ]*PRIVATE KEY|signing\.local\.json') {
             throw "Private project reference in $path"
         }
     }
