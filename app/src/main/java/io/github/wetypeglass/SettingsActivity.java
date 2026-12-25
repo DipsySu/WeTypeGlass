@@ -29,6 +29,9 @@ import static io.github.wetypeglass.StudioState.MODES;
 
 /** Explicit LSPosed entry. No intent, caller or URI supplies theme values. */
 public final class SettingsActivity extends Activity {
+    private static final GlassStyle.Finish[] FINISHES = GlassStyle.Finish.values();
+    private static final String[] FINISH_NAMES = java.util.Arrays.stream(FINISHES)
+            .map(f -> f.title).toArray(String[]::new);
     private static final String[] SHAPES = {"原样","柔雾","极光","地平线","弥散","光带"};
     private static final String[] TABS = {"渐变","玻璃","按键"};
     private static final String[] BACKGROUNDS = {"自动","纯白","纯黑","壁纸"};
@@ -438,6 +441,12 @@ public final class SettingsActivity extends Activity {
 
     private void glass() {
         GlassStyle s = state.current();
+        ui.choices(controls,"玻璃材质",FINISH_NAMES,s.optics.finish(),id -> {
+            state.update(state.current().finish(FINISHES[id]));
+            save();
+            updateControls();
+        });
+        ui.divider(controls);
         slider(Dial.TRANSPARENCY,"透光度",0,80,s.transparency,"%");
         ui.divider(controls);
         slider(Dial.BLUR,"模糊半径",0,34,s.blur," dp");

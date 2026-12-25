@@ -32,6 +32,7 @@ final class GradientPalette {
     static void bind(RuntimeShader shader, GlassStyle style) {
         shader.setFloatUniform("gradient", (float) style.gradient);
         shader.setFloatUniform("strength", style.strength / 100f);
+        shader.setFloatUniform("finish", (float)style.optics.finish());
         shader.setFloatUniform("pattern", (float)style.optics.shape());
         shader.setFloatUniform("tilt", 0f, 0f);
         int[] stops = stops(style);
@@ -58,12 +59,35 @@ final class GradientPalette {
             uniform float gradient;
             uniform float strength;
             uniform float pattern;
+            uniform float finish;
             uniform float2 tilt;
             uniform float2 incident;
             uniform float3 tint0;
             uniform float3 tint1;
             uniform float3 tint2;
             uniform float3 tint3;
+
+            // Apply the coating to glass only, before the original type and
+            // selection are composited. No extra sampling of host content.
+            float3 coated(float3 face, float alpha, float rim, float vertical) {
+                if (finish < 0.5) return face;
+                float amount = min(1.15,shine);
+                if (finish < 1.5) {
+                    float haze = mix(0.48,0.94,daylight);
+                    return mix(face,float3(haze*alpha),0.17);
+                }
+                if (finish < 2.5) {
+                    return mix(face, float3(alpha),0.32*amount*rim);
+                }
+                if (finish < 3.5) {
+                    return mix(face,float3(0.68,0.93,1.0)*alpha,0.105+0.18*amount*rim);
+                }
+                if (finish < 4.5) {
+                    float3 pearl = mix(float3(1.0,0.78,0.84),float3(0.75,0.89,1.0),vertical);
+                    return mix(face,pearl*alpha,0.16+0.12*rim*amount);
+                }
+                return face*mix(0.69,0.86,daylight);
+            }
 
             // Evaluate a continuous colour field in sheet coordinates. No texture,
             // screenshot, animation loop or per-key gradient repaints.

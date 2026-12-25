@@ -124,6 +124,7 @@ final class KeyBubbleMaterial {
                 glass *= mix(1.0,mix(0.74,0.93,daylight),t);
                 face = mix(face,glass,strength);
             }
+            face = coated(face,1.0,max(side,max(top,bottom)),t);
             float glint = shine*(0.24*top + 0.105*side + 0.06*bottom);
             float edgeLight = clamp(dot(incident,float2(left-right,bottom-top)),-1.0,1.0);
             float edgePower = min(1.25,shine);

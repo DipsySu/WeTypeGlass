@@ -52,6 +52,25 @@ final class GlassStyle {
         this.gravity = gravity;
     }
 
+    enum Finish {
+        ORIGINAL("原样",44,23,50), FROST("磨砂",29,33,30), CRYSTAL("水晶",59,8,85),
+        ICE("冰透",70,14,63), PEARL("珍珠",34,26,74), SMOKE("烟熏",24,19,38);
+
+        final String title;
+        final int transmission, blur, shine;
+        Finish(String title,int transmission,int blur,int shine) {
+            this.title = title;
+            this.transmission = transmission;
+            this.blur = blur;
+            this.shine = shine;
+        }
+    }
+
+    GlassStyle finish(Finish preset) {
+        return new GlassStyle(mode,preset.transmission,preset.blur,roundness,preset.shine,accent,
+                gradient,strength,hue1,hue2,gravity,optics.withFinish(preset.ordinal()));
+    }
+
     GlassStyle withGravity(boolean gravity) {
         return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,
                 hue1,hue2,gravity,optics);

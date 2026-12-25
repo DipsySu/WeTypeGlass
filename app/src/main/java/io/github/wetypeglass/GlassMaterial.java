@@ -286,6 +286,15 @@ final class GlassMaterial {
                 }
                 glass = mix(glass,float4(1.0),shine*(0.103*rim+0.025*shoulder));
             }
+            if (finish > 0.5) {
+                // The inner shoulder refracts the plate colour, without
+                // sampling or displacing the glyph or the editor background.
+                if (finish > 1.5 && finish < 3.5) {
+                    float refraction = (shoulder-rim)*mix(0.22,0.37,daylight);
+                    glass.rgb = mix(glass.rgb,plate.rgb*glass.a/max(plate.a,0.1),max(refraction,0.0));
+                }
+                glass.rgb = coated(glass.rgb,glass.a,rim,clamp(0.5+height*0.5,0.0,1.0));
+            }
             // Only the bevel catches side light. The ink is composited afterwards.
             if (depth < 10.0 && shine > 0.0) {
                 float2 n = sign(d)*arc/max(len,0.01);

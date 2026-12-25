@@ -145,7 +145,7 @@ def check_custom_stops():
 
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
-           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0):
+           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0, finish=0):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -163,6 +163,7 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
     builder.setUniform("pattern", float(pattern))
+    builder.setUniform("finish", float(finish))
     builder.setUniform("tilt", list(tilt))
     direction = np.array(tilt) / [.22, .18] if gradient and strength else np.zeros(2)
     builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))
@@ -997,7 +998,7 @@ def bubble_effect():
 
 def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
                   accent=0xFF07C160, gradient=0, strength=75, at=(0.0, 0.0),
-                  hues=DEFAULT_HUES, push=0., tilt=(0., 0.), pattern=0):
+                  hues=DEFAULT_HUES, push=0., tilt=(0., 0.), pattern=0, finish=0):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(bubble_effect())
@@ -1013,6 +1014,7 @@ def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
     builder.setUniform("pattern", float(pattern))
+    builder.setUniform("finish", float(finish))
     builder.setUniform("tilt", list(tilt))
     direction = np.array(tilt) / [.22, .18] if gradient and strength else np.zeros(2)
     builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))
@@ -1143,6 +1145,25 @@ def check_key_bubbles():
     assert difference.max() > 4, "bubble shine has no visible effect"
 
 
+def check_finishes():
+    cap = portrait_fixture()
+    popup = bubble_fixture(210,(251,251,251))
+    popup[65:150,100:110,:3] = 25
+    for day in (True,False):
+        seen = set()
+        bubbles = set()
+        for finish,trans,shine in [(0,44,50),(1,29,30),(2,59,85),(3,70,63),(4,34,74),(5,24,38)]:
+            opts = dict(daylight=day, gradient=7 if day else 4, finish=finish, pattern=2)
+            img = render(cap,True,0,3.5,(11,201,126,360),transparency=trans,shine=shine,**opts).astype(float)
+            pop = render_bubble(popup,transmission=trans/44,shine=shine/50,**opts).astype(float)
+            for rgb in (0,255):
+                assert contrast(over(img[280,69],rgb),over(img[280,59],rgb)) > 3.0, (day,finish,rgb)
+                assert contrast(over(pop[105,105],rgb),over(pop[105,75],rgb)) > 3.0, (day,finish,rgb)
+            seen.add(img[280,18:64].tobytes())
+            bubbles.add(pop[105,8:70].tobytes())
+        assert len(seen)==6 and len(bubbles)==6
+
+
 def check_field_shapes():
     plate = portrait_fixture()
     bubble = bubble_fixture(210,(251,251,251))
@@ -1238,4 +1259,5 @@ if __name__ == "__main__":
     check_bubble_tilt()
     check_side_light()
     check_field_shapes()
+    check_finishes()
     print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles and glass press feedback")

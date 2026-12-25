@@ -56,7 +56,16 @@ public final class StudioStateTest {
                 "changing palette retains shape in this profile only");
         int savedGradient = state.current().gradient;
         int savedRadius = state.current().roundness;
+        for (GlassStyle.Finish preset : GlassStyle.Finish.values()) {
+            GlassStyle changed = state.current().finish(preset);
+            check(changed.optics.finish()==preset.ordinal() && changed.shine==preset.shine
+                    && changed.blur==preset.blur && changed.transparency==preset.transmission
+                    && changed.optics.shape()==3 && changed.gravity && changed.gradient==savedGradient,
+                    "finish changes glass only");
+            state.update(changed);
+        }
         state.resetGlass();
+        check(state.current().optics.finish()==0, "reset finish");
         check(state.current().transparency == GlassStyle.DEFAULT.transparency
                         && state.current().blur == GlassStyle.DEFAULT.blur
                         && state.current().shine == GlassStyle.DEFAULT.shine,

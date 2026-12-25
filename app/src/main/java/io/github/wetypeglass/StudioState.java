@@ -45,9 +45,7 @@ final class StudioState {
     }
 
     void resetGlass() {
-        GlassStyle s = current(), defaults = GlassStyle.DEFAULT;
-        update(new GlassStyle(s.mode,defaults.transparency,defaults.blur,s.roundness,defaults.shine,
-                s.accent,s.gradient,s.strength,s.hue1,s.hue2,s.gravity,s.optics));
+        update(current().finish(GlassStyle.Finish.ORIGINAL));
     }
 
     void accent(int color) {
