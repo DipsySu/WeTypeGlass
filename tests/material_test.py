@@ -145,7 +145,7 @@ def check_custom_stops():
 
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
-           gradient=0, strength=75, hues=DEFAULT_HUES):
+           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.)):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -157,6 +157,7 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("daylight", float(daylight))
     builder.setUniform("transmission", transparency / 44)
     builder.setUniform("keyRadius", roundness * 3.5)
+    builder.setUniform("press", list(press))
     builder.setUniform("shine", shine / 50)
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
     builder.setUniform("gradient", float(gradient))
@@ -335,6 +336,31 @@ def check_toolbar_scroll():
     editing[246:814, 36:1236, :3] = 65
     out = render(editing, True, 0, density=3.5, clip=(0, 0, 60, 60))
     assert np.array_equal(out[:60, :60, 3], still[:60, :60, 3]), "corner changed in toolbar editing"
+
+
+def check_tool_pages():
+    # The first row of icons crosses the old left-edge palette probe as
+    # WeType's tool pages scroll. A stationary tile must not invert with it.
+    for dark_source in (False, True):
+        gap = [32,32,32,255] if dark_source else [224,225,230,255]
+        icon = [248,248,248,255] if dark_source else [25,25,25,255]
+        for day in (False, True):
+            inset = 16
+            pixels = np.full((1008+inset,1272,4), gap, np.uint8)
+            pixels[:inset] = 0
+            pixels[260:490,420:640,:3] = 65 if dark_source else 251
+            pixels[300:400,498:510] = icon
+
+            def tile():
+                return render(pixels, True, inset, density=3.5, daylight=day,
+                              gradient=7, clip=(390,250,650,520))[250:520,390:650]
+
+            idle = tile()
+            for y,x in ((379,5), (525,5), (838,1266), (233,636)):
+                for colour in (icon, [0,0,0,0]):
+                    pixels[y-17:y+17,x-5:x+6] = colour
+                    assert np.array_equal(tile(),idle), f"tool page flashed at {x},{y} ({day=}, {dark_source=})"
+                pixels[y-17:y+17,x-5:x+6] = gap
 
 
 def portrait_fixture():
@@ -891,18 +917,43 @@ def check_modifier_legends_at_high_transparency():
             f"{skin}: highlighted Shift lost its colour {np.round(shown)}"
 
 
+def check_press():
+    # A normal preview sits above its letter. The projected foot can be
+    # off-centre near the sides of the display. Neighbours must stay still.
+    for night in (True, False):
+        pixels = third_row(night, "modifier")
+        pixels[577:725, 330:435, :3] = 95 if night else 251
+        for daylight in (True, False):
+            def sample(x, y, depth):
+                return render(pixels, True, 0, density=3.5, daylight=daylight,
+                              gradient=4, strength=30, press=(float(x),float(y),float(depth)),
+                              clip=(0,560,480,740))[560:740, :480].astype(int)
+
+            idle = sample(0, 0, 0)
+            down = sample(278, 655, 1)
+            assert np.array_equal(idle[:, :190], down[:, :190]), "press moved a modifier"
+            assert np.array_equal(idle[:, 320:], down[:, 320:]), "press moved a neighbouring letter"
+            assert abs(down[91, 230] - idle[91, 230]).max() > 14, "missing press shading"
+            assert abs(down[20, 250] - idle[20, 250]).max() > 12, "top edge did not sink"
+            assert abs(down[62, 256] - idle[62, 256]).max() > 30, "glyph did not follow the cap"
+            assert np.array_equal(idle, sample(256,651,0)), "release left a mark"
+            assert np.array_equal(idle, sample(91,651,1)), "a wide key cannot be a letter preview"
+            assert np.array_equal(idle, sample(320,651,1)), "a gap cannot be a press"
+
+
 def bubble_effect():
     return skia.RuntimeEffect.MakeForShader(shader_source(SHADER.with_name("KeyBubbleMaterial.java")))
 
 
 def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
                   accent=0xFF07C160, gradient=0, strength=75, at=(0.0, 0.0),
-                  hues=DEFAULT_HUES):
+                  hues=DEFAULT_HUES, push=0.):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(bubble_effect())
     builder.setChild("content", image.makeShader())
     builder.setUniform("size", [float(width), float(height)])
+    builder.setUniform("push", float(push))
     builder.setUniform("daylight", float(daylight))
     builder.setUniform("transmission", transmission)
     builder.setUniform("shine", shine)
@@ -929,6 +980,19 @@ def bubble_fixture(width, background):
 
 
 def check_key_bubbles():
+    # The popup hides the key. Its foot stays anchored while the upper
+    # part moves down, leaving room for the stroke at the very bottom.
+    for day in (True, False):
+        sample = bubble_fixture(192, [255,255,255])
+        sample[79:101, 85:110] = [25,25,25,255]
+        rest = render_bubble(sample, daylight=day)
+        held = render_bubble(sample, daylight=day, push=1)
+        assert rest[15,96,3] > 220 and held[15,96,3] == 0, "bubble top did not sink"
+        assert held[250,13,3] == 0 and rest[250,13,3] > 220, "stem did not contract"
+        assert np.array_equal(held[331:,:,3], rest[331:,:,3]), "bubble foot clipped"
+        assert held[305,96,0] < rest[305,96,0], "missing shading on the pressed stem"
+        assert np.allclose(held[99,96], rest[83,96], atol=1), "bubble label lost contrast"
+
     # Normal press popups are 192 x 344 in the current WeType skin. Their
     # source can be either night charcoal or day white while the app's editor
     # palette asks for the opposite appearance.
@@ -1038,6 +1102,7 @@ if __name__ == "__main__":
     check_daylight()
     check_style_controls()
     check_toolbar_scroll()
+    check_tool_pages()
     check_sheet_range()
     check_custom_stops()
     check_gradients()
@@ -1045,5 +1110,6 @@ if __name__ == "__main__":
     check_light_gradients()
     check_modifier_tint()
     check_modifier_legends_at_high_transparency()
+    check_press()
     check_key_bubbles()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, gradients, custom gradient, light gradient depth, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour and key bubbles")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, gradients, custom gradient, light gradient depth, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles and glass press feedback")

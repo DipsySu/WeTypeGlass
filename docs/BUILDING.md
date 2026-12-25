@@ -26,9 +26,10 @@ py -3.10 -m venv .venv
 
 - `EditorToneTest.java` 使用本机 JVM 测试文字透明度、色差、亮度阈值及回退判断。
 - `GlassStyleTest.java` 验证默认值、越界处理、自定义渐变的取色和固定深色模式的透光范围。
+- `ThemeSettingsTest.java` 验证旧版单套外观迁移为深浅两套、配置编码、按压反馈开关和收藏使用的完整主题快照。
 - `GlassStatusTest.java` 验证键盘比例的判断、未套用玻璃和启用失败的上报、键盘收起时还要不要补报，以及对格式不对或越界的状态上报的处理。
-- `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键、工具栏滚动、按键气泡、渐变强度、七款渐变的深浅色和无模糊回退。另检查浅色键盘的渐变浓度、功能键与底板的透明度和亮度差、工具栏按钮和深色键盘的配色，以及自定义渐变的两个色相在键盘和气泡上的落点。自定义渐变的取色与 `GlassStyleTest.java` 中的色表核对，`GlassStatus` 的键盘比例范围、渐变的编号和名称与着色器和色表核对。无需手机或个人截图。
-- 在真机上分别打开桌面搜索和设置搜索，检查大圆角与键面。在空白测试框输入拼音，检查左侧首字母、候选、数字面板和禁用模块后的恢复效果。分别在深浅色键盘上短按、长按 Q、F、P 并左右滑选，检查气泡边缘、选中底色和字母笔画。无需提交查询。
+- `material_test.py` 使用合成色块检查深浅原皮肤、目标配色、字边、圆角、按键反光、实心绿字、禁用发送键、工具栏滚动、按键气泡、渐变强度、七款渐变的深浅色和无模糊回退。另检查浅色键盘的渐变浓度、功能键与底板的透明度和亮度差、工具栏按钮和深色键盘的配色，以及自定义渐变的两个色相在键盘和气泡上的落点。它还检查按压前后只有目标键变化、松开后恢复、气泡底边保持原位，以及功能页的图标滑过取样点时远处背景不变。自定义渐变的取色与 `GlassStyleTest.java` 中的色表核对，`GlassStatus` 的键盘比例范围、渐变的编号和名称与着色器和色表核对。无需手机或个人截图。
+- 真机检查应使用空白测试框。在浅色、深色和跟随应用三种模式下分别改动两套外观，重载输入法后确认没有串色。保存、应用、同名覆盖、删除和恢复默认后检查收藏与当前外观。普通按键气泡出现时短按几个字母，确认只有对应键出现短暂下压并回弹。长按选择、版本或浮层类型未匹配、关闭反馈、收起键盘及系统禁用动画时，应保留原有气泡或停止动效。无需提交查询。
 
 ## 代码结构
 
@@ -38,14 +39,15 @@ py -3.10 -m venv .venv
 | --- | --- |
 | `AndroidManifest.xml`、`assets/xposed_init`、`res/values/strings.xml` | 版本、模块入口、名称与推荐作用域 |
 | `GlassHook.java` | 窗口生命周期、键盘可见范围与样式回调 |
-| `GlassSession.java` | 视图绑定、布局检查、配置刷新与释放 |
+| `GlassSession.java` | 视图绑定、布局检查、深浅外观切换、按压反馈与释放 |
 | `EditorTone.java` | 在符合条件的输入框上请求一次文字样式，按正文颜色估计配色 |
 | `GlassMaterial.java` | RuntimeShader 和 AGSL，负责玻璃、键帽、图标和候选词 |
 | `GradientPalette.java` | 设置页色卡与键盘共用的名称和色值，编号 0 保留原色。键盘底板与按键气泡共用其中的渐变色场 |
-| `KeyBubbles.java`、`KeyBubbleMaterial.java` | 单独处理输入法窗口中的普通和长按气泡，复用键盘配色与高光 |
+| `KeyBubbles.java`、`KeyBubbleMaterial.java` | 单独处理输入法窗口中的普通和长按气泡，复用键盘配色与高光，并只由普通气泡的位置驱动按压反馈 |
 | `Backdrop.java` | 有限区域的背景模糊与失败回退 |
-| `SettingsActivity.java`、`KeyboardPreview.java` | LSPosed 设置入口、手绘样例、实时预览和恢复默认 |
-| `GlassStyle.java`、`StyleProvider.java`、`StyleReader.java` | 十项外观参数、定向只读授权、输入法异步读取 |
+| `SettingsActivity.java`、`KeyboardPreview.java`、`ThemeLibrary.java` | LSPosed 设置入口、手绘样例、实时预览、主题收藏和恢复默认 |
+| `ThemeSettings.java`、`GlassStyle.java`、`StyleProvider.java`、`StyleReader.java` | 深浅各九项外观参数、模式与按压开关、定向只读授权、输入法异步读取 |
+| `PressPulse.java` | 一次短促的下压与回弹动画，在静止时不保持动画任务 |
 | `GlassStatus.java` | 键盘向设置页上报的四个数字，以及键位比例是否匹配、玻璃是套用了、没有套用还是启用失败的判断 |
 
 预设 1 延续旧版「雾光」预览。预设 2 至 7 参考观默的[柔雾渐变](https://x.com/guanmo_ai/status/2133805710861291976)、[电影胶片渐变](https://x.com/guanmo_ai/status/2132777694077010273)和[呼吸感柔雾渐变](https://x.com/guanmo_ai/status/2135919388473913687)。编号 8 是「自定义」，四个色标由 `GlassStyle.customStops()` 按两个色相算出，`GradientPalette.COLORS` 里没有对应的一行，画法与预设 6、7 相同。
@@ -54,7 +56,7 @@ py -3.10 -m venv .venv
 
 编号已持久化，包括自定义的 8。增加新款时保留已有编号，从 9 起追加，并同步 `GlassStyle.MAX_GRADIENT`、`GradientPalette.stops()` 的取色下标、设置页 `gradientPanel()` 的色卡排布和 `material_test.py` 中的编号检查。
 
-微信输入法 4.0.2（60201）的按键气泡是输入法窗口根视图下的独立子视图。适配其他版本时需重新核对 `KeyBubbles` 中的两个视图类名和 `HOST_VERSION`。版本号或类名未匹配时保留原有气泡，避免影响其他浮层。
+微信输入法 4.0.2（60201）的按键气泡是输入法窗口根视图下的独立子视图。普通气泡可用于定位按压反馈，长按选择气泡不参与该反馈。适配其他版本时需重新核对 `KeyBubbles` 中的视图类名和 `HOST_VERSION`。版本号或类名未匹配时保留原有气泡，避免影响其他浮层。键帽下压还要求键盘比例和原皮肤的字母键、间隙均匹配。
 
 调整布局时，先核对 `portrait` 和 `keyBox` 的匹配条件，再补合成样本。保留未匹配布局的回退路径。背景模糊使用系统内部接口，机型差异可能影响效果。
 

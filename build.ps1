@@ -122,10 +122,12 @@ try {
             '-classpath', $platform, '-d', $testClasses.FullName,
             "$app\java\io\github\wetypeglass\EditorTone.java", "$tests\EditorToneTest.java",
             "$app\java\io\github\wetypeglass\GlassStyle.java", "$tests\GlassStyleTest.java",
+            "$app\java\io\github\wetypeglass\ThemeSettings.java", "$tests\ThemeSettingsTest.java",
             "$app\java\io\github\wetypeglass\GlassStatus.java", "$tests\GlassStatusTest.java")
         Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform",
             'io.github.wetypeglass.EditorToneTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStyleTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeSettingsTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStatusTest')
         Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
     }

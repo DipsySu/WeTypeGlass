@@ -2,6 +2,7 @@ package io.github.wetypeglass;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -10,6 +11,7 @@ import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.Shader;
 import android.os.Build;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 
@@ -23,12 +25,21 @@ final class KeyboardPreview extends View {
     private final RenderNode keyboard = new RenderNode("GlassPreviewKeys");
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
+    private final PressPulse pulse = new PressPulse((x,y,depth) -> {
+        pressX = x;
+        pressY = y;
+        pressDepth = depth;
+        postInvalidateOnAnimation();
+    });
     private GlassStyle style = GlassStyle.DEFAULT;
     // Software GPU emulation can stall the first frame for seconds compiling
     // the full keyboard shader. Draw the known sample geometry directly there.
-    private boolean light, dirty = true;
+    private boolean light, dirty = true, pressEnabled = true, trackingPress;
     private boolean useShader = !"ranchu".equals(Build.HARDWARE) && !"goldfish".equals(Build.HARDWARE);
     private int appliedBlur = -1;
+    private float pressX = -1f, pressY = -1f, pressDepth;
+    private float appliedPressX = Float.NaN, appliedPressY = Float.NaN, appliedPressDepth = Float.NaN;
+    private GlassMaterial material;
 
     KeyboardPreview(Context context) {
         super(context);
@@ -48,10 +59,17 @@ final class KeyboardPreview extends View {
 
     void update(GlassStyle next, boolean light) {
         if (this.light != light) wallpaper.discardDisplayList();
-        dirty |= this.light != light || !style.equals(next);
+        if (this.light != light || !style.equals(next)) { dirty = true; cancelPress(); }
         this.light = light;
         style = next;
         if (dirty || appliedBlur != next.blur) postInvalidateOnAnimation();
+    }
+
+    /** The sample has no IME connection. Its press is purely a local demonstration. */
+    void setPressEnabled(boolean enabled) {
+        if (pressEnabled == enabled) return;
+        pressEnabled = enabled;
+        cancelPress();
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -87,9 +105,16 @@ final class KeyboardPreview extends View {
             Canvas canvas = keyboard.beginRecording();
             try { drawSample(canvas, true); } finally { keyboard.endRecording(); }
         }
-        if (dirty) {
-            keyboard.setRenderEffect(GlassMaterial.create(WIDTH, HEIGHT, 0, 28f, true, light, style));
+        if (dirty || material == null) {
+            material = GlassMaterial.prepare(WIDTH, HEIGHT, 0, 28f, true, light, style);
+            appliedPressX = appliedPressY = appliedPressDepth = Float.NaN;
             dirty = false;
+        }
+        if (appliedPressX != pressX || appliedPressY != pressY || appliedPressDepth != pressDepth) {
+            keyboard.setRenderEffect(material.effect(pressX,pressY,pressDepth));
+            appliedPressX = pressX;
+            appliedPressY = pressY;
+            appliedPressDepth = pressDepth;
         }
     }
 
@@ -130,11 +155,14 @@ final class KeyboardPreview extends View {
     }
 
     @Override protected void onDetachedFromWindow() {
+        cancelPress();
         wallpaper.discardDisplayList();
         keyboard.discardDisplayList();
         wallpaper.setRenderEffect(null);
         keyboard.setRenderEffect(null);
         appliedBlur = -1;
+        material = null;
+        appliedPressX = appliedPressY = appliedPressDepth = Float.NaN;
         dirty = true;
         super.onDetachedFromWindow();
     }
@@ -187,23 +215,117 @@ final class KeyboardPreview extends View {
         float radius = source ? 17f : style.roundness * 3.5f;
         for (int row = 0; row < ROWS.length; row++) {
             String letters = ROWS[row];
-            int y = row == 0 ? 280 : row == 1 ? 465 : 651;
+            float y = rowY(row);
             for (int i = 0; i < letters.length(); i++) {
-                int x = 126 * i + (row == 0 ? 69 + Math.min(i, 1)
-                        : row == 1 ? 131 : 256 + Math.min(i, 2));
+                float x = keyX(row,i);
+                float amount = source ? 0f : pressAmount(x,y);
+                int save = amount == 0f ? -1 : c.save();
+                if (save >= 0) {
+                    c.translate(0f,7f*amount);
+                    c.scale((108f-14f*amount)/108f,(153f-14f*amount)/153f,x,y);
+                }
                 paint.setColor(cap);
                 c.drawRoundRect(x-54, y-78, x+54, y+75, radius, radius, paint);
+                if (amount > 0f) {
+                    paint.setColor(light ? 0xff0d1b27 : 0xff000000);
+                    paint.setAlpha(Math.round((light ? 45f : 77f)*amount));
+                    c.drawRoundRect(x-53, y-77, x+53, y+74, radius, radius, paint);
+                }
                 if (!source && style.shine > 0) {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(3f);
                     paint.setColor(light ? 0xff93aabb : 0xffffffff);
                     paint.setAlpha(Math.round(style.shine * (light ? 0.45f : 0.85f)));
                     c.drawRoundRect(x-53, y-77, x+53, y+74, radius, radius, paint);
+                    if (amount > 0f) {
+                        paint.setStrokeWidth(4f);
+                        paint.setColor(light ? 0xff71879a : Color.WHITE);
+                        paint.setAlpha(Math.round(style.shine*1.65f*amount));
+                        c.drawLine(x-33,y+68,x+33,y+68,paint);
+                    }
                     paint.setStyle(Paint.Style.FILL);
                 }
                 paint.setColor(ink);
                 c.drawText(letters, i, i+1, x, y+23, paint);
+                if (save >= 0) c.restoreToCount(save);
             }
         }
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if (!pressEnabled) return false;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (!pressAt(event.getX(),event.getY())) return false;
+                trackingPress = true;
+                setPressed(true);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (!trackingPress) return false;
+                pressAt(event.getX(),event.getY());
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (!trackingPress) return false;
+                trackingPress = false;
+                setPressed(false);
+                boolean activated = pressX >= 0f && pressY >= 0f;
+                pulse.up();
+                if (activated) performClick();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                if (!trackingPress) return false;
+                cancelPress();
+                return true;
+            default:
+                return trackingPress;
+        }
+    }
+
+    @Override public boolean performClick() {
+        super.performClick();
+        return true;
+    }
+
+    /** Convert the crop-local touch point back to the shader's design coordinates. */
+    private boolean pressAt(float touchX, float touchY) {
+        float scaleX = getWidth() / (float) WIDTH;
+        float scaleY = getHeight() / (float) CROP;
+        if (scaleX <= 0f || scaleY <= 0f) return false;
+        float x = touchX / scaleX;
+        float y = touchY / scaleY + TOP;
+        // Only the two visible alpha rows belong to the interactive sample.
+        for (int row = 0; row < 2; row++) {
+            float centerY = rowY(row);
+            if (Math.abs(y-centerY) > 78f) continue;
+            for (int column = 0; column < ROWS[row].length(); column++) {
+                float centerX = keyX(row,column);
+                if (Math.abs(x-centerX) <= 54f) {
+                    pulse.down(centerX,centerY);
+                    return true;
+                }
+            }
+        }
+        pulse.cancel();
+        pressX = pressY = -1f;
+        return false;
+    }
+
+    private float pressAmount(float x, float y) {
+        if (pressX != x || pressY != y) return 0f;
+        return Math.max(-0.16f,Math.min(1f,pressDepth));
+    }
+
+    private void cancelPress() {
+        trackingPress = false;
+        setPressed(false);
+        pressX = pressY = -1f;
+        pulse.cancel();
+    }
+
+    private static float rowY(int row) { return row == 0 ? 280f : row == 1 ? 465f : 651f; }
+
+    private static float keyX(int row, int column) {
+        return 126f*column + (row == 0 ? 69f+Math.min(column,1) : row == 1 ? 131f
+                : 256f+Math.min(column,2));
     }
 }

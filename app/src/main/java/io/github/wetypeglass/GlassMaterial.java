@@ -5,6 +5,8 @@ import android.graphics.RuntimeShader;
 
 /** Only the IME's existing render node is the shader input. No bitmap or readback. */
 final class GlassMaterial {
+    private final RuntimeShader shader = new RuntimeShader(SOURCE);
+
     private GlassMaterial() {}
 
     static RenderEffect create(int width, int height, int top, float radius, boolean blur, boolean light) {
@@ -13,7 +15,13 @@ final class GlassMaterial {
 
     static RenderEffect create(int width, int height, int top, float radius, boolean blur,
                                boolean light, GlassStyle style) {
-        RuntimeShader shader = new RuntimeShader(SOURCE);
+        return prepare(width,height,top,radius,blur,light,style).effect(0,0,0);
+    }
+
+    static GlassMaterial prepare(int width, int height, int top, float radius, boolean blur,
+                                 boolean light, GlassStyle style) {
+        GlassMaterial material = new GlassMaterial();
+        RuntimeShader shader = material.shader;
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
         shader.setFloatUniform("corner", radius);
@@ -27,6 +35,13 @@ final class GlassMaterial {
         shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,
                 ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
         GradientPalette.bind(shader, style);
+        return material;
+    }
+
+    // RenderEffect snapshots the uniforms. Reuse the compiled shader for the
+    // few frames of a press, without rebuilding the backdrop or its geometry.
+    RenderEffect effect(float x, float y, float depth) {
+        shader.setFloatUniform("press", x, y, depth);
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 
@@ -44,6 +59,7 @@ final class GlassMaterial {
         uniform float shine;
         uniform float keyRadius;
         uniform float3 accentRgb;
+        uniform float3 press;
 
         // Half the width of a toolbar button where toolCentre crosses it.
         const float TOOL_CHORD = 30.56;
@@ -77,6 +93,19 @@ final class GlassMaterial {
         // the cap reaches its minimum, including at low gradient strengths.
         float modifierInk() {
             return frost*smoothstep(1.0,1.36,transmission)*smoothstep(0.0,0.08,strength);
+        }
+        // The tool pages slide icons across both edges. Sample the gaps
+        // above, between and below the tile rows, with a median so one
+        // moving glyph or shadow cannot invert the whole panel.
+        float hostBase() {
+            float2 offset = float2(0.0,origin);
+            half4 top = content.eval(offset+size*float2(0.50,0.215));
+            half4 left = content.eval(offset+size*float2(0.004,0.505));
+            half4 right = content.eval(offset+size*float2(0.996,0.815));
+            float a = luma(float3(top.rgb))/max(float(top.a),0.001);
+            float b = left.a < 0.5 ? a : luma(float3(left.rgb))/float(left.a);
+            float c = right.a < 0.5 ? a : luma(float3(right.rgb))/float(right.a);
+            return clamp(a,min(b,c),max(b,c));
         }
         float cap(float lum, float base, float night) {
             float normal = smoothstep(0.918, 0.969, lum);
@@ -170,7 +199,7 @@ final class GlassMaterial {
 
         // Return the centre and half extents of the nearest cap. The small
         // inset discards WeType's baked 3 px drop shadow and gives the rim
-        // its own single, antialiased edge. Never move the original glyph.
+        // its own single, antialiased edge.
         float4 keyBox(float2 u, float panel) {
             float x = u.x;
             if (panel > 1.5) {
@@ -206,7 +235,9 @@ final class GlassMaterial {
         // and a much wider, dimmer lower reflection share this one contour.
         // Normalise antialiasing in physical pixels, not design units.
         float4 lens(float2 d, float2 halfSize, float radius, float s,
-                    float3 c, float3 paint, bool tool, float4 plate) {
+                    float3 c, float3 paint, bool tool, float4 plate, float push) {
+            halfSize -= float2(7.0,7.0)*push;
+            d.y -= 7.0*push;
             float2 a = abs(d)-halfSize+radius;
             float2 arc = max(a,float2(0.0));
             float len = length(arc);
@@ -249,6 +280,15 @@ final class GlassMaterial {
                     boost = modifierInk();
                 }
                 glass = mix(glass,float4(1.0),shine*(0.103*rim+0.025*shoulder));
+            }
+            // As the lens sinks, a slim reflection rolls onto the lower lip.
+            // Shade the face before laying the original ink back on top.
+            if (push != 0.0) {
+                float lip = 1.0-smoothstep(1.0,9.0,abs(depth-3.0));
+                float sweep = 1.0-smoothstep(0.0,0.46,abs(height-(1.6*push-0.68)));
+                float gleam = lip*(0.09+0.34*lower+0.20*sweep);
+                glass.rgb *= 1.0-max(push,0.0)*mix(0.32,0.175,daylight);
+                glass = mix(glass,float4(1.0),min(0.85,abs(push)*gleam*shine));
             }
             // A tighter radius reveals the host key's old corner. It holds
             // gutter/shadow paint, not ink, so extend the key surface there.
@@ -345,9 +385,7 @@ final class GlassMaterial {
             float3 c = float3(inputColor.rgb) / max(float(inputColor.a), 0.001);
             float lum = luma(c);
             float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-            // A point in the outer gutter identifies the host palette.
-            float2 gutter = float2(0.004 * size.x, origin + 0.36 * size.y);
-            float base = luma(float3(content.eval(gutter).rgb));
+            float base = hostBase();
             float night = 1.0 - smoothstep(0.43, 0.60, base);
             float day = daylight;
             float panel = portrait(scale);
@@ -397,7 +435,13 @@ final class GlassMaterial {
                           || greenLevel(paint) > 0.25;
                 if (plain && gap(swatch(box.x-box.z-9.0,box.y,scale))
                           && gap(swatch(box.x+box.z+9.0,box.y,scale))) {
-                    return half4(lens(u-box.xy,box.zw,keyRadius,scale,c,paint,false,plate)*cover);
+                    float push = 0.0;
+                    if (press.z != 0.0 && panel == 1.0 && letterPaint(paint.r)
+                            && all(lessThan(abs(press.xy-box.xy),box.zw))) {
+                        push = press.z;
+                        c = float3(content.eval(p-float2(0.0,floor(7.0*scale*push+0.5))).rgb);
+                    }
+                    return half4(lens(u-box.xy,box.zw,keyRadius,scale,c,paint,false,plate,push)*cover);
                 }
             }
             if (toolbar) {
@@ -419,7 +463,7 @@ final class GlassMaterial {
                 float3 paint = swatch(probe.x,probe.y,scale);
                 if (found && toolPaint(paint.r))
                     return half4(lens(u-float2(x,101.0),float2(52.0),52.0,
-                                      scale,c,paint,true,plate)*cover);
+                                      scale,c,paint,true,plate,0.0)*cover);
             }
 
             // General path for the suggestion strip and unrecognised panels.

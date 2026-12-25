@@ -17,22 +17,27 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
+import android.text.InputFilter;
+import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /** Explicit LSPosed settings entry. No intent, caller or URI can supply preferences. */
 public final class SettingsActivity extends Activity {
     private static final int FULL = -1, WRAP = -2;
-    private static final String[] THEMES = {"跟随应用", "浅色", "深色"};
+    private static final String[] THEMES = {"跟随应用", "固定浅色", "固定深色"};
     private static final int STRENGTH = 4;
     private static final String[] LABELS = {"透光度", "模糊半径", "键帽圆角", "边缘高光", "渐变强度"};
     private static final int[] MIN = {0, 0, 3, 0, 0}, MAX = {80, 34, 14, 100, 100};
@@ -46,9 +51,14 @@ public final class SettingsActivity extends Activity {
     private static final int PRESETS = GlassStyle.CUSTOM;
     private boolean dark, binding;
     private int ink, muted, accent, panel, track;
-    private GlassStyle saved;
+    private ThemeSettings saved;
+    private ThemeLibrary library;
+    private boolean editingLight;
+    private LinearLayout editors;
+    private final ProfileChoice[] profiles = new ProfileChoice[2];
+    private Switch press;
     private final GradientChoice[] gradients = new GradientChoice[GradientPalette.NAMES.length];
-    private int mode, colorIndex, gradient;
+    private int colorIndex, gradient;
     private TextView colorName, status, runtime;
     private KeyboardPreview preview;
     private final Runnable persist = this::save;
@@ -105,6 +115,11 @@ public final class SettingsActivity extends Activity {
         header.addView(title);
         TextView version = text("  2.2",13,muted);
         header.addView(version,flex());
+        TextView favorites = text("主题收藏",14,accent);
+        favorites.setGravity(Gravity.CENTER);
+        favorites.setBackground(ripple());
+        favorites.setOnClickListener(v -> showFavorites());
+        header.addView(favorites,new LinearLayout.LayoutParams(dp(76),dp(48)));
         TextView reset = text("恢复默认",14,accent);
         reset.setGravity(Gravity.CENTER);
         reset.setMinWidth(dp(76));
@@ -131,15 +146,52 @@ public final class SettingsActivity extends Activity {
             int index = i;
             tabs[i] = text(THEMES[i],14,ink);
             tabs[i].setGravity(Gravity.CENTER);
-            tabs[i].setOnClickListener(v -> { mode = index; render(); save(); });
+            tabs[i].setOnClickListener(v -> {
+                save();
+                applyTheme(saved.withMode(index),editingLight);
+            });
             modes.addView(tabs[i],new LinearLayout.LayoutParams(0,FULL,1));
         }
+        editors = row();
+        for (int i=0;i<profiles.length;i++) {
+            boolean light = i == 0;
+            ProfileChoice choice = profiles[i] = new ProfileChoice();
+            choice.setOnClickListener(v -> {
+                if (editingLight == light) return;
+                save();
+                bind(saved,light);
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,dp(42),1);
+            if (i != 0) params.leftMargin = dp(8);
+            editors.addView(choice,params);
+        }
+        controls.addView(editors,spaced(42,8));
         controls.addView(gradientPanel(),spaced(WRAP,14));
         LinearLayout material = column();
         material.setBackground(shape(panel,21));
         material.setPadding(dp(16),dp(4),dp(14),dp(4));
         controls.addView(material,spaced(WRAP,12));
         for (int i=0;i<STRENGTH;i++) addControl(material,i);
+
+        LinearLayout motion = row();
+        motion.setBackground(shape(panel,21));
+        motion.setPadding(dp(16),dp(12),dp(14),dp(12));
+        LinearLayout description = column();
+        description.addView(text("液态玻璃按压反馈",15,ink),full(WRAP));
+        description.addView(text("浅色和深色共用，轻点顶部字母试试",12,muted),spaced(WRAP,4));
+        motion.addView(description,flex());
+        press = new Switch(this);
+        press.setContentDescription("液态玻璃按压反馈");
+        press.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked},{}},
+                new int[]{accent,muted}));
+        press.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked},{}},
+                new int[]{dark ? 0xff366553 : 0xff9fdbbf,track}));
+        press.setOnCheckedChangeListener((button,enabled) -> {
+            if (!binding) { render(); save(); }
+        });
+        motion.addView(press,new LinearLayout.LayoutParams(WRAP,dp(48)));
+        motion.setOnClickListener(v -> press.toggle());
+        controls.addView(motion,spaced(WRAP,12));
 
         LinearLayout colors = column();
         colors.setBackground(shape(panel,21));
@@ -173,8 +225,13 @@ public final class SettingsActivity extends Activity {
         controls.addView(status,spaced(WRAP,13));
         try { installed = getPackageManager().getPackageInfo(getPackageName(),0).lastUpdateTime; }
         catch (Exception ignored) { /* then any report counts */ }
-        saved = StyleProvider.read(this);
-        bind(saved);
+        library = new ThemeLibrary(this);
+        bind(StyleProvider.read(this),state == null ? !dark : state.getBoolean("editingLight",!dark));
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("editingLight",editingLight);
+        super.onSaveInstanceState(state);
     }
 
     @Override protected void onStart() {
@@ -352,6 +409,50 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    /** Keep the swatch and label centred as one unit even for a shorter name. */
+    private final class ProfileChoice extends LinearLayout {
+        private final TextView label = text("",13,ink);
+        private final GradientDrawable sample = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                GradientPalette.COLORS[0]);
+        private int gradient = -1, hue1, hue2;
+
+        ProfileChoice() {
+            super(SettingsActivity.this);
+            setGravity(Gravity.CENTER);
+            setFocusable(true);
+            setPadding(dp(6),0,dp(6),0);
+            sample.setShape(GradientDrawable.OVAL);
+            sample.setBounds(0,0,dp(16),dp(16));
+            label.setCompoundDrawablesRelative(sample,null,null,null);
+            label.setCompoundDrawablePadding(dp(7));
+            label.setMaxLines(1);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(label,new LinearLayout.LayoutParams(WRAP,WRAP));
+        }
+
+        void show(GlassStyle style, boolean light, boolean active) {
+            boolean changed = gradient != style.gradient;
+            if (changed || (gradient == GlassStyle.CUSTOM && (hue1 != style.hue1 || hue2 != style.hue2))) {
+                gradient = style.gradient;
+                hue1 = style.hue1;
+                hue2 = style.hue2;
+                sample.setColors(GradientPalette.stops(style));
+            }
+            if (!changed && isSelected() == active) return;
+            String name = GradientPalette.NAMES[gradient];
+            label.setText((light ? "浅色用 " : "深色用 ")+name);
+            setContentDescription((light ? "浅色使用 " : "深色使用 ")+name
+                    + (active ? "，已选中" : "，点按调整这套外观"));
+            setSelected(active);
+            label.setTextColor(active ? accent : muted);
+            label.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            GradientDrawable fill = shape(active ? (dark ? 0xff233e34 : 0xffe0f4ea) : panel,14);
+            if (active) fill.setStroke(dp(1.25f),accent);
+            setBackground(fill);
+        }
+    }
+
     private void addControl(LinearLayout container, int i) {
         if (i > 0) {
             View rule = new View(this);
@@ -390,9 +491,13 @@ public final class SettingsActivity extends Activity {
         line.addView(values[i],new LinearLayout.LayoutParams(dp(52),WRAP));
     }
 
-    private void bind(GlassStyle s) {
+    private void bind(ThemeSettings theme, boolean light) {
+        preview.removeCallbacks(persist);
         binding = true;
-        mode = s.mode;
+        saved = theme;
+        editingLight = theme.mode == GlassStyle.AUTO ? light : theme.mode == GlassStyle.LIGHT;
+        GlassStyle s = theme.forLight(editingLight);
+        press.setChecked(theme.press);
         gradient = s.gradient;
         colorIndex = 0;
         for (int i=0;i<COLORS.length;i++) if (COLORS[i] == s.accent) colorIndex = i;
@@ -405,14 +510,21 @@ public final class SettingsActivity extends Activity {
     }
 
     private GlassStyle selection() {
-        return new GlassStyle(mode,sliders[0].getProgress(),sliders[1].getProgress(),
+        return new GlassStyle(saved.mode,sliders[0].getProgress(),sliders[1].getProgress(),
                 sliders[2].getProgress(),sliders[3].getProgress(),COLORS[colorIndex],
                 gradient,sliders[STRENGTH].getProgress(),hues[0].getProgress(),hues[1].getProgress());
     }
 
     private void render() {
+        GlassStyle selected = selection();
+        editors.setVisibility(saved.mode == GlassStyle.AUTO ? View.VISIBLE : View.GONE);
+        for (int i=0;i<profiles.length;i++) {
+            boolean light = i == 0, active = editingLight == light;
+            GlassStyle style = active ? selected : saved.forLight(light);
+            profiles[i].show(style,light,active);
+        }
         for (int i=0;i<tabs.length;i++) {
-            boolean active = mode == i;
+            boolean active = saved.mode == i;
             if (tabs[i].getBackground() != null && active == tabs[i].isSelected()) continue;
             tabs[i].setSelected(active);
             tabs[i].setBackground(active ? shape(panel,13) : ripple());
@@ -424,7 +536,7 @@ public final class SettingsActivity extends Activity {
             gradients[i].setSelected(active);
             gradients[i].setTextColor(active ? accent : muted);
         }
-        gradients[PRESETS].stops(selection().customStops());
+        gradients[PRESETS].stops(selected.customStops());
         sliders[STRENGTH].setEnabled(gradient != 0);
         sliders[STRENGTH].setAlpha(gradient != 0 ? 1f : 0.35f);
         for (int i=0;i<values.length;i++) {
@@ -437,16 +549,120 @@ public final class SettingsActivity extends Activity {
             swatches[i].invalidate();
         }
         colorName.setText(NAMES[colorIndex]);
-        preview.update(selection(),mode == GlassStyle.LIGHT || (mode == GlassStyle.AUTO && !dark));
+        preview.setPressEnabled(press.isChecked());
+        preview.update(selected,editingLight);
     }
 
     private void save() {
         preview.removeCallbacks(persist);
-        GlassStyle selected = selection();
+        ThemeSettings selected = saved.withStyle(editingLight,selection()).withPress(press.isChecked());
         if (!selected.equals(saved)) {
             StyleProvider.save(this,selected);
             saved = selected;
         }
+    }
+
+    private void applyTheme(ThemeSettings next, boolean light) {
+        if (!next.equals(saved)) StyleProvider.save(this,next);
+        bind(next,light);
+    }
+
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this,dark ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
+
+    private void showFavorites() {
+        save();
+        LinearLayout list = column();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        list.setPadding(dp(16),dp(10),dp(16),0);
+        AlertDialog picker = dialog().setTitle("主题收藏").setView(scroll)
+                .setPositiveButton("收藏当前主题",(d,which) -> nameTheme())
+                .setNegativeButton("关闭",null).create();
+        for (ThemeLibrary.Entry e : library.entries()) {
+            ThemeSettings theme = e.settings;
+            LinearLayout line = row();
+            LinearLayout look = column();
+            look.setPadding(dp(8),dp(12),dp(4),dp(12));
+            look.setBackground(ripple());
+            look.setContentDescription("应用主题 "+e.name);
+            look.setOnClickListener(v -> {
+                picker.dismiss();
+                applyTheme(theme,editingLight);
+                Toast.makeText(this,"已应用「"+e.name+"」",Toast.LENGTH_SHORT).show();
+            });
+            boolean active = saved.equals(theme);
+            TextView name = text((active ? "✓  " : "")+e.name,16,active ? accent : ink);
+            name.setSingleLine();
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            look.addView(name,full(WRAP));
+            look.addView(text(THEMES[theme.mode]+"  ·  浅 "+GradientPalette.NAMES[theme.light.gradient]
+                    +"  /  深 "+GradientPalette.NAMES[theme.dark.gradient],12,muted),spaced(WRAP,4));
+            line.addView(look,flex());
+            TextView remove = text("删除",13,dark ? 0xffffada7 : 0xffac3634);
+            remove.setContentDescription("删除主题 "+e.name);
+            remove.setGravity(Gravity.CENTER);
+            remove.setBackground(ripple());
+            remove.setOnClickListener(v -> dialog().setTitle("删除「"+e.name+"」？")
+                    .setMessage("当前键盘外观不会改变。").setNegativeButton("取消",null)
+                    .setPositiveButton("删除",(d,which) -> {
+                        if (library.remove(e.name)) {
+                            picker.dismiss();
+                            showFavorites();
+                        } else Toast.makeText(this,"未能删除主题",Toast.LENGTH_SHORT).show();
+                    }).show());
+            line.addView(remove,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            list.addView(line,full(WRAP));
+        }
+        if (list.getChildCount() == 0) {
+            TextView empty = text("收藏当前主题，一起保存浅色、深色外观和按压反馈。",14,muted);
+            empty.setPadding(dp(8),dp(6),dp(8),dp(8));
+            list.addView(empty,full(WRAP));
+        }
+        picker.show();
+    }
+
+    private void nameTheme() {
+        EditText input = new EditText(this);
+        input.setHint("主题名称");
+        input.setSingleLine(true);
+        input.setTextColor(ink);
+        input.setHintTextColor(muted);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ThemeLibrary.MAX_NAME)});
+        String light = GradientPalette.NAMES[saved.light.gradient];
+        String night = GradientPalette.NAMES[saved.dark.gradient];
+        input.setText(light.equals(night) ? light : light+" · "+night);
+        input.selectAll();
+        LinearLayout box = column();
+        box.setPadding(dp(20),dp(12),dp(20),0);
+        box.addView(input,full(WRAP));
+        AlertDialog editor = dialog().setTitle("收藏当前主题").setView(box)
+                .setPositiveButton("保存",null).setNegativeButton("取消",null).create();
+        editor.show();
+        View save = editor.getButton(AlertDialog.BUTTON_POSITIVE);
+        save.setOnClickListener(v -> {
+            String name = input.getText().toString().trim();
+            if (name.isEmpty()) { input.setError("请输入主题名称"); return; }
+            for (ThemeLibrary.Entry e : library.entries()) {
+                if (!e.name.equals(name)) continue;
+                dialog().setTitle("更新「"+name+"」？").setMessage("将用当前的两套外观和按压设置替换原收藏。")
+                        .setNegativeButton("取消",null)
+                        .setPositiveButton("更新",(d,which) -> storeTheme(editor,name)).show();
+                return;
+            }
+            storeTheme(editor,name);
+        });
+        input.setOnEditorActionListener((v,action,event) ->
+                action == EditorInfo.IME_ACTION_DONE && save.performClick());
+    }
+
+    private void storeTheme(AlertDialog editor, String name) {
+        boolean ok = library.put(name,saved);
+        if (ok) editor.dismiss();
+        Toast.makeText(this,ok ? "已收藏「"+name+"」" : "未能保存主题",Toast.LENGTH_SHORT).show();
     }
 
     @Override protected void onPause() {
@@ -455,14 +671,12 @@ public final class SettingsActivity extends Activity {
     }
 
     private void confirmReset() {
-        new AlertDialog.Builder(this,dark ? android.R.style.Theme_Material_Dialog_Alert
-                : android.R.style.Theme_Material_Light_Dialog_Alert)
+        dialog()
                 .setTitle("恢复默认外观？")
-                .setMessage("将恢复跟随应用、原色玻璃和微信绿。")
+                .setMessage("将恢复两套外观、跟随应用和按压反馈。已收藏的主题会保留。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("恢复", (dialog,which) -> {
-                    bind(GlassStyle.DEFAULT);
-                    save();
+                    applyTheme(ThemeSettings.DEFAULT,!dark);
                     Toast.makeText(this,"已恢复默认外观",Toast.LENGTH_SHORT).show();
                 }).show();
     }

@@ -20,6 +20,8 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     private final ArrayMap<View, RenderEffect> attached = new ArrayMap<>();
     private final Material single = new Material(), symbols = new Material();
     private ViewGroup decor;
+    private PressPulse pulse;
+    private View floated;
     private GlassStyle style;
     private boolean light;
     private final int[] pos = new int[2];
@@ -28,6 +30,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     // Views are short-lived. Reuse the compiled effect across successive taps.
     private final class Material {
         int width, height, x, y;
+        KeyBubbleMaterial shader;
         RenderEffect effect;
 
         RenderEffect get(View v) {
@@ -44,14 +47,15 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 height = v.getHeight();
                 x = nx;
                 y = ny;
-                effect = KeyBubbleMaterial.create(width,height,x,y,sheetWidth,sheetHeight,light,style);
+                shader = new KeyBubbleMaterial(width,height,x,y,sheetWidth,sheetHeight,light,style);
+                effect = shader.effect(0);
             }
             return effect;
         }
     }
 
     /** frame is the glass sheet's view. Its top inset rows are not part of the sheet. */
-    void start(View root, View frame, int inset, boolean light, GlassStyle style) {
+    void start(View root, View frame, int inset, boolean light, GlassStyle style, PressPulse feedback) {
         if (!(root instanceof ViewGroup group) || !knownHost(root)) return;
         decor = group;
         this.light = light;
@@ -61,6 +65,8 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         sheetTop = pos[1] + inset;
         sheetWidth = frame.getWidth();
         sheetHeight = frame.getHeight() - inset;
+        float tall = sheetHeight * 1272f / sheetWidth;
+        pulse = tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL ? feedback : null;
         decor.getViewTreeObserver().addOnGlobalLayoutListener(this);
         onGlobalLayout();
     }
@@ -84,6 +90,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     @Override public void onGlobalLayout() {
         if (decor == null) return;
         try {
+            View visible = null;
             for (int i = 0; i < decor.getChildCount(); i++) {
                 View v = decor.getChildAt(i);
                 String name = v.getClass().getName();
@@ -93,30 +100,66 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 else if (SYMBOLS.equals(name)) material = symbols;
                 else continue;
                 if (v.getWidth() <= 0 || v.getHeight() <= 0 || !v.isHardwareAccelerated()) continue;
+                if (pulse != null && material == single && v.isShown()) visible = v;
                 RenderEffect effect = material.get(v);
                 if (attached.get(v) == effect) continue;
                 v.setRenderEffect(effect);
                 if (attached.put(v,effect) == null) v.addOnAttachStateChangeListener(this);
             }
+            if (pulse != null) follow(visible);
         } catch (Throwable e) {
             GlassHook.warn("key bubble rendering disabled",e);
             stop();
         }
     }
 
+    // Follow the foot of the stock preview. Keep the host's input dispatch,
+    // long-press selection and key hit boxes entirely out of the animation.
+    private void follow(View bubble) {
+        if (floated != bubble && floated != null) deform(0);
+        floated = bubble;
+        if (bubble == null) { pulse.up(); return; }
+        bubble.getLocationInWindow(pos);
+        float scale = 1272f / sheetWidth;
+        float x = (pos[0]-sheetLeft+bubble.getWidth()*0.5f)*scale;
+        float y = (pos[1]-sheetTop+bubble.getHeight())*scale-74f;
+        pulse.down(x,y);
+    }
+
+    void deform(float depth) {
+        if (floated == null) return;
+        RenderEffect base = attached.get(floated);
+        if (base != null) floated.setRenderEffect(depth <= 0 ? base : single.shader.effect(depth));
+    }
+
     @Override public void onViewAttachedToWindow(View v) {}
     @Override public void onViewDetachedFromWindow(View v) {
+        if (floated == v) {
+            floated = null;
+            if (pulse != null) pulse.up();
+        }
         attached.remove(v);
         v.removeOnAttachStateChangeListener(this);
         v.setRenderEffect(null);
     }
 
+    void cancelPress() {
+        if (pulse == null) return;
+        try { deform(0); } catch (Throwable ignored) {}
+        floated = null;
+        PressPulse active = pulse;
+        pulse = null;
+        active.cancel();
+    }
+
     void stop() {
         if (decor == null) return;
+        cancelPress();
         ViewTreeObserver tree = decor.getViewTreeObserver();
         if (tree.isAlive()) tree.removeOnGlobalLayoutListener(this);
         decor = null;
         for (int i = attached.size() - 1; i >= 0; i--) onViewDetachedFromWindow(attached.keyAt(i));
         single.effect = symbols.effect = null;
+        single.shader = symbols.shader = null;
     }
 }

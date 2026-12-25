@@ -21,17 +21,14 @@ final class StyleReader {
         return t;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    /** The IME's own copy of the last style it read, for when the grant is gone after a module update. */
+    /** The IME's own copy of the last settings it read, for when the grant is gone after a module update. */
     private static final String KEPT = "wetypeglass-style";
-    private static final String[] KEYS = {
-            "mode","transparency","blur","roundness","shine","accent","gradient","strength","hue1","hue2"
-    };
     // Touched on the IO thread only.
     private static boolean settled;
-    private static GlassStyle cached = GlassStyle.DEFAULT;
+    private static ThemeSettings cached = ThemeSettings.DEFAULT;
     private final Context app;
     private final ContentResolver resolver;
-    private final Consumer<GlassStyle> changed;
+    private final Consumer<ThemeSettings> changed;
     private volatile boolean closed;
     private boolean watching, reading, refresh;
     // Both touched on the IO thread only, and both kept per keyboard session:
@@ -39,18 +36,18 @@ final class StyleReader {
     // a process-wide "already done" would outlast what it stands for.
     private boolean persisted;
     private GlassStatus reported;
-    private GlassStyle value = cached;
+    private ThemeSettings value = cached;
     private final ContentObserver observer = new ContentObserver(MAIN) {
         @Override public void onChange(boolean selfChange) { load(); }
     };
 
-    StyleReader(Context context,Consumer<GlassStyle> changed) {
+    StyleReader(Context context,Consumer<ThemeSettings> changed) {
         this.app = context.getApplicationContext();
         this.resolver = app.getContentResolver();
         this.changed = changed;
     }
 
-    GlassStyle value() { return value; }
+    ThemeSettings value() { return value; }
 
     void load() {
         if (closed) return;
@@ -58,12 +55,12 @@ final class StyleReader {
         reading = true;
         IO.execute(() -> {
             if (closed) return;
-            GlassStyle read = fetch();
+            ThemeSettings read = fetch();
             if (read != null) keep(read);
             // Only until the first successful read in this process: a later failure keeps what is shown.
             else if (!settled) read = kept();
             settled = true;
-            GlassStyle result = read;
+            ThemeSettings result = read;
             MAIN.post(() -> {
                 if (closed) return;
                 reading = false;
@@ -78,7 +75,7 @@ final class StyleReader {
         });
     }
 
-    private GlassStyle fetch() {
+    private ThemeSettings fetch() {
         if (!watching) {
             try {
                 resolver.registerContentObserver(StyleProvider.URI,false,observer);
@@ -93,11 +90,10 @@ final class StyleReader {
                         persisted = true;
                     } catch (RuntimeException ignored) { /* the current grant is enough */ }
                 }
-                return new GlassStyle(c.getInt(0),c.getInt(1),c.getInt(2),c.getInt(3),c.getInt(4),c.getInt(5),
-                        c.getColumnCount() >= 8 ? c.getInt(6) : GlassStyle.DEFAULT.gradient,
-                        c.getColumnCount() >= 8 ? c.getInt(7) : GlassStyle.DEFAULT.strength,
-                        c.getColumnCount() >= 10 ? c.getInt(8) : GlassStyle.DEFAULT.hue1,
-                        c.getColumnCount() >= 10 ? c.getInt(9) : GlassStyle.DEFAULT.hue2);
+                int count = c.getColumnCount();
+                int[] values = new int[count];
+                for (int i=0;i<count;i++) values[i] = c.getInt(i);
+                return ThemeSettings.decode(values);
             }
         } catch (RuntimeException ignored) { /* before the first settings visit */ }
         return null;
@@ -120,25 +116,17 @@ final class StyleReader {
         });
     }
 
-    private void keep(GlassStyle s) {
+    private void keep(ThemeSettings settings) {
         try {
-            if (s.equals(kept())) return;
-            int[] v = {s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,s.gradient,s.strength,s.hue1,s.hue2};
-            SharedPreferences.Editor edit = app.getSharedPreferences(KEPT,Context.MODE_PRIVATE).edit();
-            for (int i=0;i<KEYS.length;i++) edit.putInt(KEYS[i],v[i]);
-            edit.apply();
+            if (settings.equals(kept())) return;
+            StyleProvider.write(app.getSharedPreferences(KEPT,Context.MODE_PRIVATE),settings);
         } catch (RuntimeException ignored) { /* the next read asks the module again */ }
     }
 
-    private GlassStyle kept() {
+    private ThemeSettings kept() {
         try {
             SharedPreferences p = app.getSharedPreferences(KEPT,Context.MODE_PRIVATE);
-            if (!p.contains(KEYS[0])) return null;
-            GlassStyle d = GlassStyle.DEFAULT;
-            return new GlassStyle(p.getInt(KEYS[0],d.mode),p.getInt(KEYS[1],d.transparency),
-                    p.getInt(KEYS[2],d.blur),p.getInt(KEYS[3],d.roundness),p.getInt(KEYS[4],d.shine),
-                    p.getInt(KEYS[5],d.accent),p.getInt(KEYS[6],d.gradient),p.getInt(KEYS[7],d.strength),
-                    p.getInt(KEYS[8],d.hue1),p.getInt(KEYS[9],d.hue2));
+            return p.contains("mode") ? StyleProvider.read(p) : null;
         } catch (RuntimeException e) { return null; }
     }
 

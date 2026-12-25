@@ -1,0 +1,95 @@
+package io.github.wetypeglass;
+
+import java.util.Objects;
+
+/** Two local looks plus the shared mode and press-feedback choice. */
+final class ThemeSettings {
+    private static final int STYLE_COLUMNS = 9;
+    static final int DARK_OFFSET = 1 + STYLE_COLUMNS;
+    static final int SIZE = DARK_OFFSET + STYLE_COLUMNS + 1;
+    static final ThemeSettings DEFAULT = new ThemeSettings(GlassStyle.AUTO, GlassStyle.DEFAULT, GlassStyle.DEFAULT, true);
+
+    final int mode;
+    final GlassStyle light, dark;
+    final boolean press;
+
+    ThemeSettings(int mode, GlassStyle light, GlassStyle dark, boolean press) {
+        this.mode = mode == GlassStyle.LIGHT || mode == GlassStyle.DARK ? mode : GlassStyle.AUTO;
+        this.light = match(light);
+        this.dark = match(dark);
+        this.press = press;
+    }
+
+    GlassStyle forLight(boolean light) { return light ? this.light : dark; }
+
+    ThemeSettings withMode(int mode) { return new ThemeSettings(mode,light,dark,press); }
+
+    ThemeSettings withStyle(boolean light, GlassStyle value) {
+        return new ThemeSettings(mode,light ? value : this.light,light ? dark : value,press);
+    }
+
+    ThemeSettings withPress(boolean press) { return new ThemeSettings(mode,light,dark,press); }
+
+    /** First ten entries remain the v2 style for an IME that has not updated yet. */
+    int[] encode() {
+        int[] values = new int[SIZE];
+        values[0] = mode;
+        put(values,1,light);
+        put(values,DARK_OFFSET,dark);
+        values[values.length - 1] = press ? 1 : 0;
+        return values;
+    }
+
+    static ThemeSettings decode(int[] values) {
+        if (values == null || values.length < 6) return DEFAULT;
+        int mode = values[0];
+        GlassStyle light = style(mode,values,1);
+        if (values.length < SIZE - 1) return new ThemeSettings(mode,light,light,true);
+        GlassStyle dark = style(mode,values,DARK_OFFSET);
+        boolean press = values.length < SIZE || values[SIZE - 1] != 0;
+        return new ThemeSettings(mode,light,dark,press);
+    }
+
+    private GlassStyle match(GlassStyle value) {
+        GlassStyle style = value == null ? GlassStyle.DEFAULT : value;
+        return new GlassStyle(mode,style.transparency,style.blur,style.roundness,style.shine,style.accent,
+                style.gradient,style.strength,style.hue1,style.hue2);
+    }
+
+    private static void put(int[] values, int offset, GlassStyle style) {
+        values[offset] = style.transparency;
+        values[offset + 1] = style.blur;
+        values[offset + 2] = style.roundness;
+        values[offset + 3] = style.shine;
+        values[offset + 4] = style.accent;
+        values[offset + 5] = style.gradient;
+        values[offset + 6] = style.strength;
+        values[offset + 7] = style.hue1;
+        values[offset + 8] = style.hue2;
+    }
+
+    private static GlassStyle style(int mode, int[] values, int offset) {
+        GlassStyle d = GlassStyle.DEFAULT;
+        int transparency = at(values,offset,d.transparency);
+        int blur = at(values,offset + 1,d.blur);
+        int roundness = at(values,offset + 2,d.roundness);
+        int shine = at(values,offset + 3,d.shine);
+        int accent = at(values,offset + 4,d.accent);
+        int gradient = at(values,offset + 5,d.gradient);
+        int strength = at(values,offset + 6,d.strength);
+        int hue1 = at(values,offset + 7,d.hue1);
+        int hue2 = at(values,offset + 8,d.hue2);
+        return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,hue1,hue2);
+    }
+
+    private static int at(int[] values, int index, int fallback) {
+        return index >= 0 && index < values.length ? values[index] : fallback;
+    }
+
+    @Override public boolean equals(Object other) {
+        if (!(other instanceof ThemeSettings s)) return false;
+        return mode == s.mode && press == s.press && light.equals(s.light) && dark.equals(s.dark);
+    }
+
+    @Override public int hashCode() { return Objects.hash(mode,light,dark,press); }
+}

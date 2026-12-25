@@ -1,0 +1,76 @@
+package io.github.wetypeglass;
+
+/** No Android process needed for theme migration and the IPC value layout. */
+public final class ThemeSettingsTest {
+    private static GlassStyle style(int mode, int transparency, int gradient, int hue1, int hue2) {
+        return new GlassStyle(mode,transparency,19,7,63,0xff4589ff,gradient,58,hue1,hue2);
+    }
+
+    private static void check(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    public static void main(String[] args) {
+        GlassStyle light = style(GlassStyle.DARK,31,2,16,190);
+        GlassStyle dark = style(GlassStyle.LIGHT,69,GlassStyle.CUSTOM,300,40);
+        ThemeSettings pair = new ThemeSettings(GlassStyle.AUTO,light,dark,false);
+        check(pair.light.mode == GlassStyle.AUTO && pair.dark.mode == GlassStyle.AUTO,
+                "styles inherit automatic mode");
+        check(pair.forLight(true).transparency == 31 && pair.forLight(false).transparency == 69,
+                "independent boards");
+        check(!pair.press, "press choice");
+
+        ThemeSettings restored = ThemeSettings.decode(pair.encode());
+        check(pair.equals(restored) && pair.hashCode() == restored.hashCode(), "round trip");
+        check(restored.encode().length == 20, "value layout");
+        check(restored.encode()[0] == GlassStyle.AUTO && restored.encode()[1] == 31
+                        && restored.encode()[9] == 190 && restored.encode()[10] == 69
+                        && restored.encode()[18] == 40 && restored.encode()[19] == 0,
+                "old values lead the row");
+
+        ThemeSettings fixed = pair.withMode(GlassStyle.DARK);
+        check(fixed.mode == GlassStyle.DARK && fixed.light.mode == GlassStyle.DARK
+                        && fixed.dark.mode == GlassStyle.DARK,
+                "fixed mode applies to both boards");
+        check(fixed.dark.transparency == 69 && !fixed.press, "mode preserves choices");
+
+        ThemeSettings edited = pair.withStyle(false,style(GlassStyle.LIGHT,52,4,90,290));
+        check(edited.light.equals(pair.light) && edited.dark.transparency == 52
+                        && edited.dark.mode == GlassStyle.AUTO,
+                "editing dark does not overwrite light");
+        check(edited.withPress(true).press && !edited.press, "press copy");
+
+        int[] legacySix = {GlassStyle.LIGHT,55,12,5,40,0xff07c160};
+        ThemeSettings oldSix = ThemeSettings.decode(legacySix);
+        check(oldSix.mode == GlassStyle.LIGHT && oldSix.light.equals(oldSix.dark)
+                        && oldSix.light.gradient == 0 && oldSix.light.strength == 75 && oldSix.press,
+                "six columns migrate");
+        int[] legacyEight = {GlassStyle.AUTO,55,12,5,40,0xff07c160,5,42};
+        ThemeSettings oldEight = ThemeSettings.decode(legacyEight);
+        check(oldEight.light.equals(oldEight.dark) && oldEight.dark.gradient == 5
+                        && oldEight.light.strength == 42 && oldEight.dark.hue1 == GlassStyle.DEFAULT_HUE1,
+                "eight columns migrate");
+        check(ThemeSettings.decode(java.util.Arrays.copyOf(pair.encode(),19)).equals(pair.withPress(true)),
+                "missing press flag defaults on without discarding profiles");
+        int[] legacyTen = {GlassStyle.DARK,63,28,10,80,0xffe87926,6,37,11,251};
+        ThemeSettings oldTen = ThemeSettings.decode(legacyTen);
+        check(oldTen.light.equals(oldTen.dark) && oldTen.light.mode == GlassStyle.DARK
+                        && oldTen.light.gradient == 6 && oldTen.light.hue1 == 11 && oldTen.light.hue2 == 251
+                        && oldTen.press,
+                "ten columns migrate");
+
+        check(ThemeSettings.decode(null).equals(ThemeSettings.DEFAULT)
+                        && ThemeSettings.decode(new int[] {19,96,-9}).equals(ThemeSettings.DEFAULT),
+                "short row defaults");
+        int[] broken = pair.encode();
+        broken[0] = 99;
+        broken[1] = 100;
+        broken[10] = -2;
+        broken[19] = -9;
+        ThemeSettings clamped = ThemeSettings.decode(broken);
+        check(clamped.mode == GlassStyle.AUTO && clamped.light.transparency == 80
+                        && clamped.dark.transparency == 0 && clamped.press,
+                "invalid values clamp");
+        System.out.println("Passed: theme profiles, legacy migration and theme IPC values");
+    }
+}

@@ -18,6 +18,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private final EditorTone tone;
     private final StyleReader styles;
     private GlassStyle appliedStyle;
+    private GlassMaterial material;
+    private RenderEffect resting;
+    private boolean pressEnabled;
+    private final PressPulse pulse = new PressPulse(this::pressFrame);
     private final WindowManager wm;
     private final int[] pos = new int[2];
     private final Consumer<Boolean> changed = enabled -> schedule();
@@ -69,8 +73,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         schedule();
     }
 
-    private boolean useDaylight(GlassStyle style) {
-        if (style.mode != GlassStyle.AUTO) return style.mode == GlassStyle.LIGHT;
+    private boolean useDaylight(int preference) {
+        if (preference != GlassStyle.AUTO) return preference == GlassStyle.LIGHT;
         int mode = frame.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         // ColorOS global search floats over the wallpaper even in day mode.
         // Compare only this identifier. Never retain the editor or the name.
@@ -122,16 +126,18 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             boolean enabled = false;
             try { enabled = !blurFailed && listening && wm.isCrossWindowBlurEnabled(); }
             catch (Throwable ignored) { /* solid fallback */ }
-            GlassStyle style = styles.value();
-            boolean light = useDaylight(style);
+            ThemeSettings theme = styles.value();
+            boolean light = useDaylight(theme.mode);
+            GlassStyle style = theme.forLight(light);
             if (applied && width == w && height == h && top == inset && supportsBlur == enabled
-                    && daylight == light && style.equals(appliedStyle)
+                    && daylight == light && style.equals(appliedStyle) && pressEnabled == theme.press
                     && left == frame.getLeft() && frameTop == frame.getTop()) return;
             releaseMaterial();
             width = w; height = h; top = inset; left = frame.getLeft(); frameTop = frame.getTop();
             supportsBlur = enabled;
             daylight = light;
             appliedStyle = style;
+            pressEnabled = theme.press;
             // Pinyin starts close to both top corners, outside the key grid.
             // Give the compositor and the material the same safe radius, in
             // every row. At 36 px on a 1272 px panel it starts to cut a
@@ -145,13 +151,14 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             // the blur slider and identical to the settings preview.
             boolean transmit = enabled
                     && (style.blur == 0 || style.transparency == 0 || backdrop != null);
-            RenderEffect effect = GlassMaterial.create(w,h,inset,radius,transmit,daylight,style);
-            frame.setRenderEffect(effect);
+            material = GlassMaterial.prepare(w,h,inset,radius,transmit,daylight,style);
+            resting = material.effect(0,0,0);
+            frame.setRenderEffect(resting);
             applied = true;
             drew = true;
             declined = false;
             failed = false;
-            bubbles.start(root, frame, inset, daylight, style);
+            bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null);
             styles.report(new GlassStatus(w, sheet, backdrop != null ? GlassStatus.BLURRED
                     : transmit ? GlassStatus.CLEAR : GlassStatus.SOLID, ModuleIdentity.VERSION_CODE));
             Log.i(GlassHook.TAG, "glass " + w + "x" + sheet + " inset=" + inset
@@ -176,7 +183,23 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         releaseMaterial();
     }
 
+    private void pressFrame(float x, float y, float depth) {
+        if (material == null || closed) return;
+        try {
+            frame.setRenderEffect(depth == 0 ? resting : material.effect(x,y,depth));
+            bubbles.deform(depth);
+        } catch (Throwable e) {
+            // A failed animation must not interfere with the host's keyboard.
+            GlassHook.warn("press animation unavailable",e);
+            material = null;
+            bubbles.cancelPress();
+            try { frame.setRenderEffect(resting); } catch (Throwable ignored) {}
+        }
+    }
+
     private void releaseMaterial() {
+        material = null;
+        resting = null;
         bubbles.stop();
         if (applied) {
             applied = false;

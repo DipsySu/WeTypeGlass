@@ -5,12 +5,11 @@ import android.graphics.RuntimeShader;
 
 /** Shade the host's own silhouette, text and selection without redrawing any keys. */
 final class KeyBubbleMaterial {
-    private KeyBubbleMaterial() {}
+    private final RuntimeShader shader = new RuntimeShader(SOURCE);
 
     /** x and y place the bubble in the glass sheet, whose size is sheetWidth by sheetHeight. */
-    static RenderEffect create(int width, int height, float x, float y, float sheetWidth,
-                               float sheetHeight, boolean light, GlassStyle style) {
-        RuntimeShader shader = new RuntimeShader(SOURCE);
+    KeyBubbleMaterial(int width, int height, float x, float y, float sheetWidth,
+                      float sheetHeight, boolean light, GlassStyle style) {
         shader.setFloatUniform("size", (float) width, (float) height);
         shader.setFloatUniform("daylight", light ? 1f : 0f);
         shader.setFloatUniform("transmission", style.transmission());
@@ -19,6 +18,10 @@ final class KeyBubbleMaterial {
                 ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
         shader.setFloatUniform("sheet", x, y, Math.max(1f, sheetWidth), Math.max(1f, sheetHeight));
         GradientPalette.bind(shader, style);
+    }
+
+    RenderEffect effect(float depth) {
+        shader.setFloatUniform("push",depth);
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 
@@ -28,6 +31,7 @@ final class KeyBubbleMaterial {
         uniform float daylight;
         uniform float transmission;
         uniform float shine;
+        uniform float push;
         uniform float3 accentRgb;
         uniform float4 sheet;
 
@@ -43,7 +47,20 @@ final class KeyBubbleMaterial {
             half4 v = content.eval(p);
             return max(0.0, min(float(v.g-v.r), float(v.g-v.b)*3.1));
         }
-        half4 main(float2 p) {
+        half4 main(float2 at) {
+            float scale = clamp(size.y/344.0,0.35,3.0);
+            float2 p = at;
+            if (push > 0.0) {
+                // The host covers the entire cap with the stem. Compress the
+                // stem towards its foot, keeping the glyph on whole pixels
+                // and the bottom rim inside the original view.
+                float stem = smoothstep(0.42,0.98,at.y/size.y);
+                p.y -= floor(16.0*scale*push+0.5)*(1.0-stem);
+                // Pull the sides in along the stem, away from the label.
+                float neck = smoothstep(0.44,0.68,at.y/size.y)*(1.0-smoothstep(0.80,0.97,at.y/size.y));
+                p.x += (at.x-0.5*size.x)*0.13*neck*push;
+                if (p.y < 0.0 || p.x < 0.0 || p.x >= size.x) return half4(0.0);
+            }
             half4 pixel = content.eval(p);
             if (pixel.a < 0.004) return pixel;
             float3 c = float3(pixel.rgb) / float(pixel.a);
@@ -57,7 +74,6 @@ final class KeyBubbleMaterial {
 
             // Reconstruct the selection tile and its white lettering separately.
             // White ink can be identical to a light bubble's unprinted surface.
-            float scale = clamp(size.y/344.0,0.35,3.0);
             float2 d = float2(scale*13.0,0.0);
             float tint = green(p);
             float tile = clamp(tint/0.647,0.0,1.0);
@@ -107,6 +123,14 @@ final class KeyBubbleMaterial {
                 face = mix(face,glass,strength);
             }
             float glint = shine*(0.24*top + 0.105*side + 0.06*bottom);
+            if (push > 0.0) {
+                float stem = smoothstep(0.45,0.80,t);
+                float lip = 1.0-coverage(p+stepPx.yx*3.0);
+                float arc = 1.0-smoothstep(0.0,0.25,abs(t-(0.22+0.52*push)));
+                float rim = 1.0-min(coverage(p-stepPx*2.5),coverage(p+stepPx*2.5));
+                face *= 1.0-push*(0.038+stem*mix(0.29,0.15,daylight));
+                glint += push*shine*(0.20*stem*lip+0.20*arc*rim+0.15*bottom+0.10*top);
+            }
             face = mix(face,float3(1.0),clamp(glint,0.0,1.0));
             face *= 1.0 - daylight*shine*(0.033*shoulder + 0.055*side + 0.086*bottom);
             // The keyboard immediately behind the bubble still has labels.
