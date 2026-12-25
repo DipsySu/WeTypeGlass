@@ -5,11 +5,14 @@ import java.util.Objects;
 /** All values are presentation choices. No app/editor state is persisted. */
 final class GlassStyle {
     static final int AUTO = 0, LIGHT = 1, DARK = 2;
-    static final int MAX_GRADIENT = 7;
+    static final int MAX_GRADIENT = 8, CUSTOM = 8;
+    static final int DEFAULT_HUE1 = 200, DEFAULT_HUE2 = 320;
     static final int DEFAULT_GRADIENT_STRENGTH = 75;
     static final GlassStyle DEFAULT = new GlassStyle(AUTO, 44, 23, 8, 50, 0xff07c160,
             0, DEFAULT_GRADIENT_STRENGTH);
     final int mode, transparency, blur, roundness, shine, accent, gradient, strength;
+    /** The two hues, in degrees, of the gradient the user mixes. Used only when gradient is CUSTOM. */
+    final int hue1, hue2;
 
     GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent) {
         this(mode,transparency,blur,roundness,shine,accent,0,DEFAULT_GRADIENT_STRENGTH);
@@ -17,6 +20,11 @@ final class GlassStyle {
 
     GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
                int gradient, int strength) {
+        this(mode,transparency,blur,roundness,shine,accent,gradient,strength,DEFAULT_HUE1,DEFAULT_HUE2);
+    }
+
+    GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
+               int gradient, int strength, int hue1, int hue2) {
         this.mode = mode == LIGHT || mode == DARK ? mode : AUTO;
         this.transparency = clamp(transparency, 0, 80);
         this.blur = clamp(blur, 0, 34);
@@ -25,10 +33,38 @@ final class GlassStyle {
         this.accent = accent | 0xff000000;
         this.gradient = gradient >= 0 && gradient <= MAX_GRADIENT ? gradient : 0;
         this.strength = clamp(strength, 0, 100);
+        this.hue1 = clamp(hue1, 0, 359);
+        this.hue2 = clamp(hue2, 0, 359);
     }
 
     private static int clamp(int value, int low, int high) {
         return Math.min(high, Math.max(low, value));
+    }
+
+    /**
+     * The four stops of the user's gradient, pale like the Glacier and Wisteria
+     * presets it shares a pattern with: white, the first hue, the hue halfway
+     * round the shorter arc, and the second hue.
+     */
+    int[] customStops() {
+        int arc = ((hue2 - hue1 + 540) % 360) - 180;
+        int middle = (hue1 + arc / 2 + 360) % 360;
+        return new int[] {0xffffffff, hsv(hue1, 0.30f, 0.97f), hsv(middle, 0.34f, 0.98f), hsv(hue2, 0.48f, 1f)};
+    }
+
+    private static int hsv(int hue, float s, float v) {
+        float h = hue / 60f, c = v * s, x = c * (1f - Math.abs(h % 2f - 1f)), m = v - c;
+        float r, g, b;
+        switch ((int) h) {
+            case 0: r = c; g = x; b = 0; break;
+            case 1: r = x; g = c; b = 0; break;
+            case 2: r = 0; g = c; b = x; break;
+            case 3: r = 0; g = x; b = c; break;
+            case 4: r = x; g = 0; b = c; break;
+            default: r = c; g = 0; b = x;
+        }
+        return 0xff000000 | Math.round((r + m) * 255f) << 16 | Math.round((g + m) * 255f) << 8
+                | Math.round((b + m) * 255f);
     }
 
     float transmission() {
@@ -42,10 +78,10 @@ final class GlassStyle {
         if (!(other instanceof GlassStyle s)) return false;
         return mode == s.mode && transparency == s.transparency && blur == s.blur
                 && roundness == s.roundness && shine == s.shine && accent == s.accent
-                && gradient == s.gradient && strength == s.strength;
+                && gradient == s.gradient && strength == s.strength && hue1 == s.hue1 && hue2 == s.hue2;
     }
 
     @Override public int hashCode() {
-        return Objects.hash(mode, transparency, blur, roundness, shine, accent, gradient, strength);
+        return Objects.hash(mode, transparency, blur, roundness, shine, accent, gradient, strength, hue1, hue2);
     }
 }

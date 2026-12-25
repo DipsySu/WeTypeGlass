@@ -158,7 +158,7 @@ final class KeyboardPreview extends View {
         c.drawRect(0, 0, WIDTH, HEIGHT, paint);
         if (!source && style.gradient != 0 && style.strength > 0) {
             // Approximation for devices that cannot run the live AGSL preview.
-            paint.setShader(new LinearGradient(0,0,WIDTH,CROP,GradientPalette.COLORS[style.gradient],
+            paint.setShader(new LinearGradient(0,0,WIDTH,CROP,GradientPalette.stops(style),
                     null,Shader.TileMode.CLAMP));
             paint.setAlpha(Math.round(style.strength*(light ? 0.74f : 0.64f)));
             c.drawRect(0,0,WIDTH,HEIGHT,paint);

@@ -11,7 +11,9 @@ import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.text.format.DateUtils;
@@ -39,6 +41,8 @@ public final class SettingsActivity extends Activity {
     private final TextView[] values = new TextView[LABELS.length];
     private final SeekBar[] sliders = new SeekBar[LABELS.length];
     private final Swatch[] swatches = new Swatch[COLORS.length];
+    private final SeekBar[] hues = new SeekBar[2];
+    private static final int PRESETS = GlassStyle.CUSTOM;
     private boolean dark, binding;
     private int ink, muted, accent, panel, track;
     private GlassStyle saved;
@@ -204,10 +208,10 @@ public final class SettingsActivity extends Activity {
         group.setBackground(shape(panel,21));
         group.setPadding(dp(16),dp(14),dp(14),0);
         group.addView(text("键盘渐变",15,ink),full(WRAP));
-        for (int start=0;start<gradients.length;start+=4) {
+        for (int start=0;start<PRESETS;start+=4) {
             LinearLayout line = row();
             group.addView(line,spaced(62,6));
-            for (int i=start;i<Math.min(start+4,gradients.length);i++) {
+            for (int i=start;i<Math.min(start+4,PRESETS);i++) {
                 int index = i;
                 gradients[i] = new GradientChoice(i);
                 gradients[i].setOnClickListener(v -> {
@@ -218,8 +222,53 @@ public final class SettingsActivity extends Activity {
                 line.addView(gradients[i],new LinearLayout.LayoutParams(0,FULL,1));
             }
         }
+        // The user's own gradient: its swatch, and one rainbow per end.
+        LinearLayout own = row();
+        group.addView(own,spaced(84,6));
+        gradients[PRESETS] = new GradientChoice(PRESETS);
+        gradients[PRESETS].setOnClickListener(v -> { gradient = PRESETS; render(); save(); });
+        own.addView(gradients[PRESETS],new LinearLayout.LayoutParams(0,dp(62),1));
+        LinearLayout mix = column();
+        own.addView(mix,new LinearLayout.LayoutParams(0,FULL,3));
+        for (int i=0;i<hues.length;i++) mix.addView(hues[i] = hueSlider(i),new LinearLayout.LayoutParams(FULL,0,1));
         addControl(group,STRENGTH);
         return group;
+    }
+
+    private SeekBar hueSlider(int index) {
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(359);
+        bar.setSplitTrack(false);
+        bar.setContentDescription(index == 0 ? "自定义渐变的起始色相" : "自定义渐变的结束色相");
+        int[] rainbow = new int[13];
+        for (int i=0;i<rainbow.length;i++) rainbow[i] = Color.HSVToColor(new float[]{i*30f%360f,0.55f,0.95f});
+        GradientDrawable track = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,rainbow);
+        track.setCornerRadius(dp(5));
+        LayerDrawable line = new LayerDrawable(new Drawable[]{track});
+        line.setLayerHeight(0,dp(10));
+        line.setLayerGravity(0,Gravity.CENTER_VERTICAL);
+        bar.setProgressDrawable(line);
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setColor(Color.WHITE);
+        thumb.setStroke(dp(2),dark ? 0xff101614 : 0xff8a9a95);
+        thumb.setSize(dp(22),dp(22));
+        bar.setThumb(thumb);
+        bar.setThumbOffset(0);
+        bar.setPadding(dp(12),0,dp(12),0);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b,int value,boolean fromUser) {
+                if (binding || !fromUser) return;
+                // Moving a hue is choosing the gradient it belongs to.
+                gradient = PRESETS;
+                render();
+                preview.removeCallbacks(persist);
+                preview.postDelayed(persist,180);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) { save(); }
+        });
+        return bar;
     }
 
     private final class GradientChoice extends TextView {
@@ -234,11 +283,17 @@ public final class SettingsActivity extends Activity {
             setPadding(0,0,0,dp(5));
             setBackground(ripple());
             setFocusable(true);
-            sample = new GradientDrawable(GradientDrawable.Orientation.TL_BR,GradientPalette.COLORS[i]);
+            sample = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    i < PRESETS ? GradientPalette.COLORS[i] : GlassStyle.DEFAULT.customStops());
             sample.setCornerRadius(dp(9));
             outline.setStyle(Paint.Style.STROKE);
             outline.setStrokeWidth(dp(1.7f));
             outline.setColor(accent);
+        }
+
+        void stops(int[] colors) {
+            sample.setColors(colors);
+            invalidate();
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -296,6 +351,8 @@ public final class SettingsActivity extends Activity {
         for (int i=0;i<COLORS.length;i++) if (COLORS[i] == s.accent) colorIndex = i;
         int[] p = {s.transparency,s.blur,s.roundness,s.shine,s.strength};
         for (int i=0;i<p.length;i++) sliders[i].setProgress(p[i]);
+        hues[0].setProgress(s.hue1);
+        hues[1].setProgress(s.hue2);
         binding = false;
         render();
     }
@@ -303,7 +360,7 @@ public final class SettingsActivity extends Activity {
     private GlassStyle selection() {
         return new GlassStyle(mode,sliders[0].getProgress(),sliders[1].getProgress(),
                 sliders[2].getProgress(),sliders[3].getProgress(),COLORS[colorIndex],
-                gradient,sliders[STRENGTH].getProgress());
+                gradient,sliders[STRENGTH].getProgress(),hues[0].getProgress(),hues[1].getProgress());
     }
 
     private void render() {
@@ -320,6 +377,7 @@ public final class SettingsActivity extends Activity {
             gradients[i].setSelected(active);
             gradients[i].setTextColor(active ? accent : muted);
         }
+        gradients[PRESETS].stops(selection().customStops());
         sliders[STRENGTH].setEnabled(gradient != 0);
         sliders[STRENGTH].setAlpha(gradient != 0 ? 1f : 0.35f);
         for (int i=0;i<values.length;i++) {

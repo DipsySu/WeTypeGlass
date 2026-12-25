@@ -24,7 +24,7 @@ final class StyleReader {
     /** The IME's own copy of the last style it read, for when the grant is gone after a module update. */
     private static final String KEPT = "wetypeglass-style";
     private static final String[] KEYS = {
-            "mode","transparency","blur","roundness","shine","accent","gradient","strength"
+            "mode","transparency","blur","roundness","shine","accent","gradient","strength","hue1","hue2"
     };
     private static boolean persisted;
     // Touched on the IO thread only.
@@ -93,7 +93,9 @@ final class StyleReader {
                 }
                 return new GlassStyle(c.getInt(0),c.getInt(1),c.getInt(2),c.getInt(3),c.getInt(4),c.getInt(5),
                         c.getColumnCount() >= 8 ? c.getInt(6) : GlassStyle.DEFAULT.gradient,
-                        c.getColumnCount() >= 8 ? c.getInt(7) : GlassStyle.DEFAULT.strength);
+                        c.getColumnCount() >= 8 ? c.getInt(7) : GlassStyle.DEFAULT.strength,
+                        c.getColumnCount() >= 10 ? c.getInt(8) : GlassStyle.DEFAULT.hue1,
+                        c.getColumnCount() >= 10 ? c.getInt(9) : GlassStyle.DEFAULT.hue2);
             }
         } catch (RuntimeException ignored) { /* before the first settings visit */ }
         return null;
@@ -116,7 +118,7 @@ final class StyleReader {
     private void keep(GlassStyle s) {
         try {
             if (s.equals(kept())) return;
-            int[] v = {s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,s.gradient,s.strength};
+            int[] v = {s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,s.gradient,s.strength,s.hue1,s.hue2};
             SharedPreferences.Editor edit = app.getSharedPreferences(KEPT,Context.MODE_PRIVATE).edit();
             for (int i=0;i<KEYS.length;i++) edit.putInt(KEYS[i],v[i]);
             edit.apply();
@@ -130,7 +132,8 @@ final class StyleReader {
             GlassStyle d = GlassStyle.DEFAULT;
             return new GlassStyle(p.getInt(KEYS[0],d.mode),p.getInt(KEYS[1],d.transparency),
                     p.getInt(KEYS[2],d.blur),p.getInt(KEYS[3],d.roundness),p.getInt(KEYS[4],d.shine),
-                    p.getInt(KEYS[5],d.accent),p.getInt(KEYS[6],d.gradient),p.getInt(KEYS[7],d.strength));
+                    p.getInt(KEYS[5],d.accent),p.getInt(KEYS[6],d.gradient),p.getInt(KEYS[7],d.strength),
+                    p.getInt(KEYS[8],d.hue1),p.getInt(KEYS[9],d.hue2));
         } catch (RuntimeException e) { return null; }
     }
 

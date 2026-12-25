@@ -19,7 +19,7 @@ public final class StyleProvider extends ContentProvider {
     private static final String FILE = "theme-v2";
     private static final String REPORT = "status-v1";
     private static final String[] KEYS = {
-            "mode","transparency","blur","roundness","shine","accent","gradient","strength"
+            "mode","transparency","blur","roundness","shine","accent","gradient","strength","hue1","hue2"
     };
 
     static boolean grant(Context context) {
@@ -50,7 +50,8 @@ public final class StyleProvider extends ContentProvider {
         return new GlassStyle(prefs.getInt(KEYS[0],d.mode),prefs.getInt(KEYS[1],d.transparency),
                 prefs.getInt(KEYS[2],d.blur),prefs.getInt(KEYS[3],d.roundness),
                 prefs.getInt(KEYS[4],d.shine),prefs.getInt(KEYS[5],d.accent),
-                prefs.getInt(KEYS[6],d.gradient),prefs.getInt(KEYS[7],d.strength));
+                prefs.getInt(KEYS[6],d.gradient),prefs.getInt(KEYS[7],d.strength),
+                prefs.getInt(KEYS[8],d.hue1),prefs.getInt(KEYS[9],d.hue2));
     }
 
     static void save(Context context, GlassStyle style) {
@@ -58,7 +59,8 @@ public final class StyleProvider extends ContentProvider {
                 .putInt(KEYS[0],style.mode).putInt(KEYS[1],style.transparency)
                 .putInt(KEYS[2],style.blur).putInt(KEYS[3],style.roundness)
                 .putInt(KEYS[4],style.shine).putInt(KEYS[5],style.accent)
-                .putInt(KEYS[6],style.gradient).putInt(KEYS[7],style.strength).apply();
+                .putInt(KEYS[6],style.gradient).putInt(KEYS[7],style.strength)
+                .putInt(KEYS[8],style.hue1).putInt(KEYS[9],style.hue2).apply();
         context.getContentResolver().notifyChange(URI,null,0);
     }
 
@@ -88,7 +90,7 @@ public final class StyleProvider extends ContentProvider {
         GlassStyle s = read(getContext());
         MatrixCursor row = new MatrixCursor(KEYS,1);
         row.addRow(new Object[]{s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,
-                s.gradient,s.strength});
+                s.gradient,s.strength,s.hue1,s.hue2});
         return row;
     }
 

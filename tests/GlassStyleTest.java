@@ -33,6 +33,24 @@ public final class GlassStyleTest {
                 previous = t;
             }
         }
+        // The user's own gradient: two hues, kept in range, mixed into four pale stops.
+        GlassStyle own = new GlassStyle(0,44,23,8,50,0x07c160,GlassStyle.CUSTOM,75,0,120);
+        int[] stops = own.customStops();
+        if (stops.length != 4 || stops[0] != 0xffffffff || stops[1] != 0xfff7adad
+                || stops[2] != 0xfffafaa5 || stops[3] != 0xff85ff85)
+            throw new AssertionError("custom stops " + Integer.toHexString(stops[1]) + " "
+                    + Integer.toHexString(stops[2]) + " " + Integer.toHexString(stops[3]));
+        // The middle stop takes the shorter way round the wheel: 350 to 30 passes red, not cyan.
+        int[] wrap = new GlassStyle(0,44,23,8,50,0,GlassStyle.CUSTOM,75,350,30).customStops();
+        if ((wrap[2] >> 16 & 255) < 240 || (wrap[2] & 255) > (wrap[2] >> 16 & 255))
+            throw new AssertionError("custom middle hue");
+        GlassStyle wild = new GlassStyle(0,44,23,8,50,0,GlassStyle.CUSTOM,75,-40,900);
+        if (wild.hue1 != 0 || wild.hue2 != 359 || defaults.hue1 != GlassStyle.DEFAULT_HUE1
+                || own.equals(new GlassStyle(0,44,23,8,50,0x07c160,GlassStyle.CUSTOM,75,1,120)))
+            throw new AssertionError("custom hue bounds or equality");
+        for (int h = 0; h < 360; h++)
+            for (int c : new GlassStyle(0,44,23,8,50,0,GlassStyle.CUSTOM,75,h,(h*7)%360).customStops())
+                if (c >>> 24 != 255) throw new AssertionError("custom stop alpha");
         System.out.println("Passed: settings defaults, gradient bounds, equality and manual dark transmission");
     }
 }

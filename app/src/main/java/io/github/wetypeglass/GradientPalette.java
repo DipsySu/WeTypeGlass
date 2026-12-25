@@ -7,7 +7,7 @@ final class GradientPalette {
     private GradientPalette() {}
 
     static final String[] NAMES = {
-            "原色", "雾光", "香槟", "抹茶", "东京夜", "加州霞", "冰川", "紫藤"
+            "原色", "雾光", "香槟", "抹茶", "东京夜", "加州霞", "冰川", "紫藤", "自定义"
     };
 
     // Straight sRGB stops. The material adapts their luminance to the keyboard.
@@ -24,10 +24,15 @@ final class GradientPalette {
             {0xffffffff, 0xfff7c2e4, 0xffc6a8fc, 0xff87a8ff}
     };
 
+    /** The preset's stops, or the ones mixed from the user's two hues. */
+    static int[] stops(GlassStyle style) {
+        return style.gradient == GlassStyle.CUSTOM ? style.customStops() : COLORS[style.gradient];
+    }
+
     static void bind(RuntimeShader shader, GlassStyle style) {
         shader.setFloatUniform("gradient", (float) style.gradient);
         shader.setFloatUniform("strength", style.strength / 100f);
-        int[] stops = COLORS[style.gradient];
+        int[] stops = stops(style);
         for (int i = 0; i < stops.length; i++) {
             int rgb = stops[i];
             shader.setFloatUniform("tint" + i, ((rgb >>> 16) & 255) / 255f,
@@ -75,6 +80,7 @@ final class GradientPalette {
                     saturation = 0.55;
                 } else {
                     // Feathered pools of colour, with light around the outside.
+                    // The user's own gradient, preset 8, is drawn this way too.
                     float2 d = uv-float2(0.52,0.49);
                     d.y += 0.26*d.x;
                     c = mix(tint1,tint2,smoothstep(0.06,0.62,x));
