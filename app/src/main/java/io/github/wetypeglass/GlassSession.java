@@ -115,8 +115,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             daylight = light;
             appliedStyle = style;
             // Pinyin starts close to both top corners, outside the key grid.
-            // Give the compositor and the material the same small safe radius.
-            float radius = Math.min(8f * density, Math.min(w * 0.022f, sheet * 0.11f));
+            // Give the compositor and the material the same safe radius, in
+            // every row. At 36 px on a 1272 px panel it starts to cut a
+            // leading apostrophe.
+            float radius = Math.min(10f * density, Math.min(w * 0.0275f, sheet * 0.11f));
             if (enabled && style.blur > 0 && style.transparency > 0) {
                 backdrop = Backdrop.attach(frame, inset, radius, Math.min(120, Math.round(style.blur*density)),
                         this::onBlurFailure);

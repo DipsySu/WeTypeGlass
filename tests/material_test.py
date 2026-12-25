@@ -164,7 +164,8 @@ def check_dark_portrait():
     pixels[812:856, 1125:1132, :3] = 103
     pixels[812:856, 1140:1147, :3] = 236
     out = render(pixels, True, 0, density=3.5, clip=(82, 230))
-    assert out[11, 17, 3] == 0, "dark toolbar corner too square"
+    assert out[3, 3, 3] == 0, "dark toolbar corner too square"
+    assert out[11, 17, 3] > 100, "dark toolbar corner wider than composition"
     assert out[207, 65, 0] > int(out[225, 65, 0]) + 8, "dark cap lost its inner rim"
     out = render(pixels, True, 0, density=3.5, clip=(637, 830, 1151, 840))
     assert out[834, 649, 0] > 220, "dark microphone too dim"
@@ -210,12 +211,13 @@ def toolbar_fixture(offset, buttons=7, tick=False):
 
 def check_toolbar_scroll():
     still = render(toolbar_fixture(0), True, 0, density=3.5, clip=(0, 0, 1272, 196))
-    assert still[11, 17, 3] == 0, "idle toolbar corner"
+    assert still[3, 3, 3] == 0 and still[11, 17, 3] > 100, "idle toolbar corner"
     rim = still[150:154, 250:256, :3].astype(int).max()
     assert rim > int(still[101, 252, 0]) + 12, "toolbar button lost its lens"
     for offset in (-61, -20, 9, 37):
         moved = render(toolbar_fixture(offset), True, 0, density=3.5, clip=(0, 0, 1272, 196))
-        assert moved[11, 17, 3] == 0, f"corner changed while scrolling by {offset}"
+        assert np.array_equal(moved[:60, :60, 3], still[:60, :60, 3]), \
+            f"corner changed while scrolling by {offset}"
         # A lens travels with its button. Compare away from the clipped ends
         # and from the sheet's own horizontal shading.
         a = still[40:165, 340:900, :3].astype(int)
@@ -241,7 +243,7 @@ def check_toolbar_scroll():
     editing[196:, :, :3] = 32
     editing[246:814, 36:1236, :3] = 65
     out = render(editing, True, 0, density=3.5, clip=(0, 0, 60, 60))
-    assert out[11, 17, 3] == 0, "corner changed in toolbar editing"
+    assert np.array_equal(out[:60, :60, 3], still[:60, :60, 3]), "corner changed in toolbar editing"
 
 
 def portrait_fixture():
@@ -333,16 +335,18 @@ def check_portrait_cap():
     assert np.allclose(out[280, 60:64, 0], face, atol=3), "rim around a letter"
     assert face + 15 < out[280, 64, 0] < int(out[280, 65, 0]) - 15, "lost stroke coverage"
 
-    # The idle toolbar alone can use the larger top corner. Keep the
-    # original first-glyph area as soon as the toolbar disappears.
+    # The idle toolbar and a composition share one top corner, so the
+    # silhouette does not jump between them. It clears the first glyph.
     pixels[50:72, 86:102, :3] = 252
     pixels[50:72, 1165:1190, :3] = 252
     idle = render(pixels, True, 0, density=3.5, clip=(50, 50))
-    assert idle[11, 17, 3] == 0, "idle corner too square"
+    assert idle[3, 3, 3] == 0, "idle corner too square"
     pixels[50:72, 86:102] = gap
     pixels[8:15, 15:19, :3] = 22
     composing = render(pixels, True, 0, density=3.5, clip=(50, 50))
     assert composing[11, 17, 3] >= 250, "corner cut into composition"
+    assert np.array_equal(idle[:50, :50, 3] > 0, composing[:50, :50, 3] > 0), \
+        "corner changed between toolbar and composition"
 
     # Keep the first key's paint and gutters, but invalidate a different
     # row. The blank area below the paint must remain blank at this size.

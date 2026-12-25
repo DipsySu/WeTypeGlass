@@ -304,19 +304,16 @@ final class GlassMaterial {
             float night = 1.0 - smoothstep(0.43, 0.60, base);
             float day = daylight;
             float panel = portrait(scale);
-            // Only the toolbar has clearance for large top corners. Identify it
-            // by its two fixed ends, because the buttons between them scroll.
-            // Pin the blur region to the safe radius even as the row changes.
+            // Identify the toolbar by its two fixed ends, because the buttons
+            // between them scroll.
             float3 lead = swatch(96.0,58.0,scale);
             bool ends = u.y < 196.0 && gap(swatch(169.0,101.0,scale))
                     && toolPaint(swatch(1177.5,58.0,scale).r);
             bool toolbar = panel == 1.0 && ends && toolPaint(lead.r);
-            // A long press replaces the logo with a green tick and the keys
-            // with a tool picker. Its buttons wobble under badges, so they
-            // keep the host silhouettes. Only the corners stay as they were.
-            bool wide = toolbar || (ends && abs(size.y/scale-1008.0) <= 2.0
-                    && greenLevel(lead) > 0.25);
-            float radius = wide ? 74.0*scale : corner;
+            // Every row shares one top corner, so the silhouette holds still
+            // when the toolbar gives way to candidates. Java sizes it to clear
+            // the first glyph of a composition.
+            float radius = corner;
             float2 edge = float2(min(q.x, size.x-q.x), q.y);
             float2 a = float2(radius)-edge;
             float dist = length(max(a,float2(0.0))) + min(max(a.x,a.y),0.0) - radius;
