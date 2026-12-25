@@ -87,7 +87,9 @@ final class GradientPalette {
                 float l = luma(c);
                 float3 hue = (c-l)*saturation;
                 float3 night = clamp(float3(0.028+0.26*l)+hue,0.025,0.55);
-                float3 day = clamp(float3(0.70+0.275*l)+0.72*hue,0.52,1.0);
+                // On a bright sheet the same hue offset reads weaker than at night,
+                // so the light keyboard carries more of it over a slightly deeper base.
+                float3 day = clamp(float3(0.63+0.32*l)+1.35*hue,0.45,1.0);
                 return mix(night,day,daylight);
             }
             """;
