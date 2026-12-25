@@ -7,7 +7,9 @@ import android.graphics.RuntimeShader;
 final class GlassMaterial {
     private final RuntimeShader shader = new RuntimeShader(SOURCE);
 
-    private GlassMaterial() {}
+    private float lastX = Float.NaN, lastY, lastDepth, lastTiltX = Float.NaN, lastTiltY;
+
+    GlassMaterial() {}
 
     static RenderEffect create(int width, int height, int top, float radius, boolean blur, boolean light) {
         return create(width, height, top, radius, blur, light, GlassStyle.DEFAULT);
@@ -15,13 +17,19 @@ final class GlassMaterial {
 
     static RenderEffect create(int width, int height, int top, float radius, boolean blur,
                                boolean light, GlassStyle style) {
-        return prepare(width,height,top,radius,blur,light,style).effect(0,0,0);
+        return prepare(width,height,top,radius,blur,light,style).effect(0,0,0,
+                style.optics.horizontal(0),style.optics.vertical(0));
     }
 
     static GlassMaterial prepare(int width, int height, int top, float radius, boolean blur,
                                  boolean light, GlassStyle style) {
         GlassMaterial material = new GlassMaterial();
-        RuntimeShader shader = material.shader;
+        material.configure(width,height,top,radius,blur,light,style);
+        return material;
+    }
+
+    // Slider edits only change uniforms. Keep the compiled program for this view.
+    void configure(int width,int height,int top,float radius,boolean blur,boolean light,GlassStyle style) {
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
         shader.setFloatUniform("corner", radius);
@@ -35,7 +43,6 @@ final class GlassMaterial {
         shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,
                 ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
         GradientPalette.bind(shader, style);
-        return material;
     }
 
     // RenderEffect snapshots the uniforms. Press and drift share one snapshot,
@@ -45,8 +52,17 @@ final class GlassMaterial {
     }
 
     RenderEffect effect(float x, float y, float depth, float tiltX, float tiltY) {
-        shader.setFloatUniform("press", x, y, depth);
-        GradientPalette.position(shader,tiltX,tiltY);
+        if (lastX != x || lastY != y || lastDepth != depth) {
+            shader.setFloatUniform("press", x, y, depth);
+            lastX = x;
+            lastY = y;
+            lastDepth = depth;
+        }
+        if (lastTiltX != tiltX || lastTiltY != tiltY) {
+            GradientPalette.position(shader,tiltX,tiltY);
+            lastTiltX = tiltX;
+            lastTiltY = tiltY;
+        }
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 

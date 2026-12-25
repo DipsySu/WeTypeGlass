@@ -233,7 +233,8 @@ final class KeyboardPreview extends View {
             try { drawSample(canvas, true); } finally { keyboard.endRecording(); }
         }
         if (dirty || material == null) {
-            material = GlassMaterial.prepare(WIDTH, HEIGHT, 0, 28f, true, light, style);
+            if (material == null) material = new GlassMaterial();
+            material.configure(WIDTH, HEIGHT, 0, 28f, true, light, style);
             appliedPressX = appliedPressY = appliedPressDepth = Float.NaN;
             dirty = false;
         }
@@ -371,6 +372,9 @@ final class KeyboardPreview extends View {
         drawExpand(c,ink);
         paint.setStyle(Paint.Style.FILL);
         float radius = source ? 17f : style.roundness * 3.5f;
+        LinearGradient edge = !source && style.shine > 0 && (tiltX != 0 || tiltY != 0)
+                ? new LinearGradient(-tiltX*255,-tiltY*400,tiltX*255,tiltY*400,
+                        0x70334a60,0xe0ffffff,Shader.TileMode.CLAMP) : null;
         int count = compact && !expanded ? 2 : ROWS.length;
         for (int row = 0; row < count; row++) {
             String letters = ROWS[row];
@@ -398,12 +402,14 @@ final class KeyboardPreview extends View {
                     paint.setColor(light ? 0xff93aabb : 0xffffffff);
                     paint.setAlpha(Math.round(style.edgeLight() * (light ? 22.5f : 42.5f)));
                     c.drawRoundRect(x-53, y-77, x+53, y+74, radius, radius, paint);
-                    if (tiltX != 0 || tiltY != 0) {
-                        paint.setShader(new LinearGradient(x-tiltX*255,y-tiltY*400,
-                                x+tiltX*255,y+tiltY*400,0x70334a60,0xe0ffffff,Shader.TileMode.CLAMP));
+                    if (edge != null) {
+                        int local = c.save();
+                        c.translate(x,y);
+                        paint.setShader(edge);
                         paint.setAlpha(Math.round(Math.min(1f,Math.abs(tiltX)*4+Math.abs(tiltY)*5)*220));
-                        c.drawRoundRect(x-53,y-77,x+53,y+74,radius,radius,paint);
+                        c.drawRoundRect(-53,-77,53,74,radius,radius,paint);
                         paint.setShader(null);
+                        c.restoreToCount(local);
                     }
                     if (amount > 0f) {
                         paint.setStrokeWidth(4f);

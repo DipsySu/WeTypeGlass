@@ -35,7 +35,6 @@ final class GradientPalette {
         shader.setFloatUniform("warmth",DayCycle.warmth(style.optics.cycle()));
         shader.setFloatUniform("finish", (float)style.optics.finish());
         shader.setFloatUniform("pattern", (float)style.optics.shape());
-        shader.setFloatUniform("tilt", 0f, 0f);
         int[] stops = stops(style);
         for (int i = 0; i < stops.length; i++) {
             int rgb = stops[i];
