@@ -24,9 +24,39 @@ public final class GlassStatusTest {
         GlassStatus wild = GlassStatus.decode(new String[] {"999999999", "999999999", "7", "9"});
         if (wild == null || wild.width != 16384 || wild.sheet != 16384 || wild.backdrop != GlassStatus.SOLID)
             throw new AssertionError("out-of-range report");
+        // A keyboard that was left alone is a report of its own, and survives the trip.
+        GlassStatus floating = new GlassStatus(900, 760, GlassStatus.SKIPPED, 9);
+        GlassStatus landed = GlassStatus.decode(floating.encode());
+        if (landed == null || landed.backdrop != GlassStatus.SKIPPED || !floating.equals(landed)
+                || floating.equals(new GlassStatus(900, 760, GlassStatus.SOLID, 9)))
+            throw new AssertionError("skipped keyboard");
+        // So is one on which the glass failed. The two are told apart.
+        GlassStatus broken = GlassStatus.decode(new GlassStatus(1272, 1008, GlassStatus.FAILED, 9).encode());
+        if (broken == null || broken.backdrop != GlassStatus.FAILED || broken.equals(
+                new GlassStatus(1272, 1008, GlassStatus.SKIPPED, 9))) throw new AssertionError("failed keyboard");
+        if (new GlassStatus(1272, 1008, GlassStatus.FAILED + 1, 9).backdrop != GlassStatus.SOLID
+                || new GlassStatus(1272, 1008, -1, 9).backdrop != GlassStatus.SOLID)
+            throw new AssertionError("unknown backdrop");
+        // What a session says when its keyboard goes away. Glass that was drawn
+        // has reported itself. A keyboard that never had any is told at once.
+        // One that lost its glass is told only once it stayed that way.
+        if (GlassStatus.atEnd(false, false, true, 0) != -1 || GlassStatus.atEnd(false, false, false, 0) != -1)
+            throw new AssertionError("nothing left to say");
+        if (GlassStatus.atEnd(false, true, false, 0) != GlassStatus.SKIPPED)
+            throw new AssertionError("never had glass");
+        if (GlassStatus.atEnd(false, true, true, GlassStatus.SETTLED - 1) != -1
+                || GlassStatus.atEnd(false, true, true, GlassStatus.SETTLED) != GlassStatus.SKIPPED)
+            throw new AssertionError("lost its glass");
+        if (GlassStatus.atEnd(true, true, true, 0) != GlassStatus.FAILED
+                || GlassStatus.atEnd(true, false, false, 0) != GlassStatus.FAILED)
+            throw new AssertionError("failed last");
+        // The visible area starts below the frame, so the sheet is not positive:
+        // clamped to one, and still a report the module accepts.
+        GlassStatus buried = GlassStatus.decode(new GlassStatus(1272, -5, GlassStatus.SKIPPED, 9).encode());
+        if (buried == null || buried.width != 1272 || buried.sheet != 1) throw new AssertionError("buried keyboard");
         if (home.equals(new GlassStatus(1272, 1008, GlassStatus.CLEAR, 9))
                 || home.equals(new GlassStatus(1272, 1008, GlassStatus.BLURRED, 8)))
             throw new AssertionError("equality");
-        System.out.println("Passed: sheet range, report round trip, malformed and out-of-range reports");
+        System.out.println("Passed: sheet range, report round trip, skipped and failed keyboards, what a session says at its end, malformed and out-of-range reports");
     }
 }

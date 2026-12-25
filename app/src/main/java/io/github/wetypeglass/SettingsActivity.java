@@ -2,6 +2,7 @@ package io.github.wetypeglass;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -51,6 +52,15 @@ public final class SettingsActivity extends Activity {
     private TextView colorName, status, runtime;
     private KeyboardPreview preview;
     private final Runnable persist = this::save;
+    private boolean granted;
+    private long installed;
+    private final Runnable refresh = this::refresh;
+    // A report is several keys in one edit. Read them once, after the last of them.
+    // Held in a field: SharedPreferences keeps its listeners weakly.
+    private final SharedPreferences.OnSharedPreferenceChangeListener reported = (prefs, key) -> {
+        runtime.removeCallbacks(refresh);
+        runtime.post(refresh);
+    };
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -161,13 +171,37 @@ public final class SettingsActivity extends Activity {
         status.setGravity(Gravity.CENTER);
         status.setLineSpacing(dp(2),1);
         controls.addView(status,spaced(WRAP,13));
+        try { installed = getPackageManager().getPackageInfo(getPackageName(),0).lastUpdateTime; }
+        catch (Exception ignored) { /* then any report counts */ }
         saved = StyleProvider.read(this);
         bind(saved);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        // In split screen the page stays resumed while the keyboard comes up
+        // next to it, and a keyboard left alone only reports once it is gone.
+        StyleProvider.reports(this).registerOnSharedPreferenceChangeListener(reported);
+    }
+
+    @Override protected void onStop() {
+        StyleProvider.reports(this).unregisterOnSharedPreferenceChangeListener(reported);
+        runtime.removeCallbacks(refresh);
+        super.onStop();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && runtime != null) refresh();
+    }
+
     @Override protected void onResume() {
         super.onResume();
-        boolean granted = StyleProvider.grant(this);
+        granted = StyleProvider.grant(this);
+        refresh();
+    }
+
+    private void refresh() {
         runtime.setText(runtimeText());
         status.setText(!granted ? "已保存到本机，请确认已安装微信输入法后重新打开此页"
                 : StyleProvider.linked(this) ? "自动保存 · 重新调出微信输入法即可查看效果"
@@ -178,16 +212,30 @@ public final class SettingsActivity extends Activity {
     private String runtimeText() {
         StringBuilder out = new StringBuilder();
         GlassStatus s = StyleProvider.status(this);
+        long time = StyleProvider.statusTime(this);
+        long now = System.currentTimeMillis();
+        // A report from before this install describes the code it replaced.
+        // An install time ahead of the clock says nothing about either.
+        if (s != null && time < installed && installed <= now) s = null;
         if (s == null) {
-            out.append("微信输入法还没有上报过。调出一次键盘，再回到此页。");
+            // The same order as the line at the bottom of the page: a grant
+            // the keyboard has not kept yet does not survive its restart.
+            out.append(granted ? "安装或更新后还没有收到微信输入法的上报。请先重载输入法，回到此页，再调出一次键盘。"
+                    : "还没有收到微信输入法的上报。");
+        } else if (s.backdrop == GlassStatus.SKIPPED) {
+            out.append("键盘：").append(s.width).append(" × ").append(s.sheet)
+                    .append("，未套用玻璃。悬浮、全屏或过矮的键盘保持原样");
+        } else if (s.backdrop == GlassStatus.FAILED) {
+            out.append("键盘：").append(s.width).append(" × ").append(s.sheet)
+                    .append("，玻璃效果未能启用，键盘保持原样");
         } else {
             out.append("键盘：").append(s.width).append(" × ").append(s.sheet)
                     .append(s.fits() ? "，键位比例匹配" : "，键位比例不匹配，键帽沿用原轮廓");
             out.append("\n背景：").append(s.backdrop == GlassStatus.BLURRED ? "系统模糊"
-                    : s.backdrop == GlassStatus.CLEAR ? "未叠加系统模糊" : "不透明底板，系统未开启跨窗口模糊");
-            if (s.module != ModuleIdentity.VERSION_CODE)
-                out.append("\n模块：输入法里运行的不是当前版本，请重载输入法");
+                    : s.backdrop == GlassStatus.CLEAR ? "未叠加系统模糊" : "不透明底板，系统模糊未开启或不可用");
         }
+        if (s != null && s.module != ModuleIdentity.VERSION_CODE)
+            out.append("\n模块：输入法里运行的不是当前版本，请重载输入法");
         try {
             PackageInfo host = getPackageManager().getPackageInfo(StyleProvider.TARGET,0);
             out.append("\n气泡：").append(host.getLongVersionCode() == KeyBubbles.HOST_VERSION
@@ -196,8 +244,6 @@ public final class SettingsActivity extends Activity {
         } catch (Exception e) {
             out.append("\n气泡：未找到微信输入法");
         }
-        long time = StyleProvider.statusTime(this);
-        long now = System.currentTimeMillis();
         if (s != null && time > 0) out.append("\n上报：").append(now - time < DateUtils.MINUTE_IN_MILLIS ? "刚刚"
                 : DateUtils.getRelativeTimeSpanString(time,now,DateUtils.MINUTE_IN_MILLIS));
         return out.toString();
@@ -253,8 +299,9 @@ public final class SettingsActivity extends Activity {
         thumb.setColor(Color.WHITE);
         thumb.setStroke(dp(2),dark ? 0xff101614 : 0xff8a9a95);
         thumb.setSize(dp(22),dp(22));
+        // Keep the default offset of half a thumb: its centre then sits on the
+        // hue it selects, and a tap on the thumb leaves the value alone.
         bar.setThumb(thumb);
-        bar.setThumbOffset(0);
         bar.setPadding(dp(12),0,dp(12),0);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b,int value,boolean fromUser) {

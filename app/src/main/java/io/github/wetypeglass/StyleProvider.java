@@ -64,15 +64,20 @@ public final class StyleProvider extends ContentProvider {
         context.getContentResolver().notifyChange(URI,null,0);
     }
 
+    /** Where the keyboard's reports land. The settings page listens to it while it is visible. */
+    static SharedPreferences reports(Context context) {
+        return context.getSharedPreferences(REPORT, Context.MODE_PRIVATE);
+    }
+
     /** The keyboard's last report, or null. */
     static GlassStatus status(Context context) {
-        SharedPreferences p = context.getSharedPreferences(REPORT, Context.MODE_PRIVATE);
+        SharedPreferences p = reports(context);
         if (!p.contains("width")) return null;
         return new GlassStatus(p.getInt("width",0),p.getInt("sheet",0),p.getInt("backdrop",0),p.getInt("module",0));
     }
 
     static long statusTime(Context context) {
-        return context.getSharedPreferences(REPORT, Context.MODE_PRIVATE).getLong("time",0);
+        return reports(context).getLong("time",0);
     }
 
     @Override public boolean onCreate() { return true; }
@@ -82,7 +87,8 @@ public final class StyleProvider extends ContentProvider {
         if (GlassStatus.SELECTION.equals(selection)) {
             // The one thing the keyboard may tell the module: four bounded numbers.
             GlassStatus s = GlassStatus.decode(args);
-            if (s != null) getContext().getSharedPreferences(REPORT, Context.MODE_PRIVATE).edit()
+            // Every keyboard session reports once, so the time is the last time a keyboard came up.
+            if (s != null) reports(getContext()).edit()
                     .putInt("width",s.width).putInt("sheet",s.sheet).putInt("backdrop",s.backdrop)
                     .putInt("module",s.module).putLong("time",System.currentTimeMillis()).apply();
             return null;

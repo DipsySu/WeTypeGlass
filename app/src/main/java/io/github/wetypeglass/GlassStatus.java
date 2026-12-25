@@ -6,21 +6,42 @@ package io.github.wetypeglass;
  */
 final class GlassStatus {
     static final int SOLID = 0, CLEAR = 1, BLURRED = 2;
+    /** A keyboard came up and was left as the host drew it: floating, full screen or too short. */
+    static final int SKIPPED = 3;
+    /** A keyboard came up and the glass could not be drawn on it at all. */
+    static final int FAILED = 4;
     /** The sheet heights, in the 1272-wide design space, on which caps are drawn. Mirrors portrait() in GlassMaterial. */
     static final float MIN_TALL = 960f, MAX_TALL = 1060f;
     static final String SELECTION = "status";
+    /**
+     * A keyboard that had glass can pass through an odd size while the host
+     * puts it away. Only one that stayed without glass for this many
+     * milliseconds is reported as skipped.
+     */
+    static final long SETTLED = 1000;
     private static final int MAX_SIDE = 16384;
     final int width, sheet, backdrop, module;
 
     GlassStatus(int width, int sheet, int backdrop, int module) {
         this.width = clamp(width, 1, MAX_SIDE);
         this.sheet = clamp(sheet, 1, MAX_SIDE);
-        this.backdrop = backdrop == BLURRED || backdrop == CLEAR ? backdrop : SOLID;
+        this.backdrop = backdrop >= SOLID && backdrop <= FAILED ? backdrop : SOLID;
         this.module = Math.max(0, module);
     }
 
     private static int clamp(int value, int low, int high) {
         return Math.max(low, Math.min(high, value));
+    }
+
+    /**
+     * What a session still has to say when its keyboard goes away: FAILED,
+     * SKIPPED, or -1 when the glass it last drew has already reported itself.
+     *
+     * @param without milliseconds since the keyboard was last left as the host drew it
+     */
+    static int atEnd(boolean failed, boolean declined, boolean drew, long without) {
+        if (failed) return FAILED;
+        return declined && (!drew || without >= SETTLED) ? SKIPPED : -1;
     }
 
     /** The sheet height in design units. */

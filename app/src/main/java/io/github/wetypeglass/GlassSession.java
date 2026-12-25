@@ -3,6 +3,7 @@ package io.github.wetypeglass;
 import android.content.res.Configuration;
 import android.graphics.RenderEffect;
 import android.inputmethodservice.InputMethodService;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
@@ -22,15 +23,23 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private final Consumer<Boolean> changed = enabled -> schedule();
     private boolean closed, pending, listening, applied, supportsBlur, daylight;
     private boolean blurFailed;
+    // How the keyboard stood the last time this session looked at it. One
+    // with glass reports as it draws. One that ends without says so then.
+    private boolean drew, declined, failed;
+    private long declinedAt;
+    private int seenWidth, seenSheet;
     private int visibleTop = -1;
     private int width, height, top, left, frameTop;
     private Backdrop backdrop;
     private final KeyBubbles bubbles = new KeyBubbles();
+    private final boolean insets;
 
-    GlassSession(InputMethodService ime, View view, EditorTone hint) {
+    /** @param measured whether this keyboard's insets will reach {@link #insetsChanged}. */
+    GlassSession(InputMethodService ime, View view, EditorTone hint, boolean measured) {
         service = ime;
         frame = view;
         tone = hint;
+        insets = measured;
         styles = new StyleReader(ime, style -> schedule());
         wm = ime.getSystemService(WindowManager.class);
     }
@@ -86,19 +95,28 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         pending = false;
         if (closed) return;
         try {
-            if (!frame.isAttachedToWindow() || !frame.isShown() || !frame.isHardwareAccelerated()
-                    || service.isFullscreenMode()) { releaseMaterial(); return; }
-            View root = frame.getRootView();
             int w = frame.getWidth(), h = frame.getHeight();
+            // Not on screen, or not laid out yet: nothing to draw and nothing to report.
+            if (!frame.isAttachedToWindow() || !frame.isShown() || w <= 0 || h <= 0) { releaseMaterial(); return; }
+            View root = frame.getRootView();
             frame.getLocationInWindow(pos);
             int inset = Math.max(0, visibleTop - pos[1]);
             int sheet = h - inset;
+            // What a report describes is the keyboard, not the window it sits in.
+            seenWidth = w;
+            seenSheet = sheet;
+            // A render effect needs a hardware layer.
+            if (!frame.isHardwareAccelerated()) { failed = true; releaseMaterial(); return; }
+            if (service.isFullscreenMode()) { decline(); return; }
             float density = frame.getResources().getDisplayMetrics().density;
             // Never frost an entire screen, a floating mini-keyboard or a one-line strip.
             if (w < root.getWidth() * 0.84f || sheet < 95f * density
                     || sheet > root.getHeight() * 0.81f
                     || pos[1] + h < root.getHeight() * 0.78f) {
-                releaseMaterial();
+                // A full-height IME window measures as the whole screen until
+                // its first insets arrive. That is not a verdict yet.
+                if (insets && visibleTop < 0 && h > root.getHeight() * 0.81f) releaseMaterial();
+                else decline();
                 return;
             }
             boolean enabled = false;
@@ -130,6 +148,9 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             RenderEffect effect = GlassMaterial.create(w,h,inset,radius,transmit,daylight,style);
             frame.setRenderEffect(effect);
             applied = true;
+            drew = true;
+            declined = false;
+            failed = false;
             bubbles.start(root, frame, inset, daylight, style);
             styles.report(new GlassStatus(w, sheet, backdrop != null ? GlassStatus.BLURRED
                     : transmit ? GlassStatus.CLEAR : GlassStatus.SOLID, ModuleIdentity.VERSION_CODE));
@@ -137,8 +158,22 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
                     + (backdrop != null ? " system blur" : transmit ? " transparent" : " solid"));
         } catch (Throwable e) {
             GlassHook.warn("render disabled", e);
+            // The material itself failed. Whatever was reported before no longer holds.
+            failed = true;
             stop();
         }
+    }
+
+    /**
+     * The keyboard is on screen and stays as the host drew it. Layouts pass
+     * through sizes like this while they settle, so it is only reported if
+     * that is how the session ends.
+     */
+    private void decline() {
+        if (!declined) declinedAt = SystemClock.elapsedRealtime();
+        declined = true;
+        failed = false;
+        releaseMaterial();
     }
 
     private void releaseMaterial() {
@@ -153,6 +188,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     void stop() {
         if (closed) return;
         closed = true;
+        int left = GlassStatus.atEnd(failed, declined, drew, SystemClock.elapsedRealtime() - declinedAt);
+        if (left >= 0) styles.report(new GlassStatus(seenWidth, seenSheet, left, ModuleIdentity.VERSION_CODE));
         styles.stop();
         frame.removeCallbacks(this);
         frame.removeOnAttachStateChangeListener(this);

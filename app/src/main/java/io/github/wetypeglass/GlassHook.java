@@ -90,7 +90,8 @@ public final class GlassHook implements IXposedHookLoadPackage {
     }
 
     private void attach(InputMethodService service) throws Exception {
-        if (service.isFullscreenMode()) { close(); return; }
+        // A full-screen keyboard gets a session as well. It draws nothing and
+        // reports that, instead of leaving the last portrait status on the page.
         Dialog dialog = service.getWindow();
         Window window = dialog == null ? null : dialog.getWindow();
         if (window == null || window.getAttributes().type != WindowManager.LayoutParams.TYPE_INPUT_METHOD) return;
@@ -116,7 +117,7 @@ public final class GlassHook implements IXposedHookLoadPackage {
                 insetsRegistered = true;
             } catch (Throwable e) { warn("using frame bounds", e); }
         }
-        current = new GlassSession(service, frame, tone);
+        current = new GlassSession(service, frame, tone, insetsRegistered);
         current.start();
     }
 

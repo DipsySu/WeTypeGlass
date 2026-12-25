@@ -26,9 +26,6 @@ final class StyleReader {
     private static final String[] KEYS = {
             "mode","transparency","blur","roundness","shine","accent","gradient","strength","hue1","hue2"
     };
-    private static boolean persisted;
-    // Touched on the IO thread only.
-    private static GlassStatus reported;
     // Touched on the IO thread only.
     private static boolean settled;
     private static GlassStyle cached = GlassStyle.DEFAULT;
@@ -37,6 +34,11 @@ final class StyleReader {
     private final Consumer<GlassStyle> changed;
     private volatile boolean closed;
     private boolean watching, reading, refresh;
+    // Both touched on the IO thread only, and both kept per keyboard session:
+    // the module's side can be cleared or reinstalled under a living IME, so
+    // a process-wide "already done" would outlast what it stands for.
+    private boolean persisted;
+    private GlassStatus reported;
     private GlassStyle value = cached;
     private final ContentObserver observer = new ContentObserver(MAIN) {
         @Override public void onChange(boolean selfChange) { load(); }
@@ -104,11 +106,14 @@ final class StyleReader {
     /**
      * Tell the settings page what was drawn. The grant is read-only, so the
      * numbers ride in the arguments of a query that returns nothing.
+     * Each keyboard session sends its first status and then only changes, so
+     * the time on the page is the last time a keyboard came up. A session that
+     * is closing still delivers its last word.
      */
     void report(GlassStatus status) {
         if (closed) return;
         IO.execute(() -> {
-            if (closed || status.equals(reported)) return;
+            if (status.equals(reported)) return;
             try (Cursor none = resolver.query(StyleProvider.URI,null,GlassStatus.SELECTION,status.encode(),null)) {
                 reported = status;
             } catch (RuntimeException ignored) { /* before the first settings visit */ }
