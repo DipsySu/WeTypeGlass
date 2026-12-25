@@ -209,6 +209,12 @@ final class GlassMaterial {
                 bool white = tool || letterPaint(paint.r);
                 float4 surface = white ? float4(1.0)
                                     : float4(0.744,0.766,0.786,1.0);
+                // Over a gradient the fixed pearl reads as a grey patch. The
+                // modifiers take the colour under them instead, a step deeper.
+                if (!white && gradient > 0.5) {
+                    float3 under = plate.rgb/max(plate.a,0.01);
+                    surface.rgb = mix(surface.rgb,mix(under*0.84,float3(1.0),0.10),strength);
+                }
                 glass = mix(plate,surface,white ? 0.885 : 0.805);
                 // White key faces have little headroom. Add contrast just
                 // inside the bevel for reflections above the default level.
