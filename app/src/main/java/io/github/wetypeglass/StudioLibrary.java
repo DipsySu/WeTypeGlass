@@ -23,13 +23,15 @@ final class StudioLibrary {
     private final Activity host;
     private final StudioUi ui;
     private final ThemeSettings current;
+    private final boolean light;
     private final Consumer<ThemeSettings> apply;
     private final ThemeLibrary library;
 
-    StudioLibrary(Activity host, StudioUi ui, ThemeSettings current, Consumer<ThemeSettings> apply) {
+    StudioLibrary(Activity host, StudioUi ui, ThemeSettings current, boolean light, Consumer<ThemeSettings> apply) {
         this.host = host;
         this.ui = ui;
         this.current = current;
+        this.light = light;
         this.apply = apply;
         library = new ThemeLibrary(host);
     }
@@ -63,7 +65,7 @@ final class StudioLibrary {
         applyButton.setContentDescription("应用主题 " + entry.name);
         ui.pad(applyButton, 0, 7, 4, 7);
         View tile = new View(host);
-        tile.setBackground(MistArtwork.swatch(target.light.gradient,target.light,ui.dp(12)));
+        tile.setBackground(MistArtwork.swatch(target.forLight(light).gradient,target.forLight(light),ui.dp(12)));
         applyButton.addView(tile,ui.size(42,42));
         LinearLayout copy = ui.column();
         ui.pad(copy, 11, 0, 5, 0);
@@ -78,11 +80,38 @@ final class StudioLibrary {
         copy.addView(caption, ui.full(WRAP_CONTENT));
         applyButton.addView(copy,ui.flex(WRAP_CONTENT));
         line.addView(applyButton, ui.flex(WRAP_CONTENT));
-        TextView remove = ui.iconButton(StudioIcon.Kind.TRASH, "删除主题 " + entry.name, 18,
-                () -> confirmRemove(entry, picker));
-        line.addView(remove, ui.size(44,44));
+        line.addView(ui.iconButton(StudioIcon.Kind.DOTS,"借用或管理 "+entry.name,21,
+                () -> options(entry,picker)),ui.size(44,44));
         picker.body.addView(line, ui.full(WRAP_CONTENT));
         ui.divider(picker.body);
+    }
+
+    private void options(ThemeLibrary.Entry entry, StudioUi.Picker libraryPicker) {
+        StudioUi.Picker picker = ui.new Picker(entry.name);
+        String name = light ? "浅色" : "深色";
+        picker.note("只调整当前"+name+"外观，另一套和收藏保持不变。");
+        GlassStyle from = entry.settings.forLight(light);
+        GlassStyle to = current.forLight(light);
+        for (boolean colors : new boolean[]{true,false}) {
+            String label = colors ? "只借配色" : "只借玻璃";
+            LinearLayout option = ui.caption(label,colors ? "渐变颜色、强度和首选词颜色"
+                    : "材质、透光度、模糊和高光");
+            ui.pad(option,0,12,0,12);
+            ui.wire(option,() -> {
+                picker.dismiss();
+                libraryPicker.dismiss();
+                GlassStyle next = colors ? to.borrowColors(from) : to.borrowGlass(from);
+                apply.accept(current.withStyle(light,next));
+                toast(name+"已借用「"+entry.name+"」的"+(colors ? "配色" : "玻璃参数"));
+            });
+            picker.body.addView(option,ui.full(WRAP_CONTENT));
+            ui.divider(picker.body);
+        }
+        picker.body.addView(ui.action("删除收藏",15,ui.danger,() -> {
+            picker.dismiss();
+            confirmRemove(entry,libraryPicker);
+        }),ui.full(52));
+        picker.show();
     }
 
     private String description(ThemeSettings settings) {

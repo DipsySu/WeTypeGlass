@@ -381,7 +381,7 @@ public final class SettingsActivity extends Activity {
 
     private StudioLibrary library() {
         save();
-        return new StudioLibrary(this,ui,state.theme,this::setTheme);
+        return new StudioLibrary(this,ui,state.theme,state.light,this::setTheme);
     }
 
     private void slider(Dial kind,String label,int low,int high,int value,String unit) {

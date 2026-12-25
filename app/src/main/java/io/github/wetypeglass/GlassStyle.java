@@ -76,6 +76,16 @@ final class GlassStyle {
                 hue1,hue2,gravity,optics);
     }
 
+    GlassStyle borrowColors(GlassStyle source) {
+        return new GlassStyle(mode,transparency,blur,roundness,shine,source.accent,
+                source.gradient,source.strength,source.hue1,source.hue2,gravity,optics);
+    }
+
+    GlassStyle borrowGlass(GlassStyle source) {
+        return new GlassStyle(mode,source.transparency,source.blur,roundness,source.shine,accent,
+                gradient,strength,hue1,hue2,gravity,optics.withFinish(source.optics.finish()));
+    }
+
     GlassStyle withOptics(Optics next) {
         return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,
                 hue1,hue2,gravity,next);

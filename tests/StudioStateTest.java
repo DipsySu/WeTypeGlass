@@ -76,6 +76,16 @@ public final class StudioStateTest {
 
         state.update(state.current().place(.16f,-.09f));
         GlassStyle source = state.current();
+        GlassStyle donor = dark.finish(GlassStyle.Finish.ICE);
+        GlassStyle colors = source.borrowColors(donor), glass = source.borrowGlass(donor);
+        check(colors.gradient == donor.gradient && colors.hue1==donor.hue1 && colors.hue2==donor.hue2
+                && colors.accent==donor.accent && colors.strength==donor.strength
+                && colors.optics.equals(source.optics) && colors.blur==source.blur, "borrow only palette");
+        check(glass.blur==donor.blur && glass.transparency==donor.transparency
+                && glass.shine==donor.shine && glass.optics.finish()==donor.optics.finish()
+                && glass.roundness==source.roundness && glass.gradient==source.gradient
+                && glass.optics.x()==source.optics.x() && glass.optics.shape()==source.optics.shape()
+                && glass.accent==source.accent && glass.gravity==source.gravity, "borrow only glass");
         state.copyToOther();
         check(source.equals(state.current()) && source.equals(state.theme.dark)
                 && !state.theme.press && state.light, "exact light copy, keeps mode and press");
