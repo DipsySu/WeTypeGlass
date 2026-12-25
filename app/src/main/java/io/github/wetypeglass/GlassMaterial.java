@@ -29,7 +29,7 @@ final class GlassMaterial {
         shader.setFloatUniform("daylight", light ? 1f : 0f);
         // Unit multipliers preserve the 1.5 material at the default slider positions.
         shader.setFloatUniform("transmission", style.transmission());
-        shader.setFloatUniform("shine", style.shine / 50f);
+        shader.setFloatUniform("shine", style.edgeLight());
         // keyBox is measured in design pixels at 3.5 px/dp, including in the preview.
         shader.setFloatUniform("keyRadius", style.roundness * 3.5f);
         shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,

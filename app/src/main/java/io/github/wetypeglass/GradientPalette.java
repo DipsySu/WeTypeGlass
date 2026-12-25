@@ -31,7 +31,8 @@ final class GradientPalette {
 
     static void bind(RuntimeShader shader, GlassStyle style) {
         shader.setFloatUniform("gradient", (float) style.gradient);
-        shader.setFloatUniform("strength", style.strength / 100f);
+        shader.setFloatUniform("strength", style.tintStrength());
+        shader.setFloatUniform("warmth",DayCycle.warmth(style.optics.cycle()));
         shader.setFloatUniform("finish", (float)style.optics.finish());
         shader.setFloatUniform("pattern", (float)style.optics.shape());
         shader.setFloatUniform("tilt", 0f, 0f);
@@ -60,6 +61,7 @@ final class GradientPalette {
             uniform float strength;
             uniform float pattern;
             uniform float finish;
+            uniform float warmth;
             uniform float2 tilt;
             uniform float2 incident;
             uniform float3 tint0;
@@ -167,6 +169,7 @@ final class GradientPalette {
                 }
                 // Hold background brightness in a readable range, even for palettes
                 // that go from near-white to near-black. Preserve the original hues.
+                c = clamp(c+warmth*float3(1.0,0.14,-0.92),0.0,1.0);
                 float l = luma(c);
                 float3 hue = (c-l)*saturation;
                 float3 night = clamp(float3(0.028+0.26*l)+hue,0.025,0.55);

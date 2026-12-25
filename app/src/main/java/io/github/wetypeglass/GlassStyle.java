@@ -71,6 +71,14 @@ final class GlassStyle {
                 gradient,strength,hue1,hue2,gravity,optics.withFinish(preset.ordinal()));
     }
 
+    GlassStyle atHour(int hour) {
+        if (optics.cycle()!=DayCycle.AUTO) return this;
+        return withOptics(optics.withCycle(DayCycle.at(DayCycle.AUTO,hour)));
+    }
+
+    float tintStrength() { return Math.min(1f,strength/100f*DayCycle.tint(optics.cycle())); }
+    float edgeLight() { return Math.min(2f,shine/50f*DayCycle.shine(optics.cycle())); }
+
     GlassStyle withGravity(boolean gravity) {
         return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,
                 hue1,hue2,gravity,optics);

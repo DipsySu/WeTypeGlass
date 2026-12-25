@@ -355,7 +355,7 @@ final class KeyboardPreview extends View {
                         new int[]{stops[3],stops[1],stops[0],stops[2]},new float[]{0,.35f,.45f,1},Shader.TileMode.CLAMP);
                 default -> new LinearGradient(x,y,WIDTH+x,crop()+y,stops,null,Shader.TileMode.CLAMP);
             });
-            paint.setAlpha(Math.round(style.strength*(light ? 0.74f : 0.64f)));
+            paint.setAlpha(Math.round(style.tintStrength()*(light ? 74f : 64f)));
             c.drawRect(0,0,WIDTH,HEIGHT,paint);
             paint.setShader(null);
         }
@@ -396,7 +396,7 @@ final class KeyboardPreview extends View {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(3f);
                     paint.setColor(light ? 0xff93aabb : 0xffffffff);
-                    paint.setAlpha(Math.round(style.shine * (light ? 0.45f : 0.85f)));
+                    paint.setAlpha(Math.round(style.edgeLight() * (light ? 22.5f : 42.5f)));
                     c.drawRoundRect(x-53, y-77, x+53, y+74, radius, radius, paint);
                     if (tiltX != 0 || tiltY != 0) {
                         paint.setShader(new LinearGradient(x-tiltX*255,y-tiltY*400,

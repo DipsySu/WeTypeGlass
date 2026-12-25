@@ -145,7 +145,7 @@ def check_custom_stops():
 
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
-           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0, finish=0):
+           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0, finish=0, warmth=0.):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -164,6 +164,7 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("strength", strength / 100)
     builder.setUniform("pattern", float(pattern))
     builder.setUniform("finish", float(finish))
+    builder.setUniform("warmth",float(warmth))
     builder.setUniform("tilt", list(tilt))
     direction = np.array(tilt) / [.22, .18] if gradient and strength else np.zeros(2)
     builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))
@@ -998,7 +999,7 @@ def bubble_effect():
 
 def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
                   accent=0xFF07C160, gradient=0, strength=75, at=(0.0, 0.0),
-                  hues=DEFAULT_HUES, push=0., tilt=(0., 0.), pattern=0, finish=0):
+                  hues=DEFAULT_HUES, push=0., tilt=(0., 0.), pattern=0, finish=0, warmth=0.):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(bubble_effect())
@@ -1015,6 +1016,7 @@ def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
     builder.setUniform("strength", strength / 100)
     builder.setUniform("pattern", float(pattern))
     builder.setUniform("finish", float(finish))
+    builder.setUniform("warmth",float(warmth))
     builder.setUniform("tilt", list(tilt))
     direction = np.array(tilt) / [.22, .18] if gradient and strength else np.zeros(2)
     builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))

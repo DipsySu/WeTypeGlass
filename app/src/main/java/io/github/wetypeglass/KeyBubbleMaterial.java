@@ -13,7 +13,7 @@ final class KeyBubbleMaterial {
         shader.setFloatUniform("size", (float) width, (float) height);
         shader.setFloatUniform("daylight", light ? 1f : 0f);
         shader.setFloatUniform("transmission", style.transmission());
-        shader.setFloatUniform("shine", style.shine / 50f);
+        shader.setFloatUniform("shine", style.edgeLight());
         shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,
                 ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
         shader.setFloatUniform("sheet", x, y, Math.max(1f, sheetWidth), Math.max(1f, sheetHeight));

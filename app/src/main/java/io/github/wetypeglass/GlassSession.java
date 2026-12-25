@@ -18,6 +18,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private final EditorTone tone;
     private final StyleReader styles;
     private GlassStyle appliedStyle;
+    private int openedAt = -1;
+    private GlassStyle sourceStyle, sessionStyle;
     private GlassMaterial material;
     private RenderEffect resting;
     private boolean pressEnabled;
@@ -137,7 +139,13 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             catch (Throwable ignored) { /* solid fallback */ }
             ThemeSettings theme = styles.value();
             boolean light = useDaylight(theme.mode);
-            GlassStyle style = theme.forLight(light);
+            GlassStyle selected = theme.forLight(light);
+            if (selected != sourceStyle) {
+                if (selected.optics.cycle()==DayCycle.AUTO && openedAt < 0) openedAt = DayCycle.localHour();
+                sessionStyle = selected.atHour(openedAt);
+                sourceStyle = selected;
+            }
+            GlassStyle style = sessionStyle;
             if (applied && width == w && height == h && top == inset && supportsBlur == enabled
                     && daylight == light && style.equals(appliedStyle) && pressEnabled == theme.press
                     && left == frame.getLeft() && frameTop == frame.getTop()) {

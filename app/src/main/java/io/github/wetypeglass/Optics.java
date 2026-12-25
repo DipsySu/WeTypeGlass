@@ -25,14 +25,15 @@ record Optics(int x, int y, int pose, int shape, int finish, int cycle) {
                 moving || pose==RESTORE_MOTION ? RESTORE_MOTION : PLACED,shape,finish,cycle);
     }
 
+    Optics withCycle(int value) { return new Optics(x,y,pose,shape,finish,value); }
     Optics withFinish(int value) { return new Optics(x,y,pose,shape,value,cycle); }
     Optics withShape(int value) { return new Optics(x,y,pose,value,finish,cycle); }
 
     Optics center() { return new Optics(0,0,DEFAULT_POSE,shape,finish,cycle); }
 
     // Keep room for drift from a saved extreme without folding the field over.
-    float horizontal(float delta) { return offset(x,delta,.245f); }
-    float vertical(float delta) { return offset(y,delta,.235f); }
+    float horizontal(float delta) { return offset(placed() ? x : Math.round(DayCycle.x(cycle)*1000),delta,.245f); }
+    float vertical(float delta) { return offset(placed() ? y : Math.round(DayCycle.y(cycle)*1000),delta,.235f); }
 
     private static float offset(int base,float delta,float limit) {
         if (base == 0) return delta;
