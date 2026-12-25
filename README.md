@@ -1,95 +1,105 @@
 <div align="center">
 
-<img src="listing/icon.png" width="96" alt="微信键盘·雾光的图标">
+<img src="listing/icon.png" width="72" alt="雾光图标">
 
-# 微信键盘·雾光 WeTypeGlass
+# 雾光 WeTypeGlass
 
-**给微信输入法的默认皮肤换上磨砂玻璃键帽**
+微信输入法的磨砂玻璃键盘，深浅自动切换。
 
-![版本 2.3.0](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.3.0-4F8EF7) ![Android 13+](https://img.shields.io/badge/Android-13%2B-3DDC84?logo=android&logoColor=white) ![LSPosed 模块](https://img.shields.io/badge/LSPosed-%E6%A8%A1%E5%9D%97-4F8EF7) ![作用域仅微信输入法](https://img.shields.io/badge/%E4%BD%9C%E7%94%A8%E5%9F%9F-%E4%BB%85%E5%BE%AE%E4%BF%A1%E8%BE%93%E5%85%A5%E6%B3%95-07C160)
+**[下载 2.3.0 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/12-2.3.0/WeTypeGlass-2.3.0.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
+
+<sub>Android 13+　·　LSPosed　·　微信输入法默认皮肤</sub>
+
+<p>
+  <img src="docs/images/light-green.png" width="48%" alt="浅色键盘，原色玻璃，微信绿首选词">
+  <img src="docs/images/dark-orange.png" width="48%" alt="深色键盘，雾光渐变，琥珀橙首选词">
+</p>
+
+<sub>同一输入框的实机截图　·　左为原色，右为雾光渐变</sub>
 
 </div>
 
-雾光为微信输入法的默认皮肤加上磨砂底板、圆角键帽和柔和的边缘高光，内置七款键盘渐变配色，也可以自己配一款。键位、触摸范围、拼音联想和候选排序都沿用微信输入法的设置。
+## 快速上手
 
-<div align="center">
-<table>
-  <tr>
-    <td align="center"><img src="docs/images/light-green.png" width="380" alt="跟随浅色应用的键盘截图，首选词为微信绿"></td>
-    <td align="center"><img src="docs/images/dark-orange.png" width="380" alt="固定深色、雾光渐变的键盘截图，首选词为琥珀橙"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>跟随浅色应用 · 微信绿</sub></td>
-    <td align="center"><sub>固定深色 · 雾光渐变 · 琥珀橙</sub></td>
-  </tr>
-</table>
-<sub>两张截图来自同一个系统设置搜索框。左图使用默认设置，键盘渐变为「原色」。右图选了雾光渐变，并调大了键帽圆角和边缘高光。</sub>
-</div>
+1. **安装 APK**　下载并安装上方的 APK。微信输入法选用默认皮肤，另保留一个备用输入法。
+2. **启用模块**　在 LSPosed 启用「微信键盘·雾光」，作用域只勾选 **微信输入法**（`com.tencent.wetype`）。
+3. **重载输入法**　保存正在输入的内容，切到备用输入法。在系统应用设置里强行停止微信输入法，再切回来。
+4. **打开设置**　从 **LSPosed → 模块 → 微信键盘·雾光 → Run（运行）** 进入。雾光没有桌面图标。
 
-## 配色方案
+## 自定义外观
 
-七款渐变会铺在候选栏和键盘底板下。浅色、深色各自保存一套外观，选择「跟随应用」时会随应用切换，选择固定模式时只使用指定的一套。选中的首选词和键帽一起透出底下的颜色。
+点预览下方的 **浅色** 或 **深色**，分别设置两套外观。默认跟随应用自动切换。想一直用其中一套，点右侧的 **跟随应用**，选「固定浅色」或「固定深色」。
 
-<div align="center">
-<img src="docs/images/palette.jpg" width="880" alt="配色海报：雾光、香槟、抹茶、东京夜、加州霞、冰川、紫藤七款渐变的深色与浅色键盘截图">
-<br>
-<sub>键盘均为真机截图，渐变强度为默认的 75%。背景为生成的装饰图。</sub>
-</div>
+| 页面 | 调整项 | 试一试 |
+| --- | --- | --- |
+| 渐变 | 七款预设、自定义双色、强度、重力流动 | 选「紫藤」并打开重力流动，倾斜手机或横拖预览 |
+| 玻璃 | 透光度、模糊半径、边缘高光 | 用纯白、纯黑或壁纸检查可读性，仅影响预览 |
+| 按键 | 键帽圆角、首选词颜色、液态玻璃按压反馈 | 轻点预览里的字母，查看下压和回弹效果 |
 
-## 安装与更新
+调整会自动保存在本机，收起再调出键盘即可生效。点 **存为主题** 可以保存整套搭配，以后从右上角 **主题收藏** 一键切换。
 
-1. 准备好可用的 LSPosed 和微信输入法，保留一个系统输入法备用。先在微信输入法中选择默认皮肤。
-2. 从 LSPosed 仓库或 [GitHub Releases](https://github.com/DipsySu/WeTypeGlass/releases) 下载雾光的 **APK**，用安卓系统安装。它没有桌面入口。源码 ZIP 用于开发，无需在 KernelSU 或 Magisk 中刷入。
-3. 在 LSPosed 中启用「微信键盘·雾光」，作用域只勾选 **微信输入法**（`com.tencent.wetype`）。微信、系统框架和其他输入法均无需勾选。
-4. 保存未完成的输入，暂时切到备用输入法。停止微信输入法，再切回微信输入法，用一个空白输入框查看效果。更新或禁用后也按这一步重载。
+<details>
+<summary>查看设置页和七款渐变的深浅色实机对比</summary>
 
-**覆盖更新**　请使用同一包名、同一签名的升级包。正式版为 `io.github.dipsysu.wetypeglass`，开发版保留 `io.github.wetypeglass`。可以同时安装，设置独立，**请只在 LSPosed 启用其中一个版本**。
+<p align="center">
+  <img src="docs/images/settings.png" width="300" alt="雾光设置页，浅色使用紫藤，深色使用原色">
+</p>
 
-**恢复微信输入法原样**　先切到备用输入法，禁用或卸载雾光，再重载微信输入法。无需清除输入法数据。
+点键盘右上角的箭头可展开底排。渐变强度默认为 75%，选回「原色」或调至 0% 即可关闭渐变。
 
-## 调整外观
+「存为主题」会一起保存深浅两套外观、配色模式和动效。保存同名主题时会先询问是否更新。
 
-雾光没有桌面图标。在 **LSPosed → 模块 → 微信键盘·雾光 → Run（运行）** 打开设置页。顶部键盘实时预览调整结果，点键盘右上角的箭头可以展开底排。外观会自动保存在本机，收起再调出微信输入法即可查看实际效果。
+<p align="center">
+  <img src="docs/images/palette.jpg" width="880" alt="雾光、香槟、抹茶、东京夜、加州霞、冰川、紫藤的深浅色对比">
+  <br>
+  <sub>键盘为真机截图，渐变强度 75%。海报背景为生成的装饰图。</sub>
+</p>
 
-- **深浅色**　默认「跟随应用」。点预览下方的「浅色」或「深色」分别配置两套外观，旁边会显示各自的渐变名称。切换预览不会锁定键盘配色。想一直用其中一套，点右侧的「跟随应用」，选择「固定浅色」或「固定深色」。
-- **渐变**　默认「原色」，不加渐变。另有雾光、香槟、抹茶、东京夜、加州霞、冰川、紫藤七款，也可在「自定义渐变」里拖动两条色带，选好起始色和结束色后点「使用渐变」。渐变强度默认 75%，调到 0% 或选回「原色」即可恢复原有玻璃效果。
-- **重力流动**　在「渐变强度」下方打开。倾斜手机，顶部预览和实际键盘的颜色会随之流动，键位保持不动。也可以在上方预览里横拖试试。浅色和深色可分别开关，默认关闭。选「原色」或将强度调到 0% 会暂停感应。
-- **玻璃**　调整透光度（默认 44%）、模糊半径（默认 23 dp）和边缘高光（默认 50%）。用纯白、纯黑或示例壁纸检查可读性，这些底图只影响预览。「还原玻璃参数」只重置当前配色下的这三项。
-- **按键**　调整键帽圆角（默认 8 dp）和首选词颜色（默认微信绿）。打开「液态玻璃按压反馈」后，轻点顶部字母可试按。这个开关由深浅色共用。实际键盘依靠普通按键气泡触发动效，关闭按键气泡后不会触发。
-- **主题收藏**　点「存为主题」为整套搭配命名，保存两套外观、重力流动、配色模式和按压反馈。点右上角「主题收藏」即可应用或删除，保存同名主题时会先确认是否更新。
+</details>
 
-右上角「⋯」中有「运行状态」和「恢复默认」。恢复默认会还原两套外观、跟随应用和按压反馈，保留已收藏的主题。
+## 常见问题
 
-「运行状态」显示最近一次调出键盘时的键位比例、背景模糊和气泡适配情况。悬浮、全屏等未套用玻璃的键盘也会显示。安装或更新后，如果还没有收到上报或微信输入法尚未读取过设置，请先重载输入法，回到设置页，再调出一次键盘。预览使用本地样例，实际效果会随应用背景和系统模糊能力变化。
+<details>
+<summary>安装后没变化，或者看不到背景模糊？</summary>
 
-<div align="center">
-<img src="docs/images/settings.png" width="300" alt="雾光设置页中浅色使用紫藤，深色使用原色，顶部可打开主题收藏">
-</div>
+确认只启用了一个雾光版本，作用域只勾选了微信输入法。微信和系统框架无需勾选。按上面的步骤重载输入法，打开一次雾光设置，再调出键盘。
 
-## 兼容性
+回到设置页，点 **右上角 ⋯ → 运行状态**，查看最近一次键盘上报的键位比例、背景模糊和气泡适配情况。系统未开启或不支持跨窗口模糊时，雾光会使用不透明底板。悬浮、全屏等布局可能保留原样。
 
-| 状态 | 适用范围 |
-| --- | --- |
-| 🟢 **已实测** | OPPO Find X9 Pro（PLG110），ColorOS 17 / Android 17。微信输入法 4.0.2（60201），默认皮肤，竖屏 26 键和数字面板。悬浮键盘保持微信输入法原样，不套用玻璃。 |
-| 🟡 **理论兼容** | 雾光不检查手机品牌。其他机型需运行 Android 13 及以上并启用 LSPosed，建议先用微信输入法 4.0.2 的默认皮肤测试。 |
-| ⚪ **待验证** | 其他微信输入法版本、自定义皮肤、横屏和手写布局。 |
+</details>
 
-键帽轮廓随键盘宽度缩放，其他分辨率目前只做过模拟测试。键位不匹配时会沿用原键轮廓着色。系统不支持或未开启跨窗口模糊时，底板会改用不透明渐变。长期耗电尚未测试。
+<details>
+<summary>为什么有些应用没有自动切换深浅色？</summary>
 
-## 配色与隐私
+Android 14 及以上会尝试根据输入框的正文颜色判断背景，浅色文字对应深色键盘，深色文字对应浅色键盘。Android 13 跟随系统主题。遇到密码框、禁止个性化学习的输入框或无法判断文字颜色的情况，也会跟随系统。ColorOS 桌面全局搜索保留深色玻璃。
 
-选择「跟随应用」时，Android 14 及以上会尝试按当前输入框的正文颜色估计背景。浅字使用深色玻璃，深字使用浅色键盘。对密码框、禁止个性化学习的输入框、颜色不明确或未提供样式的应用，以及 Android 13，使用系统主题。ColorOS 桌面全局搜索保留深色玻璃。应用内切换主题后，必要时收起再打开键盘。点「跟随应用」可以改为固定配色。
+应用内切换主题后，可以收起再打开键盘。想一直用同一套外观，点「跟随应用」切换为固定模式。
 
-设置页在本机保存配色模式、浅色与深色各自的外观参数和重力流动开关，以及按压反馈开关，并通过[只授予读取权限的接口](https://github.com/DipsySu/WeTypeGlass/blob/main/app/src/main/java/io/github/wetypeglass/StyleProvider.java)提供当前生效的配置给微信输入法。主题收藏单独保存在模块私有目录，输入法不会读取收藏名称或列表。预览使用本地绘制的示例键盘和候选词。每次调出键盘，输入法会在同一个接口的查询里带上四个数字报给设置页：键盘区域的宽和高、有没有套用玻璃和系统模糊、输入法里运行的模块版本。雾光把这四个数字和收到的时间存在本机，「更多设置」里的「运行状态」据此显示键位比例是否匹配。接口不接收其他内容。
+</details>
 
-渲染代码在输入法进程内运行。自动配色通过输入连接请求文字样式，只取颜色用于判断，使用应用包名识别桌面搜索。按压反馈仅跟随已显示的普通按键气泡的位置和显隐，不读取触摸、按键或编辑内容。重力流动仅在显示启用了该效果的键盘或设置页预览时使用加速度计，放稳后停止更新渐变，收起后停止监听。传感器读数只用于当次绘制，不保存、不上传。模块不采集输入内容、按键或剪贴板，不截屏，不写入应用访问历史。清单没有声明网络或存储权限。安装前可检查[入口](https://github.com/DipsySu/WeTypeGlass/blob/main/app/src/main/java/io/github/wetypeglass/GlassHook.java)和[配色判断](https://github.com/DipsySu/WeTypeGlass/blob/main/app/src/main/java/io/github/wetypeglass/EditorTone.java)。
+<details>
+<summary>重力流动或按压反馈没有反应？</summary>
 
-## 开发与反馈
+- **重力流动**　浅色和深色各有一个开关，默认关闭。先选一款渐变，将强度调到 0% 以上，再打开下方的开关。手机放稳后颜色停止更新，收起键盘后停止监听。长期耗电尚未实测。
+- **按压反馈**　深浅色共用一个开关。实际键盘依靠微信输入法的普通按键气泡触发。关闭气泡、系统禁用动画或气泡版本未适配时，按压动效不会触发。
 
-- [构建与测试](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/BUILDING.md)
-- [正式签名与 1Password 配置](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/SIGNING.md)
-- [LSPosed 收录与发布](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/PUBLISHING.md) · [隐私说明](https://github.com/DipsySu/WeTypeGlass/blob/main/listing/PRIVACY.md)
-- [版本记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
-- 欢迎在 [Issues](https://github.com/DipsySu/WeTypeGlass/issues) 分享兼容性测试结果，附上机型、系统版本、微信输入法版本、皮肤、键盘布局和实际效果。如有异常，请补充复现步骤。截图只保留键盘区域，避开聊天、剪贴板建议和私人候选词。
+</details>
 
-这是独立的第三方外观模块，未附带微信输入法或小布输入法的安装包。
+<details>
+<summary>如何更新、重置外观或卸载？</summary>
+
+- **更新**　正式版包名为 `io.github.dipsysu.wetypeglass`。使用同签名的新版 APK 覆盖安装，再重载输入法。开发版（`io.github.wetypeglass`）和预览版的设置各自独立，切换版本前请停用旧模块。
+- **重置**　「玻璃 → 还原玻璃参数」只重置当前配色的三项玻璃设置。「右上角 ⋯ → 恢复默认」重置两套外观、配色模式和按压反馈，保留收藏。
+- **卸载**　切到备用输入法，禁用或卸载雾光，再重载微信输入法。无需清除微信输入法数据。
+
+</details>
+
+## 兼容性与隐私
+
+**已实测**　OPPO Find X9 Pro（PLG110），ColorOS 17 / Android 17，微信输入法 4.0.2（60201），默认皮肤、竖屏 26 键和数字面板。其他机型、输入法版本、自定义皮肤、横屏和手写布局仍待验证。
+
+雾光是独立的第三方外观模块。键位、触摸范围和候选排序沿用微信输入法的设置。模块不记录输入内容、按键或剪贴板，不截屏，无网络和存储权限。配色与收藏保存在本机，重力感应读数不保存、不上传。[查看隐私说明](https://github.com/DipsySu/WeTypeGlass/blob/main/listing/PRIVACY.md)
+
+**[反馈问题](https://github.com/DipsySu/WeTypeGlass/issues)** 时请附机型、系统和输入法版本、皮肤、键盘布局及复现步骤。截图请只保留键盘区域，避开私人候选词和剪贴板建议。
+
+[构建与测试](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/BUILDING.md) · [正式签名](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/SIGNING.md) · [模块发布](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/PUBLISHING.md)
