@@ -772,17 +772,15 @@ def check_modifier_tint():
                         f"{label}: modifier steps {np.round(step, 1)} from the plate"
                     assert max(step) - min(step) < 1.5, \
                         f"{label}: modifier step depends on the page, {np.round(step, 1)}"
-                    # The price: over a dark page the legend sits on a darker
-                    # face. Readable at the default transparency. On the
-                    # clearest sheets, where it would be lost over black, the
-                    # face stays lighter than the opaque key was instead.
+                    # On the clearest sheets the key can be lighter than its
+                    # opaque counterpart so black ink still reads over black.
                     tint = 0.756 * under[face, :3] + 25.5
                     opaque = 0.195 * over(under[face], 255) + 0.805 * (stock + (tint - stock) * strength / 100)
                     lighter = over(out[face], 255) - opaque
                     assert abs(lighter).max() < 3 or strength < 41 and transparency == 80 and -3 < lighter.min(), \
                         f"{label}: modifier is {np.round(over(out[face], 255))} on white, not {np.round(opaque)}"
                     legend = [contrast(over(out[stroke], page), over(out[face], page)) for page in (0, 30)]
-                    assert legend[0] > 3 and legend[1] > (5 if transparency == 44 else 3.4), \
+                    assert min(legend) >= 4.5 and (transparency != 44 or legend[1] > 5), \
                         f"{label}: modifier legend contrast on black and on a dark page is {np.round(legend, 2)}"
 
         # The key takes the plate's colour in step with the strength. It lets
@@ -821,9 +819,11 @@ def check_modifier_tint():
         for transparency, strength in ((44, 100), (80, 25)):
             style = dict(daylight=True, gradient=preset, strength=strength, transparency=transparency)
             out, under = strip(keys, **style), strip(bare, **style)
-            for face, _ in ends:
+            for face, stroke in ends:
                 assert abs(out[face, 3] - under[face, 3]) <= 2, \
                     f"{label}: modifier alpha {out[face, 3]} on a plate of {under[face, 3]}"
+                ratio = contrast(over(out[stroke], 0), over(out[face], 0))
+                assert ratio >= 4.5, f"{label}: fallback contrast on black is {ratio:.2f}"
                 step = steps(out, under, face)
                 assert -45 < min(step) and max(step) < -12 and max(step) - min(step) < 1.5, \
                     f"{label}: modifier steps {np.round(step, 1)} from the plate at {strength}%"
@@ -847,6 +847,48 @@ def check_modifier_tint():
     button, plate = bar[252], bar[180]
     assert luma(button) > luma(plate) + 10 and button[3] > plate[3] + 10, \
         f"gradient tinted a toolbar button: {button} on a plate of {plate}"
+
+
+def check_modifier_legends_at_high_transparency():
+    # Tokyo Night at 30%, with a grey return key in place of the blue action.
+    keys = (("分词", 651, 45, 91), ("删除", 651, 1135, 1181),
+            ("123", 837, 45, 100), ("换行", 837, 1050, 1132))
+
+    def row(pixels, y, transparency):
+        return render(pixels, True, 0, density=3.5, clip=(0, y, 1272, y + 1), daylight=True,
+                      gradient=4, strength=30, transparency=transparency)[y].astype(int)
+
+    for night in (False, True):
+        skin = "charcoal skin" if night else "light skin"
+        pixels, bare = (third_row(night, kind) for kind in ("modifier", None))
+        deep, ink = (65, 236) if night else ([184, 189, 196], 28)
+        for left, right in ((17, 184), (1009, 1256)):
+            pixels[763:911, left:right, :3] = deep
+        for x in (100, 1132):
+            pixels[815:863, x - 4:x + 4, :3] = ink
+
+        under = {y: row(bare, y, 80) for y in (651, 837)}
+        for transparency in (44, 50, 60, 70, 80):
+            rows = {y: row(pixels, y, transparency) for y in (651, 837)}
+            for name, y, face, stroke in keys:
+                ratio = contrast(over(rows[y][stroke], 0), over(rows[y][face], 0))
+                assert ratio >= 4.5, \
+                    f"{skin}, transparency {transparency}, {name}: black-page contrast {ratio:.2f}"
+                if transparency == 80:
+                    # Sample the bare gradient at the same point as the face.
+                    face_luma = luma(over(rows[y][face], 128))
+                    plate_luma = luma(over(under[y][face], 128))
+                    assert plate_luma - face_luma >= 10, \
+                        f"{skin}, {name}: high-transparency key merged with the plate"
+
+        # Only neutral modifier ink darkens. Check a letter and coloured Shift.
+        clear = row(pixels, 651, 80)
+        assert luma(over(clear[230], 0)) > 180, f"{skin}: high-transparency letter cap went dark"
+        assert np.allclose(clear[256], row(pixels, 651, 44)[256], atol=1), f"{skin}: letter ink changed"
+        pixels[620:683, 87:95, :3] = [230, 80, 70]
+        shown = over(row(pixels, 651, 80)[91], 0)
+        assert shown[0] > shown[1] + 42 and shown[0] > shown[2] + 42, \
+            f"{skin}: highlighted Shift lost its colour {np.round(shown)}"
 
 
 def bubble_effect():
@@ -1002,5 +1044,6 @@ if __name__ == "__main__":
     check_custom_gradient()
     check_light_gradients()
     check_modifier_tint()
+    check_modifier_legends_at_high_transparency()
     check_key_bubbles()
     print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, gradients, custom gradient, light gradient depth, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour and key bubbles")

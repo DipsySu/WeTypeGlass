@@ -60,19 +60,23 @@ final class GlassMaterial {
             return mix(pearl,mix(under*0.84,float3(1.0),0.10),amount);
         }
 
-        // An opaque face on a translucent sheet is only deeper than the sheet
-        // while the page behind is light. Over a dark page it melts into the
-        // sheet. So the face gives up the opacity it has over the sheet, and
-        // the white that opacity was hiding with it: on a white page nothing
-        // changes, and on any other page the step to the sheet stays what it
-        // is there. On the clearest sheets that would leave the face too dark
-        // for its own legend once the page is black, so there it keeps some
-        // of the white. Eases in over the first tenth of the strength, so
-        // that strength 0 is the plain keyboard.
+        // Premultiplied RGB is what will be visible over pure black. Keep
+        // enough light for black ink, with room for a step up to the sheet.
+        const float MIN_FACE = 0.465;
+        const float MIN_SHEET = MIN_FACE + 0.055;
+
+        // Match the sheet's alpha so the step survives a change of page.
+        // Remove the white that the old opacity hid, down to the ink limit.
         float4 seeThrough(float4 key, float4 plate, float amount) {
             float extra = max(key.a-plate.a,0.0)*amount*smoothstep(0.0,0.10,strength);
-            float hidden = min(extra,max(luma(key.rgb)-0.42,0.0));
+            float hidden = min(extra,max(luma(key.rgb)-MIN_FACE,0.0));
             return float4(clamp(key.rgb-hidden,0.0,key.a-extra),key.a-extra);
+        }
+
+        // Leave the default slider position alone. Darken the print before
+        // the cap reaches its minimum, including at low gradient strengths.
+        float modifierInk() {
+            return frost*smoothstep(1.0,1.36,transmission)*smoothstep(0.0,0.08,strength);
         }
         float cap(float lum, float base, float night) {
             float normal = smoothstep(0.918, 0.969, lum);
@@ -226,6 +230,7 @@ final class GlassMaterial {
             float reflectance = 0.142 + 0.006*(1.0-height*height) + shine*bevel;
             float4 glass = mix(plate,float4(1.0),reflectance);
             float paper = luma(paint);
+            float boost = 0.0;
             if (daylight > 0.5) {
                 // Cool pearl modifiers against warmer, translucent white caps.
                 bool white = tool || letterPaint(paint.r);
@@ -239,7 +244,10 @@ final class GlassMaterial {
                 // inside the bevel for reflections above the default level.
                 float shade = 0.052*max(shine-1.0,0.0)*shoulder*(1.0-rim);
                 glass.rgb *= 1.0-shade;
-                if (follows) glass = seeThrough(glass,plate,1.0);
+                if (follows) {
+                    glass = seeThrough(glass,plate,1.0);
+                    boost = modifierInk();
+                }
                 glass = mix(glass,float4(1.0),shine*(0.103*rim+0.025*shoulder));
             }
             // A tighter radius reveals the host key's old corner. It holds
@@ -282,7 +290,11 @@ final class GlassMaterial {
                 }
                 // Retain saturated accents such as a highlighted Shift icon.
                 float colour = max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
-                float3 label = mix(float3(mix(0.929,0.098,daylight)),c,smoothstep(0.073,0.22,colour));
+                float accent = smoothstep(0.073,0.22,colour);
+                // Restore full coverage in the centre of neutral strokes,
+                // keeping antialiased edges and the host's coloured icons.
+                ink = mix(ink,min(1.0,ink*1.07),boost*(1.0-accent));
+                float3 label = mix(float3(mix(0.929,0.098,daylight)*(1.0-boost)),c,accent);
                 glass = mix(glass,float4(label,1.0),ink);
             }
             return mix(plate,glass,shape);
@@ -370,6 +382,9 @@ final class GlassMaterial {
                 // visible at full strength and preserve an opaque fallback.
                 float opacity = mix(alpha,1.0,0.70);
                 plate = mix(plate,float4(backdropTint(uv)*opacity,opacity),strength);
+                // Only the clearest parts need help separating the key from
+                // the sheet. Adding equal RGB and alpha leaves white unchanged.
+                plate += float4(day*smoothstep(0.0,0.10,strength)*max(MIN_SHEET-luma(plate.rgb),0.0));
             }
             plate = mix(plate,float4(1.0),0.085*ring*shine);
             if (panel > 0.5 && u.y >= 196.0) {
@@ -446,7 +461,19 @@ final class GlassMaterial {
                 rgb = mix(rgb,key.rgb,day);
                 alpha = mix(alpha,key.a,day);
             }
-            rgb = mix(rgb, float3(mix(0.942,0.098,day)), ink);
+            float printLevel = mix(0.942,0.098,day);
+            // On an unrecognised layout the stroke itself is neutral. Check
+            // for the host's cool grey paint beside it, away from the strip.
+            if (day > 0.5 && night < 0.1 && gradient > 0.5 && modifierInk() > 0.0
+                    && uv.y >= 0.19 && neutral > 0.5 && ink > 0.0) {
+                float2 dx = float2(10.0*scale,0.0);
+                float3 left = float3(content.eval(p-dx).rgb);
+                float3 right = float3(content.eval(p+dx).rgb);
+                if ((modifierPaint(left.r) && left.b-left.r > 0.025)
+                        || (modifierPaint(right.r) && right.b-right.r > 0.025))
+                    printLevel *= 1.0-modifierInk();
+            }
+            rgb = mix(rgb, float3(printLevel), ink);
             alpha = mix(alpha, 1.0, ink);
 
             // Preserve artwork, including the green toolbar logo.
