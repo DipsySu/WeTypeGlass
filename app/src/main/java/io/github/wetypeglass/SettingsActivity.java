@@ -218,12 +218,16 @@ public final class SettingsActivity extends Activity {
                 return true;
             });
             tools.addView(compare,ui.size(72,44));
+            tools.addView(ui.action("试打",13,ui.ink,() -> {
+                save();
+                StudioTryout.show(this,ui);
+            }),ui.size(50,44));
             tools.addView(new View(this),ui.flex(1));
         }
         if (state.current().optics.placed() && !draft) {
             tools.addView(ui.action("复原",13,ui.muted,() -> placeLight(true)),ui.size(50,44));
         }
-        TextView freeze = ui.action("定格光影",14,ui.sea,() -> placeLight(false));
+        TextView freeze = ui.action(ui.largeType ? "定格" : "定格光影",14,ui.sea,() -> placeLight(false));
         ui.pad(freeze,10,0,10,0);
         freeze.setBackground(ui.shape(ui.light ? 0x95ffffff : 0x3d102337,19));
         tools.addView(freeze,ui.size(WRAP_CONTENT,36));

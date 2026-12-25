@@ -83,6 +83,12 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         // Compare only this identifier. Never retain the editor or the name.
         EditorInfo editor = service.getCurrentInputEditorInfo();
         if (editor == null || "com.heytap.quicksearchbox".equals(editor.packageName)) return false;
+        // The studio's disposable editor explicitly declares its tone. Keep
+        // NO_PERSONALIZED_LEARNING and avoid requesting any cursor updates.
+        if (editor.privateImeOptions != null && ModuleIdentity.AUTHORITY.equals(editor.packageName+".style")) {
+            if ("wetypeglass.test.light".equals(editor.privateImeOptions)) return true;
+            if ("wetypeglass.test.dark".equals(editor.privateImeOptions)) return false;
+        }
         return tone.daylight(service, editor, mode == Configuration.UI_MODE_NIGHT_NO);
     }
 
