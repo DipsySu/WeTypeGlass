@@ -3,7 +3,7 @@ package io.github.wetypeglass;
 /** One editor. Only the theme is persisted, never the tab, test backdrop or preview pose. */
 final class StudioState {
     static final String[] MODES = {"跟随应用","固定浅色","固定深色"};
-    static final int GRADIENT = 0, GLASS = 1, KEYS = 2;
+    static final int GRADIENT = 0, GLASS = 1, KEYS = 2, THEMES = 3;
     enum Dial { STRENGTH, TRANSPARENCY, BLUR, SHINE, RADIUS }
     ThemeSettings theme;
     boolean light;

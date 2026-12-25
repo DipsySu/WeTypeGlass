@@ -819,6 +819,26 @@ def contrast(first, second):
     return (high + 0.05) / (low + 0.05)
 
 
+def check_curated_contrast():
+    # Render the exact files offered by the gallery. Compare each first
+    # suggestion and letter with its face over pure black and pure white.
+    themes = sorted((ROOT/"gallery/themes").glob("*.wtg"))
+    assert len(themes)==6
+    for path in themes:
+        row = list(map(int, path.read_text().splitlines()[2].split(',')))
+        for day,offset,optics in ((True,1,23),(False,10,29)):
+            tr,_,radius,shine,accent,gradient,strength,h1,h2 = row[offset:offset+9]
+            opts = dict(daylight=day,transparency=tr,roundness=radius,shine=shine,
+                        accent=accent,gradient=gradient,strength=strength,hues=(h1,h2),
+                        pattern=row[optics+3],finish=row[optics+4])
+            cap = portrait_fixture()
+            cap[71:184,16:230,:3] = 251
+            cap[97:151,63:71,:3] = [38,168,107]
+            r = render(cap,True,0,3.5,(10,69,232,290),**opts).astype(float)
+            ratios = [contrast(over(r[y,x],bg),over(r[y,x-14],bg)) for y,x in ((123,67),(280,68)) for bg in (0,255)]
+            assert min(ratios) >= 4.5, (path.stem,day,"curated contrast",ratios)
+
+
 def check_modifier_tint():
     # On a light keyboard the modifiers are a cool pearl, one step deeper than
     # the plate. Over a gradient they take the colour under them instead and
@@ -1384,6 +1404,7 @@ if __name__ == "__main__":
     check_custom_gradient()
     check_light_gradients()
     check_gravity_tilt()
+    check_curated_contrast()
     check_modifier_tint()
     check_modifier_legends_at_high_transparency()
     check_press()
@@ -1395,4 +1416,4 @@ if __name__ == "__main__":
     check_dark_coatings()
     check_field_shapes()
     check_finishes()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, symbol lenses, candidate glass, gradients, custom gradient, light gradient depth, gravity tilt, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, light direction, four day phases, shapes and finishes")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, symbol lenses, candidate glass, gradients, custom gradient, light gradient depth, gravity tilt, curated contrast, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, light direction, four day phases, shapes and finishes")

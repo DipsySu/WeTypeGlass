@@ -34,7 +34,7 @@ public final class SettingsActivity extends Activity {
     private static final String[] FINISH_NAMES = java.util.Arrays.stream(FINISHES)
             .map(f -> f.title).toArray(String[]::new);
     private static final String[] SHAPES = {"原样","柔雾","极光","地平线","弥散","光带"};
-    private static final String[] TABS = {"渐变","玻璃","按键"};
+    private static final String[] TABS = {"渐变","玻璃","按键","主题"};
     private static final String[] BACKGROUNDS = {"自动","纯白","纯黑","壁纸"};
     private static final int[] COLORS = {0xff07c160,0xff168dd8,0xff546fee,0xff9e61de,0xffe05687,0xffe87926};
     private static final String[] NAMES = {"微信绿","湖蓝","靛蓝","鸢尾紫","玫瑰粉","琥珀橙"};
@@ -42,6 +42,8 @@ public final class SettingsActivity extends Activity {
     private StudioState state;
     private ThemeSettings persisted;
     private StudioHistory history;
+    private StudioExchange exchange;
+    private boolean fineGlass, fineColor;
     private TextView undo, redo, compare;
     private final Runnable endComparison = () -> compare(false);
     private StudioUi ui;
@@ -64,8 +66,12 @@ public final class SettingsActivity extends Activity {
         history = previous instanceof StudioHistory h && h.current().equals(persisted)
                 ? h : new StudioHistory(persisted);
         state = new StudioState(persisted,bundle==null ? daylight : bundle.getBoolean("light",daylight));
+        state.tab = StudioState.THEMES;
+        exchange = new StudioExchange(this,this::setTheme,() -> ui,bundle);
         if (bundle != null) {
-            state.tab = bundle.getInt("tab");
+            fineGlass = bundle.getBoolean("fineGlass");
+            fineColor = bundle.getBoolean("fineColor");
+            state.tab = bundle.getInt("tab",StudioState.THEMES);
             state.backdrop = bundle.getInt("backdrop");
         }
         dense = config.screenHeightDp < 830;
@@ -88,23 +94,26 @@ public final class SettingsActivity extends Activity {
         stage.setClipToPadding(false);
         page.addView(stage,ui.full(WRAP_CONTENT));
         header = ui.row();
-        stage.addView(header,ui.full(dense ? 55 : 66));
+        stage.addView(header,ui.full(dense ? 51 : 60));
         preview = new KeyboardPreview(this);
         preview.setElevation(ui.dp(6));
         preview.setOutlineAmbientShadowColor(0x50553a77);
         preview.setOutlineSpotShadowColor(0x80402a62);
         preview.setCompact(config.screenHeightDp < 695);
-        if (bundle != null) preview.setExpanded(bundle.getBoolean("expanded"));
+        preview.setExpanded(bundle != null ? bundle.getBoolean("expanded")
+                : (config.screenHeightDp >= 725 && !ui.largeType) || shortWindow);
         stage.addView(preview,ui.full(WRAP_CONTENT));
         profiles = ui.largeType ? ui.column() : ui.row();
         if (ui.largeType) {
             profiles.setGravity(Gravity.CENTER);
             ui.pad(profiles,0,8,0,2);
         }
-        stage.addView(profiles,ui.full(ui.largeType ? WRAP_CONTENT : dense ? 58 : 69));
+        stage.addView(profiles,ui.full(ui.largeType ? WRAP_CONTENT : dense ? 53 : 61));
 
         tools = ui.row();
-        stage.addView(tools,ui.full(44));
+        LinearLayout.LayoutParams toolRow = ui.full(44);
+        toolRow.bottomMargin = ui.dp(9);
+        stage.addView(tools,toolRow);
         preview.onDraftChange(this::updateTools);
 
         desk = ui.column();
@@ -113,7 +122,7 @@ public final class SettingsActivity extends Activity {
         if (!shortWindow) panel.weight = 1;
         page.addView(desk,panel);
         nav = ui.row();
-        desk.addView(nav,ui.full(dense ? 54 : 62));
+        desk.addView(nav,ui.full(dense ? 53 : 59));
         controls = ui.column();
         scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -151,6 +160,10 @@ public final class SettingsActivity extends Activity {
         GradientDrawable edge = ui.shape(Color.TRANSPARENT,20);
         edge.setStroke(ui.dp(.8f),ui.light ? 0xbbffffff : 0x35ffffff);
         preview.setForeground(edge);
+        GradientDrawable rail = ui.shape(ui.light ? 0x80ffffff : 0x34111d2a,23);
+        rail.setStroke(ui.dp(.65f),ui.light ? 0xbbffffff : 0x26ffffff);
+        tools.setBackground(rail);
+        ui.pad(tools,4,0,4,0);
         header.removeAllViews();
         ImageView logo = new ImageView(this);
         logo.setImageResource(getApplicationInfo().icon);
@@ -247,7 +260,7 @@ public final class SettingsActivity extends Activity {
         }
         TextView freeze = ui.action(ui.largeType ? "定格" : "定格光影",14,ui.sea,() -> placeLight(false));
         ui.pad(freeze,10,0,10,0);
-        freeze.setBackground(ui.shape(ui.light ? 0x95ffffff : 0x3d102337,19));
+        freeze.setBackground(ui.shape(ui.light ? 0xffe0f4ef : 0xff223d42,19));
         tools.addView(freeze,ui.size(WRAP_CONTENT,36));
     }
 
@@ -311,29 +324,22 @@ public final class SettingsActivity extends Activity {
         nav.removeAllViews();
         int margin = narrow ? 15 : 20;
         ui.pad(nav,margin,0,margin,0);
-        for (int i=0;i<TABS.length;i++) {
-            int tab = i;
-            boolean active = index == i;
-            FrameLayout cell = new FrameLayout(this);
-            TextView label = ui.action(TABS[i],16,active ? ui.ink : ui.muted,() -> showTab(tab));
+        for (int tab : new int[]{StudioState.THEMES,StudioState.GRADIENT,StudioState.GLASS,StudioState.KEYS}) {
+            boolean active = index==tab;
+            TextView label = ui.action(TABS[tab],15,active ? ui.sea : ui.muted,() -> showTab(tab));
             label.setSelected(active);
-            if (active) label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            cell.addView(label,new FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT));
             if (active) {
-                View mark = new View(this);
-                mark.setBackground(ui.shape(ui.sea,2));
-                cell.addView(mark,new FrameLayout.LayoutParams(ui.dp(22),ui.dp(3),
-                        Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+                label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                label.setBackground(ui.shape(ui.light ? 0xffe6f6f2 : 0xff213a40,18));
             }
-            LinearLayout.LayoutParams lp = ui.largeType ? ui.flex(MATCH_PARENT) : ui.size(44,MATCH_PARENT);
-            if (i!=0 && !ui.largeType) lp.leftMargin = ui.dp(narrow ? 12 : 22);
-            nav.addView(cell,lp);
+            nav.addView(label,ui.flex(40));
         }
-        if (!ui.largeType) nav.addView(new View(this),ui.flex(1));
-        TextView star = ui.action(ui.largeType ? "收藏" : "存为主题",13,ui.sea,() -> library().nameTheme());
-        if (ui.largeType) ui.pad(star,5,0,0,0);
-        ui.glyph(star,Kind.ADD,18,false);
-        nav.addView(star,ui.size(WRAP_CONTENT,48));
+        TextView star = ui.action(narrow ? "" : "收藏",13,ui.sea,() -> library().nameTheme());
+        star.setContentDescription("收藏当前主题");
+        ui.glyph(star,Kind.ADD,19,false);
+        LinearLayout.LayoutParams saveButton = ui.size(narrow ? 40 : 62,46);
+        saveButton.leftMargin = ui.dp(8);
+        nav.addView(star,saveButton);
         updateControls();
         if (!shortWindow) scroll.scrollTo(0,0);
     }
@@ -345,6 +351,7 @@ public final class SettingsActivity extends Activity {
         ui.pad(controls,margin,0,margin,8);
         ui.divider(controls);
         switch (state.tab) {
+            case StudioState.THEMES -> themes();
             case StudioState.GRADIENT -> gradients();
             case StudioState.GLASS -> glass();
             case StudioState.KEYS -> keys();
@@ -407,7 +414,7 @@ public final class SettingsActivity extends Activity {
 
     private StudioLibrary library() {
         save();
-        return new StudioLibrary(this,ui,state.theme,state.light,this::setTheme);
+        return new StudioLibrary(this,ui,state.theme,state.light,this::setTheme,exchange::share);
     }
 
     private void slider(Dial kind,String label,int low,int high,int value,String unit) {
@@ -426,6 +433,73 @@ public final class SettingsActivity extends Activity {
         save();
         updateProfiles();
         updateControls();
+    }
+
+    private void themes() {
+        LinearLayout top = ui.row();
+        top.addView(ui.bold("精选主题",16,ui.ink),ui.flex(WRAP_CONTENT));
+        TextView saved = ui.action("我的收藏",13,ui.sea,() -> library().showFavorites());
+        ui.glyph(saved,Kind.RIGHT,15,true);
+        top.addView(saved,ui.size(WRAP_CONTENT,44));
+        controls.addView(top,ui.full(48));
+        int columns = ui.largeType ? 2 : 3;
+        LinearLayout row = null;
+        for (int i=0;i<CuratedThemes.ALL.size();i++) {
+            CuratedThemes.Theme item = CuratedThemes.ALL.get(i);
+            if (i%columns == 0) {
+                row = ui.row();
+                controls.addView(row,ui.full(WRAP_CONTENT));
+            }
+            boolean selected = item.settings().equals(state.theme);
+            LinearLayout card = ui.column();
+            card.setSelected(selected);
+            card.setContentDescription(item.name()+"，"+item.caption()+"，应用浅色和深色两套外观");
+            ui.wire(card,() -> {
+                if (item.settings().equals(state.theme)) return;
+                setTheme(item.settings());
+                Toast.makeText(this,"已应用"+item.name()+"，可撤销",Toast.LENGTH_SHORT).show();
+            });
+            card.addView(new ThemeSwatch(this,item.settings(),selected,ui.sea),ui.full(dense ? 61 : 73));
+            TextView name = ui.bold(item.name(),14,selected ? ui.sea : ui.ink);
+            name.setGravity(Gravity.CENTER);
+            if (selected) name.setText("✓ "+item.name());
+            card.addView(name,ui.full(ui.largeType ? 39 : 32));
+            LinearLayout.LayoutParams slot = ui.flex(WRAP_CONTENT);
+            slot.bottomMargin = ui.dp(6);
+            if (i%columns!=0) slot.leftMargin = ui.dp(12);
+            row.addView(card,slot);
+        }
+        ui.divider(controls);
+        LinearLayout actions = ui.largeType ? ui.column() : ui.row();
+        actions.addView(ui.action("导入主题",14,ui.sea,exchange::open),
+                ui.largeType ? ui.full(48) : ui.flex(48));
+        actions.addView(ui.action("分享当前主题",14,ui.sea,this::shareCurrent),
+                ui.largeType ? ui.full(48) : ui.flex(48));
+        controls.addView(actions,ui.full(WRAP_CONTENT));
+    }
+
+    private void shareCurrent() {
+        save();
+        exchange.share(CuratedThemes.title(state.theme),state.theme);
+    }
+
+    private boolean advanced(boolean glass) {
+        boolean open = glass ? fineGlass : fineColor;
+        TextView toggle = ui.action(glass ? "玻璃细调" : "更多光影设置",15,ui.ink,() -> {
+            int y = scroll.getScrollY();
+            if (glass) fineGlass = !fineGlass;
+            else fineColor = !fineColor;
+            updateControls();
+            scroll.post(() -> {
+                if (open) scroll.scrollTo(0,y);
+                else scroll.smoothScrollTo(0,y+ui.dp(160));
+            });
+        });
+        toggle.setGravity(Gravity.CENTER_VERTICAL);
+        toggle.setContentDescription(toggle.getText()+(open ? "，已展开" : "，已收起"));
+        ui.glyph(toggle,open ? Kind.UP : Kind.DOWN,18,true);
+        controls.addView(toggle,ui.full(52));
+        return open;
     }
 
     private void gradients() {
@@ -489,6 +563,7 @@ public final class SettingsActivity extends Activity {
             save();
         });
         ui.divider(controls);
+        if (!advanced(false)) return;
         new StudioDaylight(controls,ui,previewHour,s.optics.cycle(),value -> {
             preview.discardDraft();
             GlassStyle now = state.current();
@@ -547,6 +622,7 @@ public final class SettingsActivity extends Activity {
         ui.divider(controls);
         slider(Dial.TRANSPARENCY,"透光度",0,80,s.transparency,"%");
         ui.divider(controls);
+        if (!advanced(true)) return;
         slider(Dial.BLUR,"模糊半径",0,34,s.blur," dp");
         ui.divider(controls);
         slider(Dial.SHINE,"边缘高光",0,100,s.shine,"%");
@@ -554,7 +630,7 @@ public final class SettingsActivity extends Activity {
         LinearLayout label = ui.row();
         label.addView(ui.text("预览背景",15,ui.ink),ui.flex(WRAP_CONTENT));
         label.addView(ui.text("只影响上方预览",12,ui.muted));
-        label.setMinimumHeight(ui.dp(55));
+        label.setMinimumHeight(ui.dp(ui.largeType ? 52 : 38));
         controls.addView(label,ui.full(WRAP_CONTENT));
         LinearLayout options = ui.row();
         for (int i=0;i<BACKGROUNDS.length;i++) {
@@ -602,7 +678,7 @@ public final class SettingsActivity extends Activity {
         ui.divider(controls);
         LinearLayout title = ui.row();
         title.addView(ui.text("首选词颜色",15,ui.ink),ui.flex(WRAP_CONTENT));
-        TextView chosen = ui.text("",13,ui.muted);
+        TextView chosen = ui.text("主题色",13,ui.muted);
         title.addView(chosen);
         controls.addView(title,ui.full(53));
         LinearLayout palette = ui.row();
@@ -690,6 +766,16 @@ public final class SettingsActivity extends Activity {
         StudioUi.Picker picker = ui.new Picker("更多设置");
         String destination = state.light ? "深色" : "浅色";
         String source = state.light ? "浅色" : "深色";
+        for (boolean importing : new boolean[]{true,false}) {
+            TextView action = ui.action(importing ? "导入主题" : "分享当前主题",15,ui.ink,() -> {
+                picker.dismiss();
+                if (importing) exchange.open(); else shareCurrent();
+            });
+            action.setGravity(Gravity.CENTER_VERTICAL);
+            ui.glyph(action,Kind.RIGHT,18,true);
+            picker.body.addView(action,ui.full(54));
+            ui.divider(picker.body);
+        }
         TextView copy = ui.action("将"+source+"外观复制到"+destination,15,ui.ink,() -> {
             picker.dismiss();
             StudioUi.Picker confirm = ui.new Picker("覆盖"+destination+"外观？");
@@ -699,6 +785,7 @@ public final class SettingsActivity extends Activity {
                 state.copyToOther();
                 save();
                 updateProfiles();
+                if (state.tab==StudioState.THEMES) updateControls();
                 Toast.makeText(this,"已复制到"+destination,Toast.LENGTH_SHORT).show();
             });
             confirm.show();
@@ -772,11 +859,19 @@ public final class SettingsActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
+        out.putBoolean("fineGlass",fineGlass);
+        out.putBoolean("fineColor",fineColor);
+        exchange.saveState(out);
         out.putBoolean("light",state.light);
         out.putInt("tab",state.tab);
         out.putInt("backdrop",state.backdrop);
         out.putBoolean("expanded",preview.isExpanded());
         super.onSaveInstanceState(out);
+    }
+
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
+        super.onActivityResult(request,result,data);
+        exchange.result(request,result,data);
     }
 
     @Override protected void onResume() {

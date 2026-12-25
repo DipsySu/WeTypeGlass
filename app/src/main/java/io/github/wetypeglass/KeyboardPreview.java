@@ -499,6 +499,18 @@ final class KeyboardPreview extends View {
         paint.setColor("空格".equals(label) ? cap : source ? 0xffb7bcc4 : light ? 0xffe7ebef : 0x42ffffff);
         c.drawRoundRect(x-width/2,y-78,x+width/2,y+75,radius,radius,paint);
         paint.setColor(ink);
+        if ("☺".equals(label)) {
+            // Draw a monochrome outline like WeType. The system emoji font
+            // may replace this symbol with an unreadable coloured bitmap.
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(5f);
+            c.drawCircle(x,y,28f,paint);
+            c.drawArc(x-17,y-15,x+17,y+16,25f,130f,false,paint);
+            paint.setStyle(Paint.Style.FILL);
+            c.drawCircle(x-9,y-8,3.4f,paint);
+            c.drawCircle(x+9,y-8,3.4f,paint);
+            return;
+        }
         paint.setTextSize(label.length() > 1 ? 42 : 54);
         c.drawText(label,x,y+20,paint);
     }

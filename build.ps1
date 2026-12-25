@@ -60,8 +60,11 @@ $app = Join-Path $PSScriptRoot 'app\src\main'
 $manifest = [xml](Get-Content -LiteralPath "$app\AndroidManifest.xml" -Raw -Encoding utf8)
 $android = 'http://schemas.android.com/apk/res/android'
 $releaseId = $manifest.manifest.GetAttribute('package')
+$styleProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.wetypeglass.StyleProvider' }
+$shareProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.wetypeglass.ThemeShareProvider' }
 if ($releaseId -cne 'io.github.dipsysu.wetypeglass' -or
-        $manifest.manifest.application.provider.GetAttribute('authorities', $android) -cne "$releaseId.style") {
+        $styleProvider.GetAttribute('authorities', $android) -cne "$releaseId.style" -or
+        $shareProvider.GetAttribute('authorities', $android) -cne "$releaseId.share") {
     throw 'Unexpected release application ID or style provider authority.'
 }
 $applicationId = if ($Release) { $releaseId } else { 'io.github.wetypeglass' }
@@ -69,7 +72,8 @@ $authority = "$applicationId.style"
 $manifest.manifest.SetAttribute('package', $applicationId)
 if (!$Release) {
     $null = $manifest.manifest.application.SetAttribute('label', $android, '微信键盘·雾光（开发版）')
-    $null = $manifest.manifest.application.provider.SetAttribute('authorities', $android, $authority)
+    $null = $styleProvider.SetAttribute('authorities', $android, $authority)
+    $null = $shareProvider.SetAttribute('authorities', $android, "$applicationId.share")
 }
 $version = $manifest.manifest.GetAttribute('versionName', 'http://schemas.android.com/apk/res/android')
 if ($version -notmatch '^\d+\.\d+\.\d+([.-][A-Za-z0-9.-]+)?$') { throw 'Invalid manifest versionName.' }
@@ -124,6 +128,8 @@ try {
             "$app\java\io\github\wetypeglass\Optics.java",
             "$app\java\io\github\wetypeglass\GlassStyle.java", "$tests\GlassStyleTest.java",
             "$app\java\io\github\wetypeglass\ThemeSettings.java", "$tests\ThemeSettingsTest.java",
+            "$app\java\io\github\wetypeglass\CuratedThemes.java", "$tests\CuratedThemesTest.java",
+            "$app\java\io\github\wetypeglass\ThemeFile.java", "$tests\ThemeFileTest.java", "$tests\GalleryTest.java",
             "$app\java\io\github\wetypeglass\TiltFilter.java", "$tests\TiltFilterTest.java",
             "$app\java\io\github\wetypeglass\StudioState.java", "$tests\StudioStateTest.java",
             "$app\java\io\github\wetypeglass\DayCycle.java", "$tests\DayCycleTest.java",
@@ -133,6 +139,9 @@ try {
             'io.github.wetypeglass.EditorToneTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStyleTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeSettingsTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.CuratedThemesTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeFileTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GalleryTest', "$PSScriptRoot\gallery")
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.TiltFilterTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioStateTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.DayCycleTest')

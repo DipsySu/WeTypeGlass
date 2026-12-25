@@ -26,13 +26,16 @@ final class StudioLibrary {
     private final boolean light;
     private final Consumer<ThemeSettings> apply;
     private final ThemeLibrary library;
+    private final java.util.function.BiConsumer<String,ThemeSettings> share;
 
-    StudioLibrary(Activity host, StudioUi ui, ThemeSettings current, boolean light, Consumer<ThemeSettings> apply) {
+    StudioLibrary(Activity host, StudioUi ui, ThemeSettings current, boolean light, Consumer<ThemeSettings> apply,
+                  java.util.function.BiConsumer<String,ThemeSettings> share) {
         this.host = host;
         this.ui = ui;
         this.current = current;
         this.light = light;
         this.apply = apply;
+        this.share = share;
         library = new ThemeLibrary(host);
     }
 
@@ -64,9 +67,8 @@ final class StudioLibrary {
         });
         applyButton.setContentDescription("应用主题 " + entry.name);
         ui.pad(applyButton, 0, 7, 4, 7);
-        View tile = new View(host);
-        tile.setBackground(MistArtwork.swatch(target.forLight(light).gradient,target.forLight(light),ui.dp(12)));
-        applyButton.addView(tile,ui.size(42,42));
+        View tile = new ThemeSwatch(host,target,active,ui.sea);
+        applyButton.addView(tile,ui.size(64,46));
         LinearLayout copy = ui.column();
         ui.pad(copy, 11, 0, 5, 0);
         TextView title = ui.bold((active ? "✓  " : "") + entry.name, 16, active ? ui.sea : ui.ink);
@@ -107,10 +109,16 @@ final class StudioLibrary {
             picker.body.addView(option,ui.full(WRAP_CONTENT));
             ui.divider(picker.body);
         }
+        picker.body.addView(ui.action("分享或导出主题",15,ui.sea,() -> {
+            picker.dismiss();
+            libraryPicker.dismiss();
+            share.accept(entry.name,entry.settings);
+        }),ui.full(50));
+        ui.divider(picker.body);
         LinearLayout manage = ui.row();
         manage.addView(ui.action("重命名",15,ui.ink,() -> {
             picker.dismiss();
-            editName(entry,libraryPicker);
+            editName(entry,libraryPicker,null);
         }),ui.flex(52));
         for (int delta : new int[]{-1,1}) {
             if (index+delta < 0 || index+delta >= count) continue;
@@ -137,11 +145,16 @@ final class StudioLibrary {
     }
 
     void nameTheme() {
-        editName(null,null);
+        editName(null,null,null);
     }
 
-    private void editName(ThemeLibrary.Entry original, StudioUi.Picker parent) {
-        StudioUi.Picker picker = ui.new Picker(original == null ? "收藏当前主题" : "重命名收藏");
+    void nameImported(String name) {
+        editName(null,null,name);
+    }
+
+    private void editName(ThemeLibrary.Entry original, StudioUi.Picker parent, String imported) {
+        StudioUi.Picker picker = ui.new Picker(original != null ? "重命名收藏" :
+                imported == null ? "收藏当前主题" : "收藏导入的主题");
         if (original == null) picker.note("浅色用 " + GradientPalette.NAMES[current.light.gradient] + "，深色用 "
                 + GradientPalette.NAMES[current.dark.gradient] + "。两套外观和动效会一起保存。");
         EditText input = new EditText(host);
@@ -155,7 +168,10 @@ final class StudioLibrary {
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(ThemeLibrary.MAX_NAME)});
         String light = GradientPalette.NAMES[current.light.gradient];
         String dark = GradientPalette.NAMES[current.dark.gradient];
-        input.setText(original != null ? original.name : light.equals(dark) ? light : light + " · " + dark);
+        String title = CuratedThemes.title(current);
+        input.setText(original != null ? original.name : imported != null ? imported :
+                !title.equals("我的雾光") ? title :
+                light.equals(dark) ? light : light + " · " + dark);
         input.selectAll();
         GradientDrawable field = ui.shape(ui.soft,14);
         field.setStroke(Math.max(1,ui.dp(.6f)),ui.line);

@@ -11,7 +11,7 @@ import android.graphics.PixelFormat;
 
 /** Small, dependency-free line icons used by the redesigned settings surface. */
 final class StudioIcon extends Drawable {
-    enum Kind { BOOK, DOTS, SUN, MOON, DOWN, RIGHT, CHECK, CLOSE, ADD, RESET, UNDO, REDO, TRASH }
+    enum Kind { BOOK, DOTS, SUN, MOON, UP, DOWN, RIGHT, CHECK, CLOSE, ADD, RESET, UNDO, REDO, TRASH }
 
     private final Kind kind;
     private final int size;
@@ -80,6 +80,10 @@ final class StudioIcon extends Drawable {
                 path.cubicTo(3.7f,18.2f,8.8f,21.8f,14,20.7f);
                 path.cubicTo(17.2f,20,19.8f,17.8f,20.9f,14.7f);
                 canvas.drawPath(path,paint);
+            }
+            case UP -> {
+                line(canvas,5,15,12,8);
+                line(canvas,12,8,19,15);
             }
             case DOWN -> {
                 line(canvas,5.5f,9,12,15.5f);

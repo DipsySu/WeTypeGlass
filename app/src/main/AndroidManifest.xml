@@ -26,6 +26,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <provider android:name="io.github.wetypeglass.ThemeShareProvider"
+            android:authorities="io.github.dipsysu.wetypeglass.share"
+            android:exported="false" android:grantUriPermissions="true" />
         <provider android:name="io.github.wetypeglass.StyleProvider" android:authorities="io.github.dipsysu.wetypeglass.style"
             android:exported="false">
             <grant-uri-permission android:path="/theme" />

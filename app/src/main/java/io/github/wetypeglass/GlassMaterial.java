@@ -471,6 +471,12 @@ final class GlassMaterial {
             // wallpaper. Apply the moving highlight before compositing ink.
             backing.a = max(backing.a,mix(0.89,0.91,daylight));
             backing.rgb = coated(backing.rgb,backing.a,reflection,t);
+            if (daylight < 0.5 && finish > 0.5) {
+                // Pale coatings can make a coloured word fade on a white
+                // page. Retain hue while bounding the transmitted light.
+                backing.a = max(backing.a,0.96);
+                backing.rgb *= min(1.0,0.245/max(luma(backing.rgb),0.01));
+            }
             float side = dot(n,incident);
             float glint = shine*(0.34*reflection+0.20*max(side,0.0));
             backing.rgb *= 1.0+min(side,0.0)*0.11*shine;
