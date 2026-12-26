@@ -6,7 +6,7 @@
 
 微信输入法的磨砂玻璃键盘，深浅自动切换。
 
-**[下载 2.3.0 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/12-2.3.0/WeTypeGlass-2.3.0.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
+**[下载 2.4.0 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/13-2.4.0/WeTypeGlass-2.4.0.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
 
 <sub>Android 13+　·　LSPosed　·　微信输入法默认皮肤</sub>
 
@@ -28,8 +28,6 @@
 
 ## 自定义外观
 
-> 下方的精选主题、导入分享、定格光影、形态、材质、晨昏和编辑工具属于开发版。上方的 2.3.0 下载仍为正式版。
-
 点预览下方的 **浅色** 或 **深色**，分别设置两套外观。默认跟随应用自动切换。想一直用其中一套，点右侧的 **跟随应用**，选「固定浅色」或「固定深色」。
 
 | 页面 | 调整项 | 试一试 |
@@ -43,7 +41,7 @@
 
 「主题」页的六幅风景随浅色和深色预览切换。点一幅会同时应用两套外观、配色模式和动效。想保留手调的效果，可以先点顶部书签，选择 **收藏当前搭配**。在「渐变 → 更多光影设置」调整晨昏，在「玻璃 → 玻璃细调」调整模糊、高光和预览背景。
 
-- **导入**　在[雾光主题画廊](gallery/README.md)下载 `.wtg` 原文件。点「主题 → 导入主题」，可切换浅色和深色查看效果。点「应用主题」使用整套外观，或选「仅收藏」留待以后。关闭预览不会替换当前设置。
+- **导入**　在[雾光主题画廊](https://github.com/DipsySu/WeTypeGlass/blob/main/gallery/README.md)下载 `.wtg` 原文件。点「主题 → 导入主题」，可切换浅色和深色查看效果。点「应用主题」使用整套外观，或选「仅收藏」留待以后。关闭预览不会替换当前设置。
 - **导出**　点「主题 → 分享主题」或收藏旁的「⋯ → 分享或导出主题」。可保存文件或通过系统分享面板发送，文件包含主题名和两套外观参数。
 - **分享图**　点「生成分享图」查看由固定样例绘制的浅深键盘，满意后再保存或分享。PNG 仅展示效果，导入请使用 `.wtg` 文件。
 
