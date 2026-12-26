@@ -135,7 +135,7 @@ final class StudioUi {
         // Centring a single compound drawable on an empty TextView otherwise
         // places it at the left edge.
         int tint = kind == StudioIcon.Kind.TRASH ? danger : ink;
-        v.setBackground(new android.graphics.drawable.InsetDrawable(icon(kind,tint,size),dp((44-size)/2f)));
+        v.setBackground(icon(kind,tint,size));
         v.setTooltipText(desc);
         return v;
     }

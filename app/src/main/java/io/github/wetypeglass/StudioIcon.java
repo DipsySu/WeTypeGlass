@@ -11,7 +11,7 @@ import android.graphics.PixelFormat;
 
 /** Small, dependency-free line icons used by the redesigned settings surface. */
 final class StudioIcon extends Drawable {
-    enum Kind { BOOK, DOTS, SUN, MOON, UP, DOWN, RIGHT, CHECK, CLOSE, ADD, RESET, UNDO, REDO, TRASH }
+    enum Kind { KEYBOARD, IMPORT, SHARE, BOOK, DOTS, SUN, MOON, UP, DOWN, RIGHT, CHECK, CLOSE, ADD, RESET, UNDO, REDO, TRASH }
 
     private final Kind kind;
     private final int size;
@@ -33,7 +33,8 @@ final class StudioIcon extends Drawable {
     @Override public void draw(Canvas canvas) {
         Rect b = getBounds();
         if (b.isEmpty()) return;
-        float scale = Math.min(b.width(), b.height()) / 24f;
+        // Centre at the requested glyph size even when the button is wider or taller.
+        float scale = Math.min(size, Math.min(b.width(), b.height())) / 24f;
         float ox = b.left + (b.width() - 24f * scale) / 2f;
         float oy = b.top + (b.height() - 24f * scale) / 2f;
         int saved = canvas.save();
@@ -43,6 +44,26 @@ final class StudioIcon extends Drawable {
         paint.setAlpha(alpha * Color.alpha(color) / 255);
         path.reset();
         switch (kind) {
+            case KEYBOARD -> {
+                canvas.drawRoundRect(1.5f,4.5f,22.5f,19.5f,3,3,paint);
+                for (int y=9;y<=12;y+=3) {
+                    for (int i=0;i<5;i++) canvas.drawPoint(5.6f+i*3.2f,y,paint);
+                }
+                line(canvas,8,15.5f,16,15.5f);
+            }
+            case IMPORT, SHARE -> {
+                line(canvas,3.5f,13,3.5f,19);
+                path.moveTo(3.5f,19);
+                path.quadTo(3.5f,21,5.5f,21);
+                path.lineTo(18.5f,21);
+                path.quadTo(20.5f,21,20.5f,19);
+                path.lineTo(20.5f,13);
+                canvas.drawPath(path,paint);
+                if (kind==Kind.IMPORT) canvas.scale(1,-1,12,8.5f);
+                line(canvas,12,2,12,15);
+                line(canvas,7,7,12,2);
+                line(canvas,17,7,12,2);
+            }
             case BOOK -> {
                 path.moveTo(5, 6);
                 path.cubicTo(5, 4, 6.2f, 3, 8, 3);

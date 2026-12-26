@@ -19,6 +19,10 @@ public final class StudioStateTest {
         StudioState state = new StudioState(pair, true);
 
         check(state.current().equals(light), "initial light profile");
+        check(!state.canCompare(pair), "unchanged profile hides comparison");
+        check(!state.canCompare(pair.withPress(true)), "press behaviour alone has no before image");
+        check(!state.canCompare(pair.withStyle(false,light)), "other profile is outside the comparison");
+        check(!state.canCompare(pair.withMode(GlassStyle.LIGHT)), "mode alone has no before image");
         state.select(false);
         check(state.current().equals(dark), "dark profile selection");
         state.select(true);
@@ -33,6 +37,7 @@ public final class StudioStateTest {
         state.light = true;
         int darkTransparency = state.theme.dark.transparency;
         state.adjust(StudioState.Dial.TRANSPARENCY, 55);
+        check(state.canCompare(pair), "edited profile shows comparison");
         check(state.current().transparency == 55 && state.theme.dark.transparency == darkTransparency,
                 "light adjustment isolated");
         state.adjust(StudioState.Dial.BLUR, 3);
@@ -91,6 +96,7 @@ public final class StudioStateTest {
                 && !state.theme.press && state.light, "exact light copy, keeps mode and press");
         state.apply(pair.withMode(GlassStyle.DARK));
         check(!state.light && state.theme.mode == GlassStyle.DARK, "fixed dark mode");
+        check(!state.canCompare(pair), "fixed mode compares only the same profile");
         state.select(true);
         check(!state.light, "fixed mode blocks profile selection");
         state.copyToOther();

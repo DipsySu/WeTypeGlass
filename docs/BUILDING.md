@@ -58,7 +58,7 @@ py -3.10 -m venv .venv
 | `Optics.java`、`DayCycle.java`、`StudioDaylight.java` | 光向和构图、时段映射和晨昏色带 |
 | `StudioHistory.java`、`StudioTryout.java` | 本次打开设置的编辑历史和临时试打窗口 |
 | `StudioUi.java`、`StudioIcon.java`、`MistArtwork.java` | 原生控件、弹层、图标、渐变色卡与页首底色 |
-| `CuratedThemes.java`、`ThemeSwatch.java` | 精选外观与浅深双色预览 |
+| `CuratedThemes.java`、`ThemeSwatch.java`、`ThemeLandscape.java` | 精选外观、随预览切换的六幅风景与自定义收藏色卡 |
 | `ThemeFile.java`、`StudioExchange.java`、`ThemeShareProvider.java` | 本地文件编解码、系统文档选择器、分享面板与只读缓存 |
 | `ThemeSnapshots.java`、`ThemePoster.java` | 离屏渲染固定样例和生成分享图 |
 | `StudioLibrary.java`、`ThemeLibrary.java` | 收藏的保存、同名更新、应用、借用、重命名、排序、删除和本地存储 |

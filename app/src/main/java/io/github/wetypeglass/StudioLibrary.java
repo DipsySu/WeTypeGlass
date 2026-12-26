@@ -67,11 +67,12 @@ final class StudioLibrary {
         });
         applyButton.setContentDescription("应用主题 " + entry.name);
         ui.pad(applyButton, 0, 7, 4, 7);
-        View tile = new ThemeSwatch(host,target,active,ui.sea);
+        View tile = new ThemeSwatch(host,target,light,active,ui.sea);
         applyButton.addView(tile,ui.size(64,46));
         LinearLayout copy = ui.column();
         ui.pad(copy, 11, 0, 5, 0);
-        TextView title = ui.bold((active ? "✓  " : "") + entry.name, 16, active ? ui.sea : ui.ink);
+        applyButton.setSelected(active);
+        TextView title = ui.bold(entry.name, 16, active ? ui.sea : ui.ink);
         title.setSingleLine();
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         copy.addView(title, ui.full(WRAP_CONTENT));

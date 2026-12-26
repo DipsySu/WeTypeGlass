@@ -45,7 +45,7 @@ final class KeyboardPreview extends View {
     private boolean compact, expanded, dragTilt, expandDown;
     private int backdrop;
     private boolean draft;
-    private Runnable onDraft;
+    private Runnable onDraft, onExpansion;
     private float startX, startY, compareX, compareY;
     private boolean useShader = !"ranchu".equals(Build.HARDWARE) && !"goldfish".equals(Build.HARDWARE);
     private int appliedBlur = -1;
@@ -120,6 +120,8 @@ final class KeyboardPreview extends View {
     }
 
     void onDraftChange(Runnable listener) { onDraft = listener; }
+    /** Called only after a person expands or collapses the local preview. */
+    void onExpansionChange(Runnable listener) { onExpansion = listener; }
     boolean hasDraft() { return draft; }
     GlassStyle freeze(GlassStyle raw) { return raw.place(tiltX,tiltY); }
 
@@ -488,11 +490,9 @@ final class KeyboardPreview extends View {
         drawBottomKey(c,381,y,105,"，",source,cap,ink,radius);
         drawBottomKey(c,651.5f,y,393,"空格",source,cap,ink,radius);
         drawBottomKey(c,928.5f,y,121,"拼",source,cap,ink,radius);
-        paint.setColor(source ? 0xff26a86b : style.accent);
-        c.drawRoundRect(1009,y-78,1256,y+75,radius,radius,paint);
-        paint.setColor(Color.WHITE);
-        paint.setTextSize(52);
-        c.drawText("完成",1132.5f,y+20,paint);
+        // The inactive return key is part of the same glass surface. Keeping
+        // it on this path makes the preview match WeType's calm "确定" state.
+        drawBottomKey(c,1132.5f,y,247,"确定",source,cap,ink,radius);
     }
 
     private void drawBottomKey(Canvas c,float x,float y,float width,String label,boolean source,int cap,int ink,float radius) {
@@ -580,6 +580,7 @@ final class KeyboardPreview extends View {
 
     @Override public boolean performClick() {
         setExpanded(!expanded);
+        if (onExpansion != null) onExpansion.run();
         super.performClick();
         return true;
     }

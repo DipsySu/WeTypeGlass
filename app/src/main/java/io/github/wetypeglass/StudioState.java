@@ -21,6 +21,12 @@ final class StudioState {
         if (theme.mode != GlassStyle.AUTO) light = theme.mode == GlassStyle.LIGHT;
     }
 
+    /** Compare the visible profile only. Switching the app policy has no visual of its own. */
+    boolean canCompare(ThemeSettings original) {
+        if (original.mode != theme.mode) original = original.withMode(theme.mode);
+        return !current().equals(original.forLight(light));
+    }
+
     void select(boolean light) {
         if (theme.mode == GlassStyle.AUTO) this.light = light;
     }
