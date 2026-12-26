@@ -825,7 +825,7 @@ def check_curated_contrast():
     themes = sorted((ROOT/"gallery/themes").glob("*.wtg"))
     assert len(themes)==6
     for path in themes:
-        row = list(map(int, path.read_text().splitlines()[2].split(',')))
+        row = list(map(int, path.read_text(encoding="utf-8").splitlines()[2].split(',')))
         for day,offset,optics in ((True,1,23),(False,10,29)):
             tr,_,radius,shine,accent,gradient,strength,h1,h2 = row[offset:offset+9]
             opts = dict(daylight=day,transparency=tr,roundness=radius,shine=shine,
