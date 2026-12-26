@@ -356,7 +356,9 @@ final class KeyboardPreview extends View {
                         new int[]{stops[3],stops[1],stops[2],stops[0]},null,Shader.TileMode.CLAMP);
                 case 5 -> new LinearGradient(x,y,WIDTH+x,crop()+y,
                         new int[]{stops[3],stops[1],stops[0],stops[2]},new float[]{0,.35f,.45f,1},Shader.TileMode.CLAMP);
-                default -> new LinearGradient(x,y,WIDTH+x,crop()+y,stops,null,Shader.TileMode.CLAMP);
+                default -> style.gradient >= GlassStyle.FIRST_PAINTING
+                        ? GradientPalette.painting(stops,x,y,WIDTH,crop())
+                        : new LinearGradient(x,y,WIDTH+x,crop()+y,stops,null,Shader.TileMode.CLAMP);
             });
             paint.setAlpha(Math.round(style.tintStrength()*(light ? 74f : 64f)));
             c.drawRect(0,0,WIDTH,HEIGHT,paint);

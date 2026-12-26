@@ -34,6 +34,23 @@ public final class StudioStateTest {
         state.tab = StudioState.GRADIENT;
         check(state.previewBackdrop() == 0, "gradient preview does not persist backdrop");
 
+        StudioState browser = new StudioState(pair,true);
+        browser.paintings = true;
+        check(browser.theme.equals(pair), "browsing paintings leaves both profiles untouched");
+        browser.gradient(18, light.hue1, light.hue2);
+        ThemeSettings painted = browser.theme;
+        check(browser.paintings && painted.dark.equals(dark), "painting selection edits only light");
+        browser.select(false);
+        check(!browser.paintings, "classic dark profile opens its own collection");
+        browser.select(true);
+        check(browser.paintings, "reopening the light profile shows its painting");
+        browser.apply(pair);
+        check(!browser.paintings, "undo restores the classic collection");
+        browser.apply(painted);
+        check(browser.paintings, "import or redo restores the painting collection");
+        browser.gradient(GlassStyle.CUSTOM, 12, 51);
+        check(!browser.paintings, "custom stays separate from the painting series");
+
         state.light = true;
         int darkTransparency = state.theme.dark.transparency;
         state.adjust(StudioState.Dial.TRANSPARENCY, 55);

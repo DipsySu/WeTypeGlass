@@ -29,6 +29,22 @@ public final class ThemeSettingsTest {
                         && restored.encode()[20] == 1 && restored.encode()[21] == 0,
                 "old values lead the row");
 
+        // Existing user-made files use ID 8 for custom hues. Keep that row
+        // byte-stable while accepting the named palette appended at 9..18.
+        ThemeSettings restoredCustom = ThemeSettings.decode(pair.encode());
+        check(pair.dark.gradient == GlassStyle.CUSTOM && restoredCustom.dark.gradient == 8
+                        && restoredCustom.dark.hue1 == 300 && restoredCustom.dark.hue2 == 40,
+                "custom gradient id and hues stay stable");
+        for (int preset = 9; preset <= 18; preset++) {
+            ThemeSettings named = new ThemeSettings(GlassStyle.AUTO,
+                    style(GlassStyle.AUTO,30,preset,11,211),
+                    style(GlassStyle.AUTO,70,preset,289,71),true);
+            ThemeSettings decoded = ThemeSettings.decode(named.encode());
+            check(decoded.light.gradient == preset && decoded.dark.gradient == preset
+                            && java.util.Arrays.equals(named.encode(),decoded.encode()),
+                    "named palette round trip " + preset);
+        }
+
         check(ThemeSettings.decode(java.util.Arrays.copyOf(pair.encode(),22)).equals(pair), "2.3 migration");
         GlassStyle placed = light.place(.18f,-.12f);
         check(!placed.gravityActive() && placed.optics.placed() && placed.center().equals(light), "freeze motion");
@@ -95,6 +111,12 @@ public final class ThemeSettingsTest {
         check(clamped.mode == GlassStyle.AUTO && clamped.light.transparency == 80
                         && clamped.dark.transparency == 0 && clamped.press,
                 "invalid values clamp");
+        int[] invalidGradient = pair.encode();
+        invalidGradient[1 + 5] = 19;
+        invalidGradient[ThemeSettings.DARK_OFFSET + 5] = 19;
+        ThemeSettings unknownGradient = ThemeSettings.decode(invalidGradient);
+        check(unknownGradient.light.gradient == 0 && unknownGradient.dark.gradient == 0,
+                "gradient 19 falls back without changing stored row layout");
         System.out.println("Passed: theme profiles, legacy migration and theme IPC values");
     }
 }

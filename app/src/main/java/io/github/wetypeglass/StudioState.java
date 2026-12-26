@@ -8,6 +8,7 @@ final class StudioState {
     ThemeSettings theme;
     boolean light;
     int tab, backdrop;
+    boolean paintings; // Browsing either collection must not edit the selected preset.
 
     StudioState(ThemeSettings theme, boolean light) {
         this.light = light;
@@ -19,6 +20,7 @@ final class StudioState {
     void apply(ThemeSettings value) {
         theme = value;
         if (theme.mode != GlassStyle.AUTO) light = theme.mode == GlassStyle.LIGHT;
+        paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
     }
 
     /** Compare the visible profile only. Switching the app policy has no visual of its own. */
@@ -29,6 +31,7 @@ final class StudioState {
 
     void select(boolean light) {
         if (theme.mode == GlassStyle.AUTO) this.light = light;
+        paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
     }
 
     void copyToOther() { theme = theme.withStyle(!light,current()); }
@@ -39,6 +42,7 @@ final class StudioState {
         GlassStyle s = current();
         update(new GlassStyle(s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,
                 preset,s.strength,hue1,hue2,s.gravity,s.optics));
+        paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
     }
 
     void adjust(Dial dial, int value) {

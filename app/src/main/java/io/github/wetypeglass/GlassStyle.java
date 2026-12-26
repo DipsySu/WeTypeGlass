@@ -5,7 +5,9 @@ import java.util.Objects;
 /** All values are presentation choices. No app/editor state is persisted. */
 final class GlassStyle {
     static final int AUTO = 0, LIGHT = 1, DARK = 2;
-    static final int MAX_GRADIENT = 8, CUSTOM = 8;
+    // These IDs are stored in preferences, favorites and portable themes.
+    static final int MAX_GRADIENT = 18, CUSTOM = 8;
+    static final int FIRST_PAINTING = 9;
     static final int DEFAULT_HUE1 = 200, DEFAULT_HUE2 = 320;
     static final int DEFAULT_GRADIENT_STRENGTH = 75;
     static final GlassStyle DEFAULT = new GlassStyle(AUTO, 44, 23, 8, 50, 0xff07c160,

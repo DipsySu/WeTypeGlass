@@ -54,6 +54,30 @@ public final class ThemeFileTest {
         check("晚霞.wtg".equals(ThemeFile.fileName("晚霞 🌇")), "safe filename strips emoji");
         check("theme.wtg".equals(ThemeFile.fileName("\u202e")), "fallback filename");
 
+        // ID 8 is already in shipped .wtg files as the user's custom mix.
+        // IDs 9..18 are appended named palettes and share the unchanged row.
+        GlassStyle custom = new GlassStyle(GlassStyle.AUTO,62,18,10,72,0xff40a8d8,
+                GlassStyle.CUSTOM,84,201,304,false,new Optics(-121,88,1,2,3,0));
+        ThemeSettings customSettings = new ThemeSettings(GlassStyle.AUTO,custom,dark,true);
+        byte[] customBytes = ThemeFile.encode("自定义旧版",customSettings);
+        ThemeFile.Theme decodedCustom = ThemeFile.decode(new ByteArrayInputStream(customBytes));
+        check(decodedCustom.settings().light.gradient == 8
+                        && decodedCustom.settings().light.hue1 == 201 && decodedCustom.settings().light.hue2 == 304
+                        && Arrays.equals(customBytes,ThemeFile.encode(decodedCustom.name(),decodedCustom.settings())),
+                "custom id 8 stays canonical");
+        for (int preset = 9; preset <= 18; preset++) {
+            GlassStyle namedLight = new GlassStyle(GlassStyle.AUTO,62,18,10,72,0xff40a8d8,
+                    preset,84,201,304,false,new Optics(-121,88,1,2,3,0));
+            GlassStyle namedDark = new GlassStyle(GlassStyle.AUTO,31,22,9,39,0xffdd8a52,
+                    preset,66,24,325,false,new Optics(0,0,0,5,4,2));
+            ThemeSettings named = new ThemeSettings(GlassStyle.AUTO,namedLight,namedDark,true);
+            byte[] bytes = ThemeFile.encode("名画" + preset,named);
+            ThemeFile.Theme decoded = ThemeFile.decode(new ByteArrayInputStream(bytes));
+            check(decoded.settings().light.gradient == preset && decoded.settings().dark.gradient == preset
+                            && Arrays.equals(bytes,ThemeFile.encode(decoded.name(),decoded.settings())),
+                    "named palette file " + preset);
+        }
+
         rejects(stable.replace("WeTypeGlass/1", "WeTypeGlass/2"), "unknown version accepted");
         rejects(stable.replace("晚霞 🌇", " 晚霞"), "trimmed name accepted");
         rejects(stable.replace("晚霞 🌇", "晚霞\u202e"), "bidi name accepted");
@@ -77,6 +101,10 @@ public final class ThemeFileTest {
         invalid[ThemeSettings.V23_SIZE + 3] = 0;
         invalid[ThemeSettings.V23_SIZE + 1] = 2;
         rejects(document(invalid), "unplaced offset accepted");
+        invalid = settings.encode();
+        invalid[1 + 5] = 19;
+        invalid[ThemeSettings.DARK_OFFSET + 5] = 19;
+        rejects(document(invalid), "unknown gradient 19 accepted");
 
         rejects("WeTypeGlass/1\n主题\n1,2\n", "short row accepted");
         rejects(stable.replace("72", "999999999999999"), "integer overflow accepted");

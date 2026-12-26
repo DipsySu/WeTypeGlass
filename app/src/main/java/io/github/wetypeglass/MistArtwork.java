@@ -12,7 +12,7 @@ import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
-/** The eight little landscapes belong to the picker. The IME keeps its calibrated palette. */
+/** Classic tiles use illustrated landscapes. Painting tiles use the actual palette. */
 final class MistArtwork extends Drawable {
     private static final int[][] ART = {
             {0xfffbfcff,0xffe6ebf3,0xffbac8d7,0xff8b98a6},
@@ -43,7 +43,9 @@ final class MistArtwork extends Drawable {
 
     private MistArtwork(int preset, GlassStyle style, float radius, boolean sky, boolean light) {
         this.radius = radius;
-        int[] p = preset == GlassStyle.CUSTOM ? style.customStops() : ART[preset];
+        boolean painting = preset >= GlassStyle.FIRST_PAINTING;
+        int[] p = painting ? GradientPalette.COLORS[preset]
+                : preset == GlassStyle.CUSTOM ? style.customStops() : ART[preset];
         id = preset;
         if (sky) {
             // Dissolve the same colours into the page, with a quiet band behind the title.
@@ -56,6 +58,9 @@ final class MistArtwork extends Drawable {
             glow = new LinearGradient(0,0,0,75,new int[]{translucent(mist,208),
                     translucent(mist,15),translucent(mist,105)},new float[]{0,.55f,1},CLAMP);
             hill = bank = null;
+        } else if (painting) {
+            base = GradientPalette.painting(p,0,0,100,75);
+            glow = hill = bank = null;
         } else {
             // Normalized 100 by 75 canvas. Strength never bleaches unselected swatches.
             base = sunset() ? new LinearGradient(16,0,55,75,p,null,CLAMP)
@@ -128,8 +133,10 @@ final class MistArtwork extends Drawable {
         paint.setShader(base);
         paint.setAlpha(alpha);
         canvas.drawRect(0,0,100,75,paint);
-        paint.setShader(glow);
-        canvas.drawRect(0,0,100,75,paint);
+        if (glow != null) {
+            paint.setShader(glow);
+            canvas.drawRect(0,0,100,75,paint);
+        }
         if (hill != null) {
             if (sunset()) {
                 paint.setShader(null);

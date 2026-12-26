@@ -33,6 +33,7 @@ public final class SettingsActivity extends Activity {
     private static final GlassStyle.Finish[] FINISHES = GlassStyle.Finish.values();
     private static final String[] FINISH_NAMES = java.util.Arrays.stream(FINISHES)
             .map(f -> f.title).toArray(String[]::new);
+    private static final String[] COLLECTIONS = {"经典配色","名画渐变"};
     private static final String[] SHAPES = {"原样","柔雾","极光","地平线","弥散","光带"};
     private static final String[] TABS = {"渐变","玻璃","按键","主题"};
     private static final String[] BACKGROUNDS = {"自动","纯白","纯黑","壁纸"};
@@ -73,6 +74,7 @@ public final class SettingsActivity extends Activity {
         if (bundle != null) {
             fineGlass = bundle.getBoolean("fineGlass");
             fineColor = bundle.getBoolean("fineColor");
+            state.paintings = bundle.getBoolean("paintings",state.paintings);
             state.tab = bundle.getInt("tab",StudioState.THEMES);
             state.backdrop = bundle.getInt("backdrop");
         }
@@ -575,15 +577,24 @@ public final class SettingsActivity extends Activity {
     private void gradients() {
         GlassStyle s = state.current();
         LinearLayout swatches = ui.column();
-        ui.pad(swatches,0,dense ? 10 : 16,0,dense ? 8 : 12);
-        for (int start=0;start<GlassStyle.CUSTOM;start+=4) {
+        ui.pad(swatches,0,dense ? 9 : 12,0,dense ? 8 : 12);
+        swatches.addView(ui.segments(COLLECTIONS,state.paintings ? 1 : 0,group -> {
+            if (state.paintings == (group==1)) return;
+            state.paintings = group==1;
+            updateControls();
+        }),ui.full(WRAP_CONTENT));
+        int first = state.paintings ? GlassStyle.FIRST_PAINTING : 0;
+        int end = state.paintings ? GlassStyle.MAX_GRADIENT+1 : GlassStyle.CUSTOM;
+        int columns = state.paintings ? 5 : 4;
+        // Both collections use two rows, so changing collection keeps the sliders in place.
+        for (int start=first;start<end;start+=columns) {
             LinearLayout row = ui.row();
-            for (int i=start;i<start+4;i++) {
+            ui.pad(row,0,start==first ? 9 : dense ? 5 : 8,0,0);
+            for (int i=start;i<Math.min(end,start+columns);i++) {
                 int preset = i;
                 tile(row,i-start,GradientPalette.NAMES[i],MistArtwork.swatch(i,s,ui.dp(14)),
                         s.gradient==i,() -> selectGradient(preset,s.hue1,s.hue2));
             }
-            if (start>0) ui.pad(row,0,dense ? 5 : 8,0,0);
             swatches.addView(row,ui.full(WRAP_CONTENT));
         }
         controls.addView(swatches,ui.full(WRAP_CONTENT));
@@ -925,6 +936,7 @@ public final class SettingsActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putBoolean("fineGlass",fineGlass);
         out.putBoolean("fineColor",fineColor);
+        out.putBoolean("paintings",state.paintings);
         exchange.saveState(out);
         out.putBoolean("light",state.light);
         out.putInt("tab",state.tab);

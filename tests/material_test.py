@@ -57,24 +57,28 @@ def check_sheet_range():
 
 def gradient_colours():
     palette = ROOT / "app/src/main/java/io/github/wetypeglass/GradientPalette.java"
-    rows = re.findall(r"\{\s*(0x[0-9a-fA-F]{8})\s*,\s*(0x[0-9a-fA-F]{8})\s*,\s*"
-                     r"(0x[0-9a-fA-F]{8})\s*,\s*(0x[0-9a-fA-F]{8})\s*\}",
-                     palette.read_text(encoding="utf-8"))
-    assert len(rows) == 8, "gradient palette must contain original plus seven presets"
-    # The ids are persisted, and the presets index COLORS directly: ids
-    # 0..CUSTOM-1 have a row each, and the custom gradient has none.
-    names = re.findall(r'"([^"]+)"', re.search(r"NAMES\s*=\s*\{(.*?)\}", palette.read_text(encoding="utf-8"),
-                                               re.S).group(1))
-    top, custom = map(int, re.search(r"MAX_GRADIENT\s*=\s*(\d+)\s*,\s*CUSTOM\s*=\s*(\d+)",
-                                     palette.with_name("GlassStyle.java").read_text(encoding="utf-8")).groups())
-    assert len(names) == top + 1, "every gradient id needs a name in GradientPalette.NAMES"
-    assert custom == len(rows) == top, \
-        ("presets are ids 0..CUSTOM-1 and index COLORS directly. A preset after the custom gradient also needs "
-         "GradientPalette.stops() and the swatches in SettingsActivity.gradientPanel() changed")
-    return [[int(colour, 16) for colour in row] for row in rows]
+    source = palette.read_text(encoding="utf-8")
+    block = re.search(r"COLORS\s*=\s*\{(.*?)\};", source, re.S).group(1)
+    rows = []
+    for entry in re.findall(r"\bnull\b|\{[^{}]+\}", block):
+        if entry == "null":
+            rows.append(None)
+        else:
+            colors = [int(c, 16) for c in re.findall(r"0x[0-9a-fA-F]{8}", entry)]
+            assert len(colors) == 4, "every fixed gradient needs four stops"
+            rows.append(colors)
+    names = re.findall(r'"([^"]+)"', re.search(r"NAMES\s*=\s*\{(.*?)\}", source, re.S).group(1))
+    style = palette.with_name("GlassStyle.java").read_text(encoding="utf-8")
+    top, custom = map(int, re.search(r"MAX_GRADIENT\s*=\s*(\d+)\s*,\s*CUSTOM\s*=\s*(\d+)", style).groups())
+    assert len(set(names)) == len(names) == len(rows) == top + 1
+    assert custom == 8 and rows[custom] is None and rows.count(None) == 1
+    assert names[:9] == ["原色", "雾光", "香槟", "抹茶", "东京夜", "加州霞", "冰川", "紫藤", "自定义"]
+    assert int(re.search(r"FIRST_PAINTING\s*=\s*(\d+)", style)[1]) == 9 and top == 18
+    return rows
 
 
 GRADIENTS = gradient_colours()
+TINT_IDS = range(1, len(GRADIENTS))
 
 
 def custom_recipe():
@@ -90,8 +94,7 @@ def custom_recipe():
     copied = "int arc = ((hue2 - hue1 + 540) % 360) - 180; int middle = (hue1 + arc / 2 + 360) % 360;"
     assert number and hues and tones and copied.replace(" ", "") in re.sub(r"\s+", "", style), \
         "Update the fixture for GlassStyle.customStops()"
-    assert int(number[1]) == int(number[2]) == len(GRADIENTS), \
-        "the custom gradient must be the one number after the palette rows"
+    assert GRADIENTS[int(number[2])] is None, "custom hue mixing lost its reserved ID"
     pairs = list(map(float, tones.groups()))
     return int(number[2]), tuple(map(int, hues.groups())), list(zip(pairs[::2], pairs[1::2]))
 
@@ -618,23 +621,23 @@ def check_gradients():
     assert np.array_equal(original, baseline), "original gradient changed the default"
     assert np.array_equal(disabled, baseline), "zero gradient strength changed the default"
 
-    # The seven presets, and the user's own gradient at its default hues, are
+    # The classic and painting presets, and the user's own gradient at its default hues, are
     # deliberately distinct on both keyboard palettes.
     # Probe a background point, never a source glyph or keycap.
     for daylight in (False, True):
         samples = []
-        for gradient in range(1, CUSTOM + 1):
+        for gradient in TINT_IDS:
             out = render(pixels, True, 0, density=3.5, daylight=daylight,
                          gradient=gradient, strength=75, clip=(309, 349, 312, 352))
             samples.append(tuple(out[350, 310, :3]))
-        assert len(set(samples)) == CUSTOM, f"gradient presets collapsed in {'light' if daylight else 'dark'} mode"
+        assert len(set(samples)) == len(TINT_IDS), f"gradient presets collapsed in {'light' if daylight else 'dark'} mode"
 
     # The added colour field lives below the host art. Text, selected words and
     # the top safety mask remain under their existing tests' rendering paths.
     # A preset and the user's own gradient share these rules.
     masked = pixels.copy()
     masked[:20] = [0, 0, 0, 0]
-    for preset in (6, CUSTOM):
+    for preset in (6, CUSTOM, 10):
         gradient = render(masked, True, 0, density=3.5, daylight=True,
                           accent=0xFF4589FF, gradient=preset, strength=75,
                           clip=(136, 304))
@@ -656,11 +659,30 @@ def check_gradients():
                           clip=(309, 349, 312, 352))[350, 310].astype(int)
 
         plain = swatch(0, 100)
-        for preset in (4, CUSTOM):
+        for preset in (4, CUSTOM, 18):
             half, full = swatch(preset, 50), swatch(preset, 100)
             assert plain[3] == half[3] == full[3] == 255, f"{label} gradient {preset} lost opacity"
             assert abs(full - plain).max() > 10, f"{label} gradient {preset} was not applied"
             assert np.allclose(half, (plain + full) / 2, atol=2), f"{label} gradient {preset} strength"
+
+
+def check_painting_field():
+    # 泳池 has turquoise at left, coral at right and a paper-to-ink wash.
+    # A diagonal four-stop ramp could pass the uniqueness check but lose this layout.
+    sheet = np.full((1008, 1272, 4), [224, 225, 230, 255], np.uint8)
+    bubble = bubble_fixture(192, [255, 255, 255])
+    for daylight in (False, True):
+        options = dict(daylight=daylight, gradient=11, strength=100)
+        field = render(sheet, True, 0, density=3.5, **options)
+        for x in (215, 1055):
+            assert field[85, x, :3].mean() > field[885, x, :3].mean() + 35, "painting wash inverted"
+        for left, right in (
+            (field[450, 215], field[450, 1055]),
+            (render_bubble(bubble, at=(115, 420), **options)[100, 60],
+             render_bubble(bubble, at=(919, 420), **options)[100, 60]),
+        ):
+            assert left[1] > int(left[0]) + 12 and right[0] > int(right[1]) + 12, "painting pigments misplaced"
+            assert left[3] == right[3] and left[3] > 0, "painting altered opacity"
 
 
 def check_custom_gradient():
@@ -729,7 +751,7 @@ def check_light_gradients():
         return (samples.max(axis=1) - samples.min(axis=1)).mean()
 
     kept = []
-    for preset in range(1, CUSTOM + 1):
+    for preset in TINT_IDS:
         dark, light = plate(False, preset), plate(True, preset)
         kept.append(colour(light) / colour(dark))
         assert kept[-1] > 0.9, \
@@ -749,7 +771,8 @@ def check_gravity_tilt():
     for daylight in (False, True):
         label = "light" if daylight else "dark"
         for gradient, hues, name in ((7, DEFAULT_HUES, "Wisteria"),
-                                     (CUSTOM, (0, 120), "custom")):
+                                     (CUSTOM, (0, 120), "custom"),
+                                     (11, DEFAULT_HUES, "painting")):
             still = render(pixels, daylight=daylight, gradient=gradient, hues=hues, **line)[744, xs]
             changed = [render(pixels, daylight=daylight, gradient=gradient, hues=hues,
                               tilt=offset, **line)[744, xs] for offset in offsets]
@@ -882,7 +905,7 @@ def check_modifier_tint():
             assert np.array_equal(strip(keys, daylight=True, **style), plain), \
                 f"{skin}: {label} gradient changed the modifier row"
 
-        for preset in range(1, CUSTOM + 1):
+        for preset in TINT_IDS:
             label = f"{skin}, gradient {preset}"
             out = strip(keys, daylight=True, gradient=preset, strength=100)
             under = strip(bare, daylight=True, gradient=preset, strength=100)
@@ -905,7 +928,7 @@ def check_modifier_tint():
         # and over a dark one. An opaque key would be deeper than the plate
         # on white only, and lost in it on grey. On white the key still looks
         # like that opaque one: four parts tinted pearl to one part plate.
-        for preset in range(1, CUSTOM + 1):
+        for preset in TINT_IDS:
             for transparency, strength in ((44, 75), (44, 10), (60, 41), (80, 100), (80, 25), (80, 10)):
                 label = f"{skin}, gradient {preset} at {strength}% and transparency {transparency}"
                 style = dict(daylight=True, gradient=preset, strength=strength, transparency=transparency)
@@ -951,7 +974,7 @@ def check_modifier_tint():
     for label, style in (("original", dict(gradient=0, strength=100)), ("zero strength", dict(gradient=7, strength=0))):
         assert np.array_equal(strip(keys, daylight=True, **style), plain), \
             f"tall sheet: {label} gradient changed the modifier row"
-    for preset in range(1, CUSTOM + 1):
+    for preset in TINT_IDS:
         label = f"tall sheet, gradient {preset}"
         out, under = (strip(pixels, daylight=True, gradient=preset, strength=100) for pixels in (keys, bare))
         for face, stroke in ends:
@@ -1401,6 +1424,7 @@ if __name__ == "__main__":
     check_custom_stops()
     check_panel_glass()
     check_gradients()
+    check_painting_field()
     check_custom_gradient()
     check_light_gradients()
     check_gravity_tilt()

@@ -216,6 +216,12 @@ final class StudioUi {
         TextView title = text(label,14,muted);
         pad(title,0,13,0,8);
         box.addView(title,full(WRAP_CONTENT));
+        LinearLayout.LayoutParams lp = full(WRAP_CONTENT);
+        lp.bottomMargin = dp(13);
+        box.addView(segments(labels,selected,choose),lp);
+    }
+
+    LinearLayout segments(String[] labels,int selected,IntConsumer choose) {
         LinearLayout group = column();
         group.setBackground(shape(soft,16));
         pad(group,3,3,3,3);
@@ -238,9 +244,7 @@ final class StudioUi {
             }
             row.addView(item,flex(MATCH_PARENT));
         }
-        LinearLayout.LayoutParams lp = full(WRAP_CONTENT);
-        lp.bottomMargin = dp(13);
-        box.addView(group,lp);
+        return group;
     }
 
     /** Keep the native accessibility and keyboard controls of SeekBar. */

@@ -15,6 +15,8 @@ public final class GlassStyleTest {
         GlassStyle invalid = new GlassStyle(0,44,23,8,50,0x07c160,GlassStyle.MAX_GRADIENT+1,-1);
         if (invalid.gradient != 0 || invalid.strength != 0)
             throw new AssertionError("unknown preset or negative strength");
+        if (GlassStyle.CUSTOM != 8 || GlassStyle.MAX_GRADIENT != 18)
+            throw new AssertionError("stable custom id and extended palette range");
         GlassStyle last = new GlassStyle(0,44,23,8,50,0x07c160,GlassStyle.MAX_GRADIENT,0);
         if (last.gradient != GlassStyle.MAX_GRADIENT || last.strength != 0)
             throw new AssertionError("last gradient");
@@ -68,6 +70,15 @@ public final class GlassStyleTest {
         for (int h = 0; h < 360; h++)
             for (int c : new GlassStyle(0,44,23,8,50,0,GlassStyle.CUSTOM,75,h,(h*7)%360).customStops())
                 if (c >>> 24 != 255) throw new AssertionError("custom stop alpha");
+        // ID 8 remains the user's own two-hue recipe. New named presets begin
+        // at 9, so an existing local preference or .wtg file cannot change it.
+        for (int preset = 9; preset <= 18; preset++) {
+            GlassStyle value = new GlassStyle(0,44,23,8,50,0x07c160,preset,75,17,301);
+            if (value.gradient != preset || value.hue1 != 17 || value.hue2 != 301)
+                throw new AssertionError("named gradient " + preset);
+        }
+        GlassStyle nineteen = new GlassStyle(0,44,23,8,50,0x07c160,19,75);
+        if (nineteen.gradient != 0) throw new AssertionError("gradient 19 falls back to original");
         System.out.println("Passed: settings defaults, gradient bounds, equality and manual dark transmission");
     }
 }
