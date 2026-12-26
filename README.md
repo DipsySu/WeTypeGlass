@@ -4,9 +4,9 @@
 
 # 雾光 WeTypeGlass
 
-微信输入法的磨砂玻璃键盘，深浅自动切换。
+为微信输入法换上磨砂玻璃键帽，六套主题随应用切换浅色和深色。
 
-**[下载 2.4.0 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/13-2.4.0/WeTypeGlass-2.4.0.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
+**[下载 2.4.0 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/13-2.4.0/WeTypeGlass-2.4.0.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [主题画廊](https://github.com/DipsySu/WeTypeGlass/blob/main/gallery/README.md) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
 
 <sub>Android 13+　·　LSPosed　·　微信输入法默认皮肤</sub>
 
@@ -20,6 +20,8 @@
 </div>
 
 ## 快速上手
+
+**从正式版升级**　直接覆盖安装，按第 3 步重载输入法。原有外观和收藏会保留。
 
 1. **安装 APK**　下载并安装上方的 APK。微信输入法选用默认皮肤，另保留一个备用输入法。
 2. **启用模块**　在 LSPosed 启用「微信键盘·雾光」，作用域只勾选 **微信输入法**（`com.tencent.wetype`）。
@@ -37,11 +39,11 @@
 | 玻璃 | 材质、透光度、模糊半径、边缘高光 | 用纯白、纯黑或壁纸检查可读性，仅影响预览 |
 | 按键 | 键帽圆角、首选词颜色、液态玻璃按压反馈 | 轻点预览里的字母，查看下压和回弹效果 |
 
-### 试用、收藏和分享
+### 试用和分享主题
 
 「主题」页的六幅风景随浅色和深色预览切换。点一幅会同时应用两套外观、配色模式和动效。想保留手调的效果，可以先点顶部书签，选择 **收藏当前搭配**。在「渐变 → 更多光影设置」调整晨昏，在「玻璃 → 玻璃细调」调整模糊、高光和预览背景。
 
-- **导入**　在[雾光主题画廊](https://github.com/DipsySu/WeTypeGlass/blob/main/gallery/README.md)下载 `.wtg` 原文件。点「主题 → 导入主题」，可切换浅色和深色查看效果。点「应用主题」使用整套外观，或选「仅收藏」留待以后。关闭预览不会替换当前设置。
+- **导入**　从[主题画廊](https://github.com/DipsySu/WeTypeGlass/blob/main/gallery/README.md)或朋友的分享中保存 `.wtg` 文件。点「主题 → 导入主题」，可切换浅色和深色查看效果。点「应用主题」使用整套外观，或选「仅收藏」留待以后。关闭预览不会替换当前设置。
 - **导出**　点「主题 → 分享主题」或收藏旁的「⋯ → 分享或导出主题」。可保存文件或通过系统分享面板发送，文件包含主题名和两套外观参数。
 - **分享图**　点「生成分享图」查看由固定样例绘制的浅深键盘，满意后再保存或分享。PNG 仅展示效果，导入请使用 `.wtg` 文件。
 
@@ -107,9 +109,9 @@ Android 14 及以上会尝试根据输入框的正文颜色判断背景，浅色
 </details>
 
 <details>
-<summary>如何更新、重置外观或卸载？</summary>
+<summary>如何从预览版切换到正式版、重置外观或卸载？</summary>
 
-- **更新**　正式版包名为 `io.github.dipsysu.wetypeglass`。使用同签名的新版 APK 覆盖安装，再重载输入法。开发版（`io.github.wetypeglass`）和预览版的设置各自独立，切换版本前请停用旧模块。
+- **切换到正式版**　正式版包名为 `io.github.dipsysu.wetypeglass`。开发版（`io.github.wetypeglass`）和预览版的设置各自独立。若旧版有「分享主题」，可先把喜欢的搭配逐套导出为 `.wtg`。停用旧模块，按上方步骤启用正式版，再到「主题 → 导入主题」恢复搭配。
 - **重置**　「玻璃 → 玻璃细调 → 还原玻璃参数」只重置当前配色的材质和三项玻璃设置。「右上角 ⋯ → 恢复默认」重置两套外观、配色模式和按压反馈，保留收藏。
 - **卸载**　切到备用输入法，禁用或卸载雾光，再重载微信输入法。无需清除微信输入法数据。
 
