@@ -3,7 +3,6 @@ package io.github.wetypeglass;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 
@@ -27,11 +26,13 @@ final class Backdrop extends Drawable {
         this.failed = failed;
     }
 
+    static boolean available(View frame) {
+        return frame.getParent() instanceof View host && host.getBackground() == null;
+    }
+
     static Backdrop attach(View frame, int inset, float radius, int blurPx, Runnable failed) {
-        if (!(frame.getParent() instanceof View)) return null;
+        if (!available(frame)) return null;
         View host = (View) frame.getParent();
-        // Never overwrite a background owned by a theme or another module.
-        if (host.getBackground() != null) return null;
         Drawable blur = null;
         try {
             Object root = View.class.getMethod("getViewRootImpl").invoke(frame);
@@ -43,11 +44,10 @@ final class Backdrop extends Drawable {
             cl.getMethod("setCornerRadius",float.class,float.class,float.class,float.class)
                     .invoke(blur, radius, radius, 0f, 0f);
             cl.getMethod("setBlurRadius",int.class).invoke(blur,blurPx);
-            Rect rect = new Rect(frame.getLeft(), frame.getTop()+inset, frame.getRight(), frame.getBottom());
             Backdrop layer = new Backdrop(host,blur,failed);
             host.setBackground(layer);
             blur.setVisible(true, false);
-            blur.setBounds(rect);
+            layer.place(frame,inset);
             return layer;
         } catch (Throwable e) {
             if (blur != null) blur.setVisible(false,false);
@@ -55,6 +55,16 @@ final class Backdrop extends Drawable {
             GlassHook.warn("regional blur unavailable", e);
             return null;
         }
+    }
+
+    boolean installedOn(View frame) {
+        return !disabled && frame.getParent() == host && host.getBackground() == this;
+    }
+
+    /** Keep the compositor region live when a tool page changes the sheet height. */
+    void place(View frame, int inset) {
+        region.setBounds(frame.getLeft(), frame.getTop()+inset, frame.getRight(), frame.getBottom());
+        host.invalidate();
     }
 
     @Override public void draw(Canvas canvas) {

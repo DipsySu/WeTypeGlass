@@ -115,11 +115,25 @@ final class GlassMaterial {
         float modifierInk() {
             return frost*smoothstep(1.0,1.36,transmission)*smoothstep(0.0,0.08,strength);
         }
-        // The tool pages slide icons across both edges. Sample the gaps
-        // above, between and below the tile rows, with a median so one
-        // moving glyph or shadow cannot invert the whole panel.
-        float hostBase() {
+        bool gap(float3 c) {
+            if (abs(c.r-0.1255) < 0.021 && abs(c.b-c.r) < 0.012) return true;
+            return c.r > 0.808 && c.r < 0.922 && c.b-c.r > 0.012 && c.b-c.r < 0.045;
+        }
+        float hostBase(bool toolPage) {
             float2 offset = float2(0.0,origin);
+            // The grid can cover several row gaps in the same frame. Its
+            // top margin stays outside the moving cards. Trust it only if
+            // both ends show the same opaque paint from a known host skin.
+            if (toolPage) {
+                half4 first = content.eval(offset+size*float2(0.08,0.02));
+                half4 last = content.eval(offset+size*float2(0.92,0.02));
+                float3 paint = float3(first.rgb);
+                if (min(first.a,last.a) > 0.995 && gap(paint)
+                        && abs(paint.g-paint.r) < 0.012
+                        && all(lessThan(abs(paint-float3(last.rgb)),float3(0.006))))
+                    return luma(paint);
+            }
+            // Other layouts and obscured margins keep the three-gap median.
             half4 top = content.eval(offset+size*float2(0.50,0.215));
             half4 left = content.eval(offset+size*float2(0.004,0.505));
             half4 right = content.eval(offset+size*float2(0.996,0.815));
@@ -162,10 +176,6 @@ final class GlassMaterial {
         // different skin opts out.
         float3 swatch(float x, float y, float scale) {
             return float3(content.eval(float2(x,y)*scale+float2(0.0,origin)).rgb);
-        }
-        bool gap(float3 c) {
-            if (abs(c.r-0.1255) < 0.021 && abs(c.b-c.r) < 0.012) return true;
-            return c.r > 0.808 && c.r < 0.922 && c.b-c.r > 0.012 && c.b-c.r < 0.045;
         }
         // These are paint values from the two source skins, independent of
         // the target palette selected by the application.
@@ -495,10 +505,11 @@ final class GlassMaterial {
             float3 c = float3(inputColor.rgb) / max(float(inputColor.a), 0.001);
             float lum = luma(c);
             float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-            float base = hostBase();
+            float panel = portrait(scale);
+            bool toolPage = panel < 0.5 && size.y/scale >= 960.0 && size.y/scale <= 1060.0;
+            float base = hostBase(toolPage);
             float night = 1.0 - smoothstep(0.43, 0.60, base);
             float day = daylight;
-            float panel = portrait(scale);
             // Identify the toolbar by its two fixed ends, because the buttons
             // between them scroll.
             float3 lead = swatch(96.0,58.0,scale);
@@ -636,7 +647,7 @@ final class GlassMaterial {
             // Tool grids and clipboard tiles slide freely. Use their
             // own silhouettes to carry the finish rather than imposing
             // fixed key boxes on moving icons or user text.
-            if (panel < 0.5 && u.y >= 196.0 && size.y/scale >= 960.0 && size.y/scale <= 1060.0) {
+            if (toolPage && u.y >= 196.0) {
                 float edgeLight = (lower-upper)*(0.55*incident.x+0.83*incident.y);
                 float rim = face*clamp(abs(lower-upper),0.0,1.0);
                 float3 coatedTile = coated(rgb,alpha,rim,uv.y);

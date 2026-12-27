@@ -1,4 +1,5 @@
 """Run with Python 3.10+ and skia-python. Synthetic colour patches, no device data."""
+from itertools import combinations, product
 from pathlib import Path
 import colorsys
 import re
@@ -348,8 +349,12 @@ def check_toolbar_scroll():
 
 
 def check_tool_pages():
-    # The first row of icons crosses the old left-edge palette probe as
-    # WeType's tool pages scroll. A stationary tile must not invert with it.
+    # As tool pages slide, icons and transparent edges can cross several
+    # gaps at once. Keep each patch outside the observed tile and its gutter.
+    gaps = ((525, 5), (838, 1266), (233, 636))
+    crossings = [((379, 5),)]  # First row crossing the left edge.
+    for count in (1, 2, 3):
+        crossings.extend(combinations(gaps, count))
     for dark_source in (False, True):
         gap = [32,32,32,255] if dark_source else [224,225,230,255]
         icon = [248,248,248,255] if dark_source else [25,25,25,255]
@@ -365,11 +370,23 @@ def check_tool_pages():
                               gradient=7, clip=(390,250,650,520))[250:520,390:650]
 
             idle = tile()
-            for y,x in ((379,5), (525,5), (838,1266), (233,636)):
-                for colour in (icon, [0,0,0,0]):
-                    pixels[y-17:y+17,x-5:x+6] = colour
-                    assert np.array_equal(tile(),idle), f"tool page flashed at {x},{y} ({day=}, {dark_source=})"
-                pixels[y-17:y+17,x-5:x+6] = gap
+            for points in crossings:
+                for colours in product((icon, [0, 0, 0, 0]), repeat=len(points)):
+                    for (y, x), colour in zip(points, colours):
+                        pixels[y-17:y+17, x-5:x+6] = colour
+                    assert np.array_equal(tile(), idle), (
+                        f"tool page flashed with {points=}, {colours=}, {day=}, {dark_source=}")
+                for y, x in points:
+                    pixels[y-17:y+17, x-5:x+6] = gap
+
+            # A header with artwork, opposing fills or a transparent band
+            # must not override the visible host skin below it.
+            opposite = [224, 225, 230, 255] if dark_source else [32, 32, 32, 255]
+            for a, b in ((gap, opposite), (opposite, gap), (icon, icon),
+                         ([0, 0, 0, 0],) * 2, ([32, 180, 32, 255],) * 2):
+                pixels[inset:inset+40, :636] = a
+                pixels[inset:inset+40, 636:] = b
+                assert np.array_equal(tile(), idle), f"obscured header changed the tool page: {a=}, {b=}"
 
 
 def portrait_fixture():

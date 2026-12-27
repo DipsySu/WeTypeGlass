@@ -58,13 +58,14 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     }
 
     /** frame is the glass sheet's view. Its top inset rows are not part of the sheet. */
-    void start(View root, View frame, int inset, boolean light, GlassStyle style, PressPulse feedback) {
+    void start(View root, View frame, int inset, boolean light, GlassStyle style, PressPulse feedback,
+               float tiltX, float tiltY) {
         if (!(root instanceof ViewGroup group) || !knownHost(root)) return;
         decor = group;
         this.light = light;
         this.style = style;
-        tiltX = style.optics.horizontal(0);
-        tiltY = style.optics.vertical(0);
+        this.tiltX = tiltX;
+        this.tiltY = tiltY;
         frame.getLocationInWindow(pos);
         sheetLeft = pos[0];
         sheetTop = pos[1] + inset;
