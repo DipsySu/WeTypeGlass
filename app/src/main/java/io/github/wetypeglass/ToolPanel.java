@@ -8,9 +8,13 @@ import android.widget.FrameLayout;
 final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
     private static final String KEYBOARD = "com.tencent.wetype.plugin.hld.keyboard.";
     private final PanelMotion motion = new PanelMotion();
+    private final ToolIcons icons = new ToolIcons();
+    private final Runnable onSwitch;
     private View frame, lastGrid, lastScrim, lastKeys;
     private FrameLayout pages;
     private ViewTreeObserver observer;
+
+    ToolPanel(Runnable onSwitch) { this.onSwitch = onSwitch; }
 
     void start(View frame) {
         if (observer != null || !KeyBubbles.knownHost(frame)) return;
@@ -53,23 +57,38 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
                     || !(pages.getChildAt(2) instanceof FrameLayout keys)
                     || grid.getVisibility() != View.VISIBLE || keys.getVisibility() != View.VISIBLE
                     || !matches(grid,keys)) {
+                // The grid is now on its own. Remember its settled icons off
+                // the opening and closing input frames, once per transition.
+                if (lastGrid != null && lastGrid.isShown() && !lastKeys.isShown()
+                        && lastGrid.getAlpha() == 1f) icons.remember(lastGrid);
                 clear();
                 return true;
             }
             View scrim = pages.getChildAt(1);
             if (grid != lastGrid || keys != lastKeys || scrim != lastScrim) {
                 clear();
+                // The first traversal can see an inflated but unmeasured
+                // settings grid. Keep the outgoing surface until both pages
+                // have content to draw, without scheduling another frame.
+                if (!ready(grid) || !ready(keys)) return true;
                 lastGrid = grid;
                 lastScrim = scrim;
                 lastKeys = keys;
             }
             // The shader sees the composited pixels. Blending two pages and a
             // scrim before shading turns faded lettering into bright key faces.
-            // Only change intermediate frames written by this specific animation.
+            // Project only the validated three-layer transition.
+            int previous = motion.direction();
             int direction = motion.sample(grid.getAlpha(),scrim.getAlpha(),keys.getAlpha(),
                     grid.getTranslationY(),pages.getHeight());
+            if (previous > 0 && direction >= 0) icons.follow(grid);
             if (direction != 0) {
                 boolean opening = direction > 0;
+                if (direction != previous) {
+                    onSwitch.run();
+                    if (opening) icons.opening();
+                    else icons.endTransition();
+                }
                 if (opening) grid.setTranslationY(motion.offset());
                 grid.setAlpha(opening ? 1f : 0f);
                 scrim.setAlpha(opening ? 0f : 1f);
@@ -82,9 +101,16 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
         return true;
     }
 
+    private static boolean ready(FrameLayout page) {
+        View child = page.getChildAt(0);
+        return page.getWidth() > 0 && page.getHeight() > 0
+                && child.getWidth() > 0 && child.getHeight() > 0 && child.getVisibility() == View.VISIBLE;
+    }
+
     // Restore an interrupted frame only if the same host views still carry
     // exactly our output. Never overwrite a finished or replaced animation.
     private void clear() {
+        icons.endTransition();
         if (lastGrid == null) return;
         if (lastGrid.isShown() && lastScrim.isShown() && lastKeys.isShown()
                 && motion.owns(lastGrid.getAlpha(),lastScrim.getAlpha(),lastKeys.getAlpha(),
@@ -103,6 +129,7 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
         observer = null;
         frame = null;
         pages = null;
+        icons.clear();
         clear();
     }
 }

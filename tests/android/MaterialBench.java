@@ -34,6 +34,29 @@ public final class MaterialBench {
         if (after == null || before == after) throw new AssertionError("no invalidation: "+what);
     }
 
+    // A panel handoff can interrupt the previous press before it has settled.
+    private static void handoff(GlassMaterial m, GlassStyle a) {
+        get(m,a);
+        PressMotion press = new PressMotion();
+        RenderEffect idle = m.effect(null,.1f,.08f);
+        press.down(150,260);
+        press.down(345,260);
+        changed(idle,m.effect(press,.1f,.08f),"pressed key and glow");
+        press.depth = 0f;
+        changed(idle,m.effect(press,.1f,.08f),"afterglow alone");
+        press.clear();
+        if (idle != m.effect(press,.1f,.08f)) throw new AssertionError("rebuilt tilt on handoff");
+        changed(idle,m.effect(null,.11f,.08f),"horizontal tilt");
+        RenderEffect other = m.effect(null,.1f,.08f);
+        changed(other,m.effect(null,.1f,.09f),"vertical tilt");
+        RenderEffect end = m.effect(null,0f,0f);
+        m.resetMotion();
+        changed(end,m.effect(null,0f,0f),"new session at the same angle");
+        RenderEffect old = m.effect(null,.1f,.08f);
+        m.configure(1272,1008,0,35f,true,true,a);
+        changed(old,m.effect(null,.1f,.08f),"new style at same tilt");
+    }
+
     public static void main(String[] args) {
         GlassStyle a = style(16), b = style(16), c = style(15);
         if (a==b || !a.equals(b) || a.equals(c)) throw new AssertionError("invalid fixture");
@@ -56,6 +79,7 @@ public final class MaterialBench {
         RenderEffect before = get(m,a);
         m.configure(990,800,0,28f,false,true,c);
         changed(before,get(m,b),"external configure");
+        handoff(m,a);
         measure("fresh",null,a,b);
         measure("reuse",m,a,b);
         measure("recolour",m,a,c);

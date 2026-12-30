@@ -13,7 +13,7 @@ final class GlassMaterial {
     private float radius;
     private boolean blur, light;
     private GlassStyle style;
-    private RenderEffect rest;
+    private RenderEffect rest, unpressed;
 
     GlassMaterial() {}
 
@@ -54,7 +54,7 @@ final class GlassMaterial {
 
     // Slider edits only change uniforms. Keep the compiled program for this view.
     void configure(int width,int height,int top,float radius,boolean blur,boolean light,GlassStyle style) {
-        rest = null;
+        rest = unpressed = null;
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
         shader.setFloatUniform("corner", radius);
@@ -73,18 +73,27 @@ final class GlassMaterial {
     // RenderEffect snapshots the uniforms. Press and drift share one snapshot,
     // without rebuilding the backdrop or its geometry.
     RenderEffect effect(PressMotion motion, float tiltX, float tiltY) {
-        setPress(motion);
+        boolean active = motion != null && motion.active();
+        setPress(active ? motion : null);
         position(tiltX,tiltY);
-        return RenderEffect.createRuntimeShaderEffect(shader, "content");
+        // The panel can interrupt a press while gravity holds the sheet at
+        // an angle. Restore the uniform snapshot from before that press.
+        // Never cache a key position or the host's rendered pixels.
+        if (!active && unpressed != null) return unpressed;
+        RenderEffect effect = RenderEffect.createRuntimeShaderEffect(shader, "content");
+        if (!active) unpressed = effect;
+        return effect;
     }
 
     void resetMotion() {
+        unpressed = null;
         setPress(null);
         position(0f,0f);
     }
 
     private void position(float tiltX,float tiltY) {
         if (lastTiltX != tiltX || lastTiltY != tiltY) {
+            unpressed = null;
             GradientPalette.position(shader,tiltX,tiltY);
             lastTiltX = tiltX;
             lastTiltY = tiltY;

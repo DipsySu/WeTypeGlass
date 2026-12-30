@@ -45,7 +45,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private Backdrop backdrop;
     private final GlassPrograms programs;
     private final KeyBubbles bubbles;
-    private final ToolPanel tools = new ToolPanel();
+    private final ToolPanel tools = new ToolPanel(this::onPanelSwitch);
     private final boolean insets;
 
     /** @param measured whether this keyboard's insets will reach {@link #insetsChanged}. */
@@ -273,6 +273,13 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         declined = true;
         failed = false;
         releaseMaterial();
+    }
+
+    private void onPanelSwitch() {
+        // Reuse the short typing hold. Don't rebuild the shader for a
+        // departing key's afterglow or a hand movement during the handoff.
+        flow.typing();
+        if (pulse.motion.active()) pulse.cancel();
     }
 
     private void tiltFrame(float x, float y) {

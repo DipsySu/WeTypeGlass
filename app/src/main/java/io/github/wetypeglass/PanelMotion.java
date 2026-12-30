@@ -4,9 +4,10 @@ package io.github.wetypeglass;
 final class PanelMotion {
     private float previous = -1f;
     private int direction;
+    private boolean fresh = true;
     private float originalY, offset;
 
-    void reset() { previous = -1f; direction = 0; }
+    void reset() { previous = -1f; direction = 0; fresh = true; }
 
     // A second traversal before the next animation tick sees our opaque result,
     // not a reversal. The host's real endpoints also reset the translation.
@@ -22,11 +23,22 @@ final class PanelMotion {
         if (!(height > 0 && grid >= 0f && grid <= 1f && keys >= 0f && keys <= 1f
                 && Math.abs(grid+keys-1f) < 0.001f && mask == keys
                 && y <= 0f && Math.abs(y+0.10f*height*keys) < 0.03f*height*keys+1f)) {
-            reset();
+            // A later endpoint may finish this unrecognised animation.
+            // Only a newly attached trio can start at an endpoint again.
+            fresh = false;
+            previous = -1f;
+            direction = 0;
             return 0;
         }
-        if (grid == 0f || grid == 1f || previous < 0f) direction = 0;
+        // On 4.0.2 both pages and the scrim are visible together only
+        // during the handoff. Its first endpoint already tells us which
+        // surface to show. Don't spend a frame redrawing the outgoing page.
+        if (grid == 0f || grid == 1f) {
+            if (fresh) direction = grid == 0f ? 1 : -1;
+            else if (previous != grid) direction = 0;
+        } else if (previous < 0f) direction = 0;
         else if (grid != previous) direction = grid > previous ? 1 : -1;
+        fresh = false;
         previous = grid;
         originalY = y;
         // Keep the first row clear of the toolbar and settle early on the
@@ -36,6 +48,7 @@ final class PanelMotion {
     }
 
     float offset() { return offset; }
+    int direction() { return direction; }
     float originalGrid() { return previous; }
     float originalY() { return originalY; }
 }
