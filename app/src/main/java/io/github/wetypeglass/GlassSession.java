@@ -44,6 +44,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private ViewTreeObserver beforeDraw;
     private Backdrop backdrop;
     private final KeyBubbles bubbles = new KeyBubbles();
+    private final ToolPanel tools = new ToolPanel();
     private final boolean insets;
 
     /** @param measured whether this keyboard's insets will reach {@link #insetsChanged}. */
@@ -239,6 +240,9 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             declined = false;
             failed = false;
             bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null, tiltX, tiltY);
+            float tall = sheet * 1272f / w;
+            if (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) tools.start(frame);
+            else tools.stop();
             if (style.gravityActive()) flow.start();
             styles.report(new GlassStatus(w, sheet, backdrop != null ? GlassStatus.BLURRED
                     : transmit ? GlassStatus.CLEAR : GlassStatus.SOLID, ModuleIdentity.VERSION_CODE));
@@ -303,6 +307,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     }
 
     private void releaseMaterial() {
+        tools.stop();
         flow.stop();
         resetPress();
         tiltX = tiltY = 0f;

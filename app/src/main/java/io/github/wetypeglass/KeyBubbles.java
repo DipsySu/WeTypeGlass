@@ -78,7 +78,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     }
 
     // All callers are on the host UI thread. The host cannot update while it runs.
-    private static boolean knownHost(View root) {
+    static boolean knownHost(View root) {
         if (known == null) {
             try {
                 Context context = root.getContext();
