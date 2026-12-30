@@ -1,7 +1,9 @@
 """Run with Python 3.10+ and skia-python. Synthetic colour patches, no device data."""
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from itertools import combinations, product
 from pathlib import Path
 import colorsys
+import os
 import re
 
 import numpy as np
@@ -1471,39 +1473,31 @@ def check_bubble_tilt():
             f"{label}: zero-strength popup added pigment"
 
 
-if __name__ == "__main__":
+def check_blur_modes():
     for blur in (False, True):
         check_light(blur)
         check_legend_edges(blur)
         check_candidate_colour(blur)
         check_composition(blur, apostrophe=False)
         check_composition(blur, apostrophe=True)
-    check_dark()
-    check_dark_portrait()
-    check_portrait_cap()
-    check_daylight()
-    check_style_controls()
-    check_toolbar_scroll()
-    check_tool_pages()
-    check_sheet_range()
-    check_custom_stops()
-    check_panel_glass()
-    check_gradients()
-    check_painting_field()
-    check_custom_gradient()
-    check_light_gradients()
-    check_gravity_tilt()
-    check_curated_contrast()
-    check_modifier_tint()
-    check_modifier_legends_at_high_transparency()
-    check_press()
-    check_press_lighting()
-    check_key_bubbles()
-    check_bubble_tilt()
-    check_glass_depth()
-    check_side_light()
-    check_day_phases()
-    check_dark_coatings()
-    check_field_shapes()
-    check_finishes()
+
+
+if __name__ == "__main__":
+    # Start the large tool-page matrix early. Each process builds its own
+    # Skia effects from source and returns only the result of its assertions.
+    checks = (
+        check_tool_pages, check_key_bubbles, check_modifier_tint, check_press_lighting,
+        check_painting_field, check_field_shapes, check_toolbar_scroll, check_press,
+        check_panel_glass, check_blur_modes, check_dark, check_dark_portrait,
+        check_portrait_cap, check_daylight, check_style_controls, check_sheet_range,
+        check_custom_stops, check_gradients, check_custom_gradient, check_light_gradients,
+        check_gravity_tilt, check_curated_contrast, check_modifier_legends_at_high_transparency,
+        check_bubble_tilt, check_glass_depth, check_side_light, check_day_phases,
+        check_dark_coatings, check_finishes,
+    )
+    with ProcessPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        pending = {pool.submit(check): check.__name__ for check in checks}
+        for future in as_completed(pending):
+            future.result()
+            print(f"Passed: {pending[future]}", flush=True)
     print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, symbol lenses, candidate glass, gradients, custom gradient, light gradient depth, gravity tilt, curated contrast, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, directional press lighting and afterglow, light direction, four day phases, shapes and finishes")
