@@ -9,6 +9,11 @@ final class GlassMaterial {
 
     private float lastX = Float.NaN, lastY, lastDepth, lastTiltX = Float.NaN, lastTiltY;
     private float lastGlowX = Float.NaN, lastGlowY, lastGlow;
+    private int width, height, top;
+    private float radius;
+    private boolean blur, light;
+    private GlassStyle style;
+    private RenderEffect rest;
 
     GlassMaterial() {}
 
@@ -29,8 +34,27 @@ final class GlassMaterial {
         return material;
     }
 
+    // One resting snapshot, independent of the IME window and the last press.
+    // A RenderEffect snapshots uniforms, not the contents of the host view.
+    RenderEffect resting(int width,int height,int top,float radius,boolean blur,boolean light,GlassStyle style) {
+        if (rest != null && this.width == width && this.height == height && this.top == top
+                && this.radius == radius && this.blur == blur && this.light == light
+                && style.equals(this.style)) return rest;
+        configure(width,height,top,radius,blur,light,style);
+        this.width = width;
+        this.height = height;
+        this.top = top;
+        this.radius = radius;
+        this.blur = blur;
+        this.light = light;
+        this.style = style;
+        rest = effect(null,style.optics.horizontal(0),style.optics.vertical(0));
+        return rest;
+    }
+
     // Slider edits only change uniforms. Keep the compiled program for this view.
     void configure(int width,int height,int top,float radius,boolean blur,boolean light,GlassStyle style) {
+        rest = null;
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
         shader.setFloatUniform("corner", radius);
@@ -50,12 +74,21 @@ final class GlassMaterial {
     // without rebuilding the backdrop or its geometry.
     RenderEffect effect(PressMotion motion, float tiltX, float tiltY) {
         setPress(motion);
+        position(tiltX,tiltY);
+        return RenderEffect.createRuntimeShaderEffect(shader, "content");
+    }
+
+    void resetMotion() {
+        setPress(null);
+        position(0f,0f);
+    }
+
+    private void position(float tiltX,float tiltY) {
         if (lastTiltX != tiltX || lastTiltY != tiltY) {
             GradientPalette.position(shader,tiltX,tiltY);
             lastTiltX = tiltX;
             lastTiltY = tiltY;
         }
-        return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 
     // Drop transient coordinates even when the caller reuses a resting snapshot.
@@ -209,18 +242,19 @@ final class GlassMaterial {
             bool inside = toolPaint(swatch(x,59.0,s).r);
             for (int i = 0; i < 28; i++) {
                 bool next = toolPaint(swatch(x+6.0,59.0,s).r);
-                if (next && !inside) {
-                    float low = x, high = x+6.0;
-                    for (int j = 0; j < 4; j++) {
-                        float mid = 0.5*(low+high);
-                        if (toolPaint(swatch(mid,59.0,s).r)) high = mid; else low = mid;
-                    }
-                    return 0.5*(low+high)+TOOL_CHORD;
-                }
+                if (next && !inside) break;
                 inside = next;
                 x += 6.0;
             }
-            return -1.0;
+            if (x >= 374.0) return -1.0;
+            // Refine just the first rising edge. Keep the four probes out
+            // of the 28-step loop so unrolling cannot duplicate them.
+            float low = x, high = x+6.0;
+            for (int j = 0; j < 4; j++) {
+                float mid = 0.5*(low+high);
+                if (toolPaint(swatch(mid,59.0,s).r)) high = mid; else low = mid;
+            }
+            return 0.5*(low+high)+TOOL_CHORD;
         }
         float portrait(float s) {
             // WeType lays the rows out from the top at a pitch that follows
@@ -526,19 +560,12 @@ final class GlassMaterial {
             float scale = clamp(size.x / 1272.0, 0.5, 2.0);
             float2 u = q/scale;
             float3 c = float3(inputColor.rgb) / max(float(inputColor.a), 0.001);
-            float lum = luma(c);
-            float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
             float panel = portrait(scale);
-            bool toolPage = panel < 0.5 && size.y/scale >= 960.0 && size.y/scale <= 1060.0;
-            float base = hostBase(toolPage);
-            float night = 1.0 - smoothstep(0.43, 0.60, base);
             float day = daylight;
             // Identify the toolbar by its two fixed ends, because the buttons
             // between them scroll.
-            float3 lead = swatch(96.0,58.0,scale);
-            bool ends = u.y < 196.0 && gap(swatch(169.0,101.0,scale))
-                    && toolPaint(swatch(1177.5,58.0,scale).r);
-            bool toolbar = panel == 1.0 && ends && toolPaint(lead.r);
+            bool toolbar = panel == 1.0 && u.y < 196.0 && gap(swatch(169.0,101.0,scale))
+                    && toolPaint(swatch(1177.5,58.0,scale).r) && toolPaint(swatch(96.0,58.0,scale).r);
             // Every row shares one top corner, so the silhouette holds still
             // when the toolbar gives way to candidates. Java sizes it to clear
             // the first glyph of a composition.
@@ -632,7 +659,13 @@ final class GlassMaterial {
             if (hasLens)
                 return half4(lens(u-box.xy,box.zw,capRadius,scale,c,paint,toolbar,plate,push,glow,profile)*cover);
 
-            // General path for the suggestion strip and unrecognised panels.
+            // Only the suggestion strip and unrecognised panels need to
+            // sample the host background. Lenses already have their paint.
+            bool toolPage = panel < 0.5 && size.y/scale >= 960.0 && size.y/scale <= 1060.0;
+            float base = hostBase(toolPage);
+            float night = 1.0 - smoothstep(0.43, 0.60, base);
+            float lum = luma(c);
+            float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
             float neutral = neutralInk(c);
             float face = max(cap(lum,base,night),neutral*(1.0-night)*step(0.19,uv.y));
             // Secondary legends (e.g. the space-bar mic) are neutral grey.
@@ -654,8 +687,11 @@ final class GlassMaterial {
                 face = 0.0;
             }
             float2 d = float2(1.65, 2.3) * scale;
-            float upper = nearby(p - d, base, night);
-            float lower = nearby(p + d, base, night);
+            float upper = 0.0, lower = 0.0;
+            if (face > 0.0) {
+                upper = nearby(p - d, base, night);
+                lower = nearby(p + d, base, night);
+            }
             float edgeGlow = 0.072*(1.0-upper) + 0.082*(1.0-lower);
             float glass = face*(0.148 + shine*edgeGlow);
             float3 rgb = mix(plate.rgb,float3(1.0),glass);

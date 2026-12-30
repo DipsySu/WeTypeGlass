@@ -10,6 +10,10 @@ final class KeyBubbleMaterial {
     private float lastTiltX = Float.NaN, lastTiltY;
 
     KeyBubbleMaterial(boolean light, GlassStyle style) {
+        configure(light,style);
+    }
+
+    void configure(boolean light, GlassStyle style) {
         shader.setFloatUniform("daylight", light ? 1f : 0f);
         shader.setFloatUniform("transmission", style.transmission());
         shader.setFloatUniform("shine", style.edgeLight());
@@ -34,6 +38,15 @@ final class KeyBubbleMaterial {
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
     }
 
+    // The next session always lays out the bubble again. Forget its key and
+    // the phone's orientation as soon as the current keyboard goes away.
+    void resetMotion() {
+        layout(1,1,0,0,1,1);
+        shader.setFloatUniform("push",0f);
+        GradientPalette.position(shader,0f,0f);
+        lastTiltX = lastTiltY = 0f;
+    }
+
     private static final String SOURCE = """
         uniform shader content;
         uniform float2 size;
@@ -52,9 +65,11 @@ final class KeyBubbleMaterial {
             if (min(p.x,p.y) < 0.0 || max(p.x-size.x,p.y-size.y) >= 0.0) return 0.0;
             return float(content.eval(p).a);
         }
-        float green(float2 p) {
-            half4 v = content.eval(p);
+        float greenLevel(half4 v) {
             return max(0.0, min(float(v.g-v.r), float(v.g-v.b)*3.1));
+        }
+        float green(float2 p) {
+            return greenLevel(content.eval(p));
         }
         half4 main(float2 at) {
             float scale = clamp(size.y/344.0,0.35,3.0);
@@ -84,7 +99,7 @@ final class KeyBubbleMaterial {
             // Reconstruct the selection tile and its white lettering separately.
             // White ink can be identical to a light bubble's unprinted surface.
             float2 d = float2(scale*13.0,0.0);
-            float tint = green(p);
+            float tint = greenLevel(pixel);
             float tile = clamp(tint/0.647,0.0,1.0);
             float white = 0.0;
             if (tile < 1.0 && lum > 0.5) {

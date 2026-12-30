@@ -17,17 +17,23 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     // The names above are obfuscated. In another build they can be any overlay.
     static final long HOST_VERSION = 60201;
     private static Boolean known;
+    private final GlassPrograms programs;
     private final ArrayMap<View, RenderEffect> attached = new ArrayMap<>();
     private final Material single = new Material(), symbols = new Material();
     private ViewGroup decor;
     private PressPulse pulse;
     private GravityFlow flow;
     private View floated;
+    private float appliedDepth = -1f;
     private GlassStyle style;
     private boolean light;
     private float tiltX, tiltY;
     private final int[] pos = new int[2];
     private int sheetLeft, sheetTop, sheetWidth, sheetHeight;
+
+    KeyBubbles(GlassPrograms programs) {
+        this.programs = programs;
+    }
 
     // Views are short-lived. Reuse the compiled effect across successive taps.
     private final class Material {
@@ -49,7 +55,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 height = v.getHeight();
                 x = nx;
                 y = ny;
-                if (shader == null) shader = new KeyBubbleMaterial(light,style);
+                if (shader == null) shader = programs.bubble(this == single,light,style);
                 shader.layout(width,height,x,y,sheetWidth,sheetHeight);
                 effect = null;
             }
@@ -112,6 +118,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 RenderEffect effect = material.get(v);
                 if (attached.get(v) == effect) continue;
                 v.setRenderEffect(effect);
+                if (v == floated) appliedDepth = -1f;
                 if (attached.put(v,effect) == null) v.addOnAttachStateChangeListener(this);
             }
             if (pulse != null || flow != null) follow(visible);
@@ -128,6 +135,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         if (floated != bubble) {
             if (flow != null) flow.typing();
             if (floated != null && pulse != null) deform(0);
+            appliedDepth = -1f;
         }
         floated = bubble;
         if (pulse == null) return;
@@ -143,6 +151,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         if (decor == null) return;
         tiltX = x;
         tiltY = y;
+        appliedDepth = -1f;
         single.effect = symbols.effect = null;
         // Only already recognised bubbles are revisited. The common case has none.
         for (int i = 0; i < attached.size(); i++) {
@@ -155,9 +164,12 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     }
 
     void deform(float depth) {
-        if (floated == null || pulse == null) return;
+        // The previous key can still be fading after this bubble has settled.
+        if (floated == null || pulse == null || depth == appliedDepth) return;
         RenderEffect base = attached.get(floated);
-        if (base != null) floated.setRenderEffect(depth <= 0 ? base : single.shader.effect(depth,tiltX,tiltY));
+        if (base == null) return;
+        floated.setRenderEffect(depth <= 0 ? base : single.shader.effect(depth,tiltX,tiltY));
+        appliedDepth = depth;
     }
 
     @Override public void onViewAttachedToWindow(View v) {}

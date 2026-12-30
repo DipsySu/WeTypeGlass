@@ -24,6 +24,7 @@ public final class GlassHook implements IXposedHookLoadPackage {
     private static final String PKG = "com.tencent.wetype";
     private static final String SERVICE = "com.tencent.wetype.plugin.hld.WxHldService";
     private GlassSession current;
+    private final GlassPrograms programs = new GlassPrograms();
     private final EditorTone tone = new EditorTone();
     private boolean insetsRegistered;
 
@@ -75,10 +76,12 @@ public final class GlassHook implements IXposedHookLoadPackage {
                             if (current != null) current.schedule();
                         } else if (name.equals("hideWindow") || name.equals("onDestroy")) {
                             close();
+                            if (name.equals("onDestroy")) programs.clear();
                         } else {
                             attach((InputMethodService) p.thisObject);
                         }
                     } catch (Throwable e) {
+                        programs.clear();
                         close();
                         warn("attach", e);
                     }
@@ -117,7 +120,7 @@ public final class GlassHook implements IXposedHookLoadPackage {
                 insetsRegistered = true;
             } catch (Throwable e) { warn("using frame bounds", e); }
         }
-        current = new GlassSession(service, frame, tone, insetsRegistered);
+        current = new GlassSession(service, frame, tone, insetsRegistered, programs);
         current.start();
     }
 

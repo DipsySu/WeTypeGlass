@@ -39,18 +39,21 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private long declinedAt;
     private int seenWidth, seenSheet;
     private int visibleTop = -1;
-    private int width, height, top, left, frameTop;
+    private int width, height, top, left, frameTop, blurPx;
     private float appliedDensity;
     private ViewTreeObserver beforeDraw;
     private Backdrop backdrop;
-    private final KeyBubbles bubbles = new KeyBubbles();
+    private final GlassPrograms programs;
+    private final KeyBubbles bubbles;
     private final ToolPanel tools = new ToolPanel();
     private final boolean insets;
 
     /** @param measured whether this keyboard's insets will reach {@link #insetsChanged}. */
-    GlassSession(InputMethodService ime, View view, EditorTone hint, boolean measured) {
+    GlassSession(InputMethodService ime, View view, EditorTone hint, boolean measured, GlassPrograms programs) {
         service = ime;
         frame = view;
+        this.programs = programs;
+        bubbles = new KeyBubbles(programs);
         flow = new GravityFlow(frame, this::tiltFrame);
         tone = hint;
         insets = measured;
@@ -177,14 +180,17 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
                 sourceStyle = selected;
             }
             GlassStyle style = sessionStyle;
+            int blur = enabled && style.transparency > 0 ? Math.min(120, Math.round(style.blur*density)) : 0;
+            // A colour, finish or feedback change need not recreate the system
+            // blur drawable. The shader still gets the full new style below.
             boolean sameSurface = applied && width == w && appliedDensity == density
-                    && supportsBlur == enabled && daylight == light && style.equals(appliedStyle)
-                    && pressEnabled == theme.press && (backdrop == null || backdrop.installedOn(frame));
+                    && supportsBlur == enabled && blurPx == blur && (backdrop == null || backdrop.installedOn(frame));
+            boolean sameBounds = height == h && top == inset && left == frame.getLeft() && frameTop == frame.getTop();
             // A theme may temporarily own the background while a page opens.
             // Retry when it lets go, not on every layout of an unsupported ROM.
             boolean retryBlur = waitingForBackdrop && Backdrop.available(frame);
-            if (sameSurface && !retryBlur && height == h && top == inset
-                    && left == frame.getLeft() && frameTop == frame.getTop()) {
+            if (sameSurface && sameBounds && !retryBlur && daylight == light
+                    && style.equals(appliedStyle) && pressEnabled == theme.press) {
                 if (style.gravityActive() && material != null) flow.start();
                 return;
             }
@@ -192,10 +198,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             // gravity baseline, replacing the effect without a blank frame.
             // Above the 95dp minimum the corner is bounded by width and density.
             boolean reflow = sameSurface && material != null;
-            GlassMaterial next = reflow ? material : new GlassMaterial();
+            float baseX = style.optics.horizontal(0), baseY = style.optics.vertical(0);
             if (reflow) {
                 resetPress();
-                if (backdrop != null) {
+                if (backdrop != null && !sameBounds) {
                     try { backdrop.place(frame,inset); }
                     catch (Throwable e) {
                         GlassHook.warn("regional blur resize unavailable", e);
@@ -203,14 +209,17 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
                         backdrop = null;
                     }
                 }
-            } else {
-                releaseMaterial();
-                tiltX = style.optics.horizontal(0);
-                tiltY = style.optics.vertical(0);
+            } else releaseMaterial();
+            if (!reflow || style.gravityActive() != appliedStyle.gravityActive()
+                    || baseX != appliedStyle.optics.horizontal(0) || baseY != appliedStyle.optics.vertical(0)) {
+                if (reflow) flow.stop();
+                tiltX = baseX;
+                tiltY = baseY;
             }
             width = w; height = h; top = inset; left = frame.getLeft(); frameTop = frame.getTop();
             appliedDensity = density;
             supportsBlur = enabled;
+            blurPx = blur;
             daylight = light;
             appliedStyle = style;
             pressEnabled = theme.press;
@@ -219,20 +228,16 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             // every row. At 36 px on a 1272 px panel it starts to cut a
             // leading apostrophe.
             float radius = Math.min(10f * density, Math.min(w * 0.0275f, sheet * 0.11f));
-            if ((!reflow || retryBlur) && enabled && style.blur > 0 && style.transparency > 0) {
+            if ((!reflow || retryBlur) && blur > 0) {
                 waitingForBackdrop = !Backdrop.available(frame);
-                if (!waitingForBackdrop)
-                    backdrop = Backdrop.attach(frame, inset, radius, Math.min(120, Math.round(style.blur*density)),
-                            this::onBlurFailure);
+                if (!waitingForBackdrop) backdrop = Backdrop.attach(frame, inset, radius, blur, this::onBlurFailure);
             }
             // An opaque sheet needs no backdrop. Keep its colour independent of
             // the blur slider and identical to the settings preview.
             boolean transmit = enabled
                     && (style.blur == 0 || style.transparency == 0 || backdrop != null);
-            material = next;
-            material.configure(w,h,inset,radius,transmit,daylight,style);
-            float baseX = style.optics.horizontal(0), baseY = style.optics.vertical(0);
-            resting = material.effect(null,baseX,baseY);
+            material = programs.sheet();
+            resting = material.resting(w,h,inset,radius,transmit,daylight,style);
             frame.setRenderEffect(tiltX == baseX && tiltY == baseY ? resting
                     : material.effect(null,tiltX,tiltY));
             applied = true;
@@ -253,6 +258,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             GlassHook.warn("render disabled", e);
             // The material itself failed. Whatever was reported before no longer holds.
             failed = true;
+            programs.clear();
             stop();
         }
     }
@@ -290,6 +296,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             GlassHook.warn("glass animation unavailable",e);
             flow.stop();
             material = null;
+            programs.clear();
             bubbles.cancelPress();
             try { frame.setRenderEffect(resting); } catch (Throwable ignored) {}
         }
@@ -298,7 +305,11 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private void resetPress() {
         // Cancelling the old bubble can synchronously finish its press.
         material = null;
-        bubbles.stop();
+        try { bubbles.stop(); }
+        finally {
+            // A failed sheet animation can leave static bubbles in use.
+            if (applied) programs.resetMotion();
+        }
     }
 
     private void releaseMaterial() {
