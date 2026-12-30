@@ -149,7 +149,8 @@ def check_custom_stops():
 
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
-           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0, finish=0, warmth=0.):
+           gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0, finish=0, warmth=0.,
+           afterglow=(0., 0., 0.)):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -162,6 +163,7 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("transmission", transparency / 44)
     builder.setUniform("keyRadius", roundness * 3.5)
     builder.setUniform("press", list(press))
+    builder.setUniform("afterglow", list(afterglow))
     builder.setUniform("shine", shine / 50)
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
     builder.setUniform("gradient", float(gradient))
@@ -1146,6 +1148,52 @@ def bubble_fixture(width, background):
     return pixels
 
 
+def check_press_lighting():
+    # With the field shifted right, Q and its popup lie entirely in the
+    # first colour pool. Changing only the second hue isolates the new rim.
+    cap = portrait_fixture()
+    popup = bubble_fixture(192, (255, 255, 255))
+    popup[65:127, 89:101, :3] = 25
+    for day in (True, False):
+        def scene(hue, push, shine, strength):
+            opts = dict(daylight=day, gradient=CUSTOM, hues=(120, hue), strength=strength, tilt=(.22, .13))
+            key = render(cap, True, 0, 3.5, (0, 190, 132, 375), **opts, shine=50*shine,
+                         press=(69., 280., push))[190:375, :132]
+            return key, render_bubble(popup, **opts, shine=shine, push=push)
+
+        for push, shine, strength in [(0., 1., 75), (1., 0., 75), (1., 1., 0), (1., 1., 75)]:
+            a, b = [scene(hue, push, shine, strength) for hue in (280, 320)]
+            for first, second, centre in [(a[0], b[0], np.s_[60:144, 44:94]),
+                                          (a[1], b[1], np.s_[45:160, 40:152])]:
+                if not (push and shine and strength):
+                    assert np.array_equal(first, second), "inactive rim changed the material"
+                    continue
+                assert np.array_equal(first[:, :, 3], second[:, :, 3]), "rim changed opacity"
+                assert np.array_equal(first[centre], second[centre]), "rim tinted the face or legend"
+                delta = abs(first.astype(int)-second).max(axis=2)
+                y, x = (n // 2 for n in delta.shape)
+                assert delta.max() > 8, "missing theme colour on pressed rim"
+                assert delta[y:, x:].sum() > delta.sum() / 2, "reflection spread around the entire rim"
+
+        # Z has been released and X is already down. Only Z's rim may differ.
+        row = third_row(not day, "modifier")
+        row[577:725, 330:435, :3] = 251 if day else 95
+
+        def stroke(x, power=1., shine=50, depth=1.):
+            return render(row, True, 0, 3.5, (0, 560, 480, 740), daylight=day, gradient=4, shine=shine,
+                          press=(383., 651., depth), afterglow=(float(x), 651., power))[560:740, :480]
+
+        single, pair = stroke(256, 0.), stroke(256)
+        assert not np.array_equal(pair[:, 320:], stroke(256, depth=0.)[:, 320:]), "second cap never sank"
+        assert np.array_equal(single, stroke(383)), "repeat tap lit the same key twice"
+        assert np.array_equal(single[:, :, 3], pair[:, :, 3]), "afterglow moved the cap"
+        assert np.array_equal(single[45:136, 228:284], pair[45:136, 228:284]), "afterglow reached the glyph"
+        changed = np.any(single != pair, axis=2)
+        assert changed.any() and not changed[:, :200].any() and not changed[:, 313:].any(), "afterglow leaked"
+        assert np.array_equal(single, stroke(91)) and np.array_equal(single, stroke(320)), "modifier or gap lit"
+        assert np.array_equal(stroke(256, shine=0), stroke(256, 0., shine=0)), "glow with highlights off"
+
+
 def check_key_bubbles():
     # The popup hides the key. Its foot stays anchored while the upper
     # part moves down, leaving room for the stroke at the very bottom.
@@ -1449,6 +1497,7 @@ if __name__ == "__main__":
     check_modifier_tint()
     check_modifier_legends_at_high_transparency()
     check_press()
+    check_press_lighting()
     check_key_bubbles()
     check_bubble_tilt()
     check_glass_depth()
@@ -1457,4 +1506,4 @@ if __name__ == "__main__":
     check_dark_coatings()
     check_field_shapes()
     check_finishes()
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, symbol lenses, candidate glass, gradients, custom gradient, light gradient depth, gravity tilt, curated contrast, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, light direction, four day phases, shapes and finishes")
+    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, symbol lenses, candidate glass, gradients, custom gradient, light gradient depth, gravity tilt, curated contrast, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, directional press lighting and afterglow, light direction, four day phases, shapes and finishes")

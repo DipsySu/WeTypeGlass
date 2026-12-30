@@ -8,6 +8,7 @@ final class GlassMaterial {
     private final RuntimeShader shader = new RuntimeShader(SOURCE);
 
     private float lastX = Float.NaN, lastY, lastDepth, lastTiltX = Float.NaN, lastTiltY;
+    private float lastGlowX = Float.NaN, lastGlowY, lastGlow;
 
     GlassMaterial() {}
 
@@ -17,7 +18,7 @@ final class GlassMaterial {
 
     static RenderEffect create(int width, int height, int top, float radius, boolean blur,
                                boolean light, GlassStyle style) {
-        return prepare(width,height,top,radius,blur,light,style).effect(0,0,0,
+        return prepare(width,height,top,radius,blur,light,style).effect(null,
                 style.optics.horizontal(0),style.optics.vertical(0));
     }
 
@@ -47,23 +48,34 @@ final class GlassMaterial {
 
     // RenderEffect snapshots the uniforms. Press and drift share one snapshot,
     // without rebuilding the backdrop or its geometry.
-    RenderEffect effect(float x, float y, float depth) {
-        return effect(x,y,depth,0,0);
-    }
-
-    RenderEffect effect(float x, float y, float depth, float tiltX, float tiltY) {
-        if (lastX != x || lastY != y || lastDepth != depth) {
-            shader.setFloatUniform("press", x, y, depth);
-            lastX = x;
-            lastY = y;
-            lastDepth = depth;
-        }
+    RenderEffect effect(PressMotion motion, float tiltX, float tiltY) {
+        setPress(motion);
         if (lastTiltX != tiltX || lastTiltY != tiltY) {
             GradientPalette.position(shader,tiltX,tiltY);
             lastTiltX = tiltX;
             lastTiltY = tiltY;
         }
         return RenderEffect.createRuntimeShaderEffect(shader, "content");
+    }
+
+    // Drop transient coordinates even when the caller reuses a resting snapshot.
+    void setPress(PressMotion motion) {
+        float x = motion == null ? 0f : motion.x, y = motion == null ? 0f : motion.y;
+        float depth = motion == null ? 0f : motion.depth;
+        if (lastX != x || lastY != y || lastDepth != depth) {
+            shader.setFloatUniform("press", x, y, depth);
+            lastX = x;
+            lastY = y;
+            lastDepth = depth;
+        }
+        float gx = motion == null ? 0f : motion.glowX, gy = motion == null ? 0f : motion.glowY;
+        float glow = motion == null ? 0f : motion.glow;
+        if (lastGlowX != gx || lastGlowY != gy || lastGlow != glow) {
+            shader.setFloatUniform("afterglow",gx,gy,glow);
+            lastGlowX = gx;
+            lastGlowY = gy;
+            lastGlow = glow;
+        }
     }
 
     // Use a smooth optical surface on verified portrait keycaps. All labels,
@@ -81,6 +93,7 @@ final class GlassMaterial {
         uniform float keyRadius;
         uniform float3 accentRgb;
         uniform float3 press;
+        uniform float3 afterglow;
 
         // Half the width of a toolbar button where toolCentre crosses it.
         const float TOOL_CHORD = 30.56;
@@ -289,7 +302,7 @@ final class GlassMaterial {
         }
 
         float4 lens(float2 d, float2 halfSize, float radius, float s,
-                    float3 c, float3 paint, bool tool, float4 plate, float push, float3 edge) {
+                    float3 c, float3 paint, bool tool, float4 plate, float push, float glow, float3 edge) {
             float depth = edge.z;
             float2 n = edge.xy;
             if (depth < 0.85/s) {
@@ -382,6 +395,16 @@ final class GlassMaterial {
                 float gleam = lip*(0.09+0.34*lower+0.20*sweep);
                 glass.rgb *= 1.0-max(push,0.0)*mix(0.32,0.175,daylight);
                 glass = mix(glass,float4(1.0),min(0.85,abs(push)*gleam*shine));
+            }
+            // Only the current letter sinks. The previous one catches a
+            // final streak at its resting outline while the new bubble rises.
+            if ((push > 0.0 || glow > 0.0) && depth > 0.0 && depth < 5.0 && shine > 0.0) {
+                float bevel = 1.0-smoothstep(1.8,5.0,depth);
+                if (glow > 0.0) {
+                    float white = bevel*glow*window*min(1.0,shine);
+                    glass.rgb = mix(glass.rgb,float3(glass.a),white*0.52);
+                }
+                glass.rgb = pressLight(glass.rgb,glass.a,n,pos,max(push,glow)*bevel);
             }
             // The antialias fringe can overlap the host's baked shadow.
             if (!tool && depth < 0.0) c = paint;
@@ -538,6 +561,7 @@ final class GlassMaterial {
             float4 box = float4(0.0);
             float3 paint = float3(0.0);
             float push = 0.0;
+            float glow = 0.0;
             bool hasLens = false;
             if (panel > 0.5 && u.y >= 196.0 && (panel != 3.0 || u.y < 744.0)) {
                 box = keyBox(u,panel);
@@ -550,10 +574,13 @@ final class GlassMaterial {
                 if (plain && gap(swatch(box.x-box.z-9.0,box.y,scale))
                           && gap(swatch(box.x+box.z+9.0,box.y,scale))) {
                     hasLens = true;
-                    if (press.z != 0.0 && panel == 1.0 && letterPaint(paint.r)
-                            && all(lessThan(abs(press.xy-box.xy),box.zw))) {
-                        push = press.z;
-                        c = float3(content.eval(p-float2(0.0,floor(7.0*scale*push+0.5))).rgb);
+                    if (panel == 1.0 && letterPaint(paint.r)) {
+                        if (press.z != 0.0 && all(lessThan(abs(press.xy-box.xy),box.zw))) {
+                            push = press.z;
+                            c = float3(content.eval(p-float2(0.0,floor(7.0*scale*push+0.5))).rgb);
+                        } else if (afterglow.z > 0.0 && all(lessThan(abs(afterglow.xy-box.xy),box.zw))) {
+                            glow = afterglow.z;
+                        }
                     }
                 }
             }
@@ -603,7 +630,7 @@ final class GlassMaterial {
             }
             plate = mix(plate,float4(1.0),0.085*ring*shine);
             if (hasLens)
-                return half4(lens(u-box.xy,box.zw,capRadius,scale,c,paint,toolbar,plate,push,profile)*cover);
+                return half4(lens(u-box.xy,box.zw,capRadius,scale,c,paint,toolbar,plate,push,glow,profile)*cover);
 
             // General path for the suggestion strip and unrecognised panels.
             float neutral = neutralInk(c);

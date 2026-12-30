@@ -96,6 +96,25 @@ final class GradientPalette {
             uniform float3 tint2;
             uniform float3 tint3;
 
+            // Two short reflections share the palette and direction of the
+            // glass. Work in premultiplied colour, under the original ink.
+            float3 pressLight(float3 rgb, float alpha, float2 normal, float2 pos, float power) {
+                if (gradient < 0.5 || strength <= 0.0 || shine <= 0.0 || power <= 0.0) return rgb;
+                float2 light = float2(-0.78,-0.63) + 0.42*incident;
+                float facing = dot(normal,light);
+                float along = normal.y*pos.x + normal.x*pos.y;
+                float streak = smoothstep(-0.52,0.72,along+0.16*power);
+                float glint = smoothstep(0.04,0.92,abs(facing));
+                float3 pigment = mix(tint2,tint1,smoothstep(-0.86,0.86,facing));
+                float lo = min(pigment.r,min(pigment.g,pigment.b));
+                float hi = max(pigment.r,max(pigment.g,pigment.b));
+                float3 hue = (pigment-lo)/max(hi-lo,0.18);
+                float3 ray = mix(float3(0.27),float3(1.0),hue);
+                float amount = power * min(1.25,shine) * smoothstep(0.0,0.65,strength);
+                amount *= (0.11+0.89*streak)*(0.26+0.74*glint);
+                return mix(rgb,ray*alpha,min(0.88,amount*(0.64+0.12*dot(normal,incident))));
+            }
+
             // Bend only the synthetic colour field. span is the sheet size
             // in design pixels, shared by the caps and the separate popup.
             float2 bentUV(float2 uv, float2 normal, float curve, float2 span) {

@@ -380,7 +380,7 @@ public final class SettingsActivity extends Activity {
             String hint = s.optics.placed() && !s.gravity ? "光影已定格，开启后可围绕当前位置流动"
                     : s.optics.placed() && s.shine>0 ? "围绕定格位置流动，放稳即停"
                     : s.gradient==0 ? "选一款渐变，或横拖预览并定格侧光"
-                    : s.strength==0 ? "调高渐变强度后生效" : "倾斜手机随重力流动，横拖预览可定格";
+                    : s.strength==0 ? "调高渐变强度后生效" : "倾斜手机时流动，连续打字时保持稳定";
             gravityHint.setText(hint);
             updateLightTools();
         }
@@ -755,7 +755,7 @@ public final class SettingsActivity extends Activity {
         GlassStyle s = state.current();
         slider(Dial.RADIUS,"键帽圆角",3,14,s.roundness," dp");
         ui.divider(controls);
-        ui.toggle(controls,"液态玻璃按压反馈","浅色和深色共用，轻点上方字母试试",state.theme.press,on -> {
+        ui.toggle(controls,"液态玻璃按压反馈","浅深色共用。连点预览字母，看看键帽上的余光",state.theme.press,on -> {
             state.apply(state.theme.withPress(on));
             showPreview(false);
             save();

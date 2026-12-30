@@ -31,10 +31,8 @@ final class KeyboardPreview extends View {
     private final Rect visible = new Rect();
     private final int touchSlop;
     private final GravityFlow flow = new GravityFlow(this,this::tiltFrame);
-    private final PressPulse pulse = new PressPulse((x,y,depth) -> {
-        pressX = x;
-        pressY = y;
-        pressDepth = depth;
+    private final PressPulse pulse = new PressPulse(() -> {
+        effectDirty = true;
         postInvalidateOnAnimation();
     });
     private GlassStyle style = GlassStyle.DEFAULT;
@@ -49,10 +47,9 @@ final class KeyboardPreview extends View {
     private float startX, startY, compareX, compareY;
     private boolean useShader = !"ranchu".equals(Build.HARDWARE) && !"goldfish".equals(Build.HARDWARE);
     private int appliedBlur = -1;
-    private float pressX = -1f, pressY = -1f, pressDepth;
     private float tiltX, tiltY, sensorTiltX, sensorTiltY, dragTiltX, dragTiltY;
     private float downX, downY;
-    private float appliedPressX = Float.NaN, appliedPressY = Float.NaN, appliedPressDepth = Float.NaN;
+    private boolean effectDirty = true;
     private GlassMaterial material;
 
     KeyboardPreview(Context context) {
@@ -115,7 +112,7 @@ final class KeyboardPreview extends View {
         if (x == tiltX && y == tiltY) return;
         tiltX = x;
         tiltY = y;
-        appliedPressDepth = Float.NaN;
+        effectDirty = true;
         postInvalidateOnAnimation();
     }
 
@@ -237,14 +234,12 @@ final class KeyboardPreview extends View {
         if (dirty || material == null) {
             if (material == null) material = new GlassMaterial();
             material.configure(WIDTH, HEIGHT, 0, 28f, true, light, style);
-            appliedPressX = appliedPressY = appliedPressDepth = Float.NaN;
+            effectDirty = true;
             dirty = false;
         }
-        if (appliedPressX != pressX || appliedPressY != pressY || appliedPressDepth != pressDepth) {
-            keyboard.setRenderEffect(material.effect(pressX,pressY,pressDepth,shownX(),shownY()));
-            appliedPressX = pressX;
-            appliedPressY = pressY;
-            appliedPressDepth = pressDepth;
+        if (effectDirty) {
+            keyboard.setRenderEffect(material.effect(pulse.motion,shownX(),shownY()));
+            effectDirty = false;
         }
     }
 
@@ -295,7 +290,7 @@ final class KeyboardPreview extends View {
         keyboard.setRenderEffect(null);
         appliedBlur = -1;
         material = null;
-        appliedPressX = appliedPressY = appliedPressDepth = Float.NaN;
+        effectDirty = true;
         dirty = true;
         super.onDetachedFromWindow();
     }
@@ -379,6 +374,16 @@ final class KeyboardPreview extends View {
         LinearGradient edge = !source && style.shine > 0 && (tiltX != 0 || tiltY != 0)
                 ? new LinearGradient(-tiltX*255,-tiltY*400,tiltX*255,tiltY*400,
                         0x70334a60,0xe0ffffff,Shader.TileMode.CLAMP) : null;
+        // The Canvas fallback uses the same two pigments and fade timing.
+        LinearGradient streak = null;
+        if (!source && style.shine > 0 && pulse.motion.active()) {
+            boolean tinted = style.gradient != 0 && style.strength > 0;
+            int[] stops = GradientPalette.stops(style);
+            int a = tinted ? stops[1] : Color.WHITE, b = tinted ? stops[2] : Color.WHITE;
+            streak = new LinearGradient(-48,-69,48,69,
+                    new int[]{a,a & 0xffffff,b & 0xffffff,b},
+                    new float[]{0,.36f,.64f,1},Shader.TileMode.CLAMP);
+        }
         int count = compact && !expanded ? 2 : ROWS.length;
         for (int row = 0; row < count; row++) {
             String letters = ROWS[row];
@@ -420,6 +425,20 @@ final class KeyboardPreview extends View {
                         paint.setColor(light ? 0xff71879a : Color.WHITE);
                         paint.setAlpha(Math.round(style.shine*1.65f*amount));
                         c.drawLine(x-33,y+68,x+33,y+68,paint);
+                    }
+                    if (streak != null) {
+                        float glow = x == pulse.motion.glowX && y == pulse.motion.glowY
+                                ? pulse.motion.glow : style.gradient != 0 && style.strength > 0 ? amount : 0f;
+                        if (glow > 0f) {
+                            int local = c.save();
+                            c.translate(x,y);
+                            paint.setShader(streak);
+                            paint.setStrokeWidth(4f);
+                            paint.setAlpha(Math.round(Math.min(1f,style.edgeLight())*glow*195));
+                            c.drawRoundRect(-53,-77,53,74,radius,radius,paint);
+                            paint.setShader(null);
+                            c.restoreToCount(local);
+                        }
                     }
                     paint.setStyle(Paint.Style.FILL);
                 }
@@ -527,9 +546,10 @@ final class KeyboardPreview extends View {
                 downY = event.getY();
                 expandDown = expandAt(downX,downY);
                 dragTilt = false;
-                if (!expandDown && pressEnabled && pressAt(downX,downY)) {
+                if (!expandDown && pressAt(downX,downY)) {
+                    flow.typing();
                     trackingPress = true;
-                    setPressed(true);
+                    setPressed(pressEnabled);
                 }
                 return true;
             case MotionEvent.ACTION_MOVE:
@@ -560,6 +580,7 @@ final class KeyboardPreview extends View {
                 } else if (trackingPress) {
                     trackingPress = false;
                     setPressed(false);
+                    flow.typing();
                     pulse.up();
                 }
                 expandDown = false;
@@ -601,25 +622,23 @@ final class KeyboardPreview extends View {
             for (int column = 0; column < ROWS[row].length(); column++) {
                 float centerX = keyX(row,column);
                 if (Math.abs(x-centerX) <= 54f) {
-                    pulse.down(centerX,centerY);
+                    if (pressEnabled) pulse.down(centerX,centerY);
                     return true;
                 }
             }
         }
         pulse.cancel();
-        pressX = pressY = -1f;
         return false;
     }
 
     private float pressAmount(float x, float y) {
-        if (pressX != x || pressY != y) return 0f;
-        return Math.max(-0.16f,Math.min(1f,pressDepth));
+        if (pulse.motion.x != x || pulse.motion.y != y) return 0f;
+        return Math.max(-0.16f,Math.min(1f,pulse.motion.depth));
     }
 
     private void cancelPress() {
         trackingPress = false;
         setPressed(false);
-        pressX = pressY = -1f;
         pulse.cancel();
     }
 

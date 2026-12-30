@@ -143,15 +143,28 @@ final class KeyBubbleMaterial {
             float edgePower = min(1.25,shine);
             face *= 1.0+min(edgeLight,0.0)*edgePower*0.22;
             glint += max(edgeLight,0.0)*edgePower*(0.42+0.10*push);
+            float2 bevelNormal = n;
+            float bevel = max(max(top,bottom),side);
             if (push > 0.0) {
                 float stem = smoothstep(0.45,0.80,t);
                 float lip = 1.0-coverage(p+stepPx.yx*3.0);
                 float arc = 1.0-smoothstep(0.0,0.25,abs(t-(0.22+0.52*push)));
-                float rim = 1.0-min(coverage(p-stepPx*2.5),coverage(p+stepPx*2.5));
+                float innerLeft = coverage(p-stepPx*2.5);
+                float innerRight = coverage(p+stepPx*2.5);
+                float rim = 1.0-min(innerLeft,innerRight);
+                // Extend a softer return onto the shoulder using the same
+                // samples as the white glint. Keep the centre transparent to it.
+                if (bevel < 0.01) {
+                    bevelNormal = float2(innerLeft-innerRight,lip-shoulder);
+                    bevelNormal /= max(1.0,length(bevelNormal));
+                    bevel = 0.34*max(rim,max(shoulder,lip));
+                }
                 face *= 1.0-push*(0.038+stem*mix(0.29,0.15,daylight));
                 glint += push*shine*(0.20*stem*lip+0.20*arc*rim+0.15*bottom+0.10*top);
             }
             face = mix(face,float3(1.0),clamp(glint,0.0,1.0));
+            if (push > 0.0 && bevel > 0.0)
+                face = pressLight(face,1.0,bevelNormal,p/size*2.0-1.0,push*bevel);
             face *= 1.0 - daylight*shine*(0.039*shoulder + (0.055*side + 0.086*bottom)*(1.0-rimLight));
             // The keyboard immediately behind the bubble still has labels.
             // Keep transmission low enough that they never compete with the preview.

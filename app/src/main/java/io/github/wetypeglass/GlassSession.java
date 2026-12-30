@@ -25,9 +25,9 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private GlassMaterial material;
     private RenderEffect resting;
     private boolean pressEnabled;
-    private final PressPulse pulse = new PressPulse(this::pressFrame);
+    private final PressPulse pulse = new PressPulse(() -> drawFrame(false));
     private final GravityFlow flow;
-    private float tiltX, tiltY, pressX, pressY, pressDepth;
+    private float tiltX, tiltY;
     private final WindowManager wm;
     private final int[] pos = new int[2];
     private final Consumer<Boolean> changed = enabled -> schedule();
@@ -232,14 +232,15 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             material = next;
             material.configure(w,h,inset,radius,transmit,daylight,style);
             float baseX = style.optics.horizontal(0), baseY = style.optics.vertical(0);
-            resting = material.effect(0,0,0,baseX,baseY);
+            resting = material.effect(null,baseX,baseY);
             frame.setRenderEffect(tiltX == baseX && tiltY == baseY ? resting
-                    : material.effect(0,0,0,tiltX,tiltY));
+                    : material.effect(null,tiltX,tiltY));
             applied = true;
             drew = true;
             declined = false;
             failed = false;
-            bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null, tiltX, tiltY);
+            bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null,
+                    style.gravityActive() ? flow : null, tiltX, tiltY);
             float tall = sheet * 1272f / w;
             if (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) tools.start(frame);
             else tools.stop();
@@ -268,13 +269,6 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         releaseMaterial();
     }
 
-    private void pressFrame(float x, float y, float depth) {
-        pressX = x;
-        pressY = y;
-        pressDepth = depth;
-        drawFrame(false);
-    }
-
     private void tiltFrame(float x, float y) {
         tiltX = appliedStyle.optics.horizontal(x);
         tiltY = appliedStyle.optics.vertical(y);
@@ -284,11 +278,13 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private void drawFrame(boolean moved) {
         if (material == null || closed) return;
         try {
-            frame.setRenderEffect(pressDepth == 0 && tiltX == appliedStyle.optics.horizontal(0)
-                    && tiltY == appliedStyle.optics.vertical(0) ? resting
-                    : material.effect(pressX,pressY,pressDepth,tiltX,tiltY));
+            if (!pulse.motion.active() && tiltX == appliedStyle.optics.horizontal(0)
+                    && tiltY == appliedStyle.optics.vertical(0)) {
+                material.setPress(null);
+                frame.setRenderEffect(resting);
+            } else frame.setRenderEffect(material.effect(pulse.motion,tiltX,tiltY));
             if (moved) bubbles.tilt(tiltX,tiltY);
-            bubbles.deform(pressDepth);
+            bubbles.deform(pulse.motion.depth);
         } catch (Throwable e) {
             // A failed animation must not interfere with the host's keyboard.
             GlassHook.warn("glass animation unavailable",e);
@@ -303,7 +299,6 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         // Cancelling the old bubble can synchronously finish its press.
         material = null;
         bubbles.stop();
-        pressX = pressY = pressDepth = 0f;
     }
 
     private void releaseMaterial() {

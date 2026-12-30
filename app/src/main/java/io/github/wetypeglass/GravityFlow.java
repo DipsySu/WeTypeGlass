@@ -72,6 +72,15 @@ final class GravityFlow implements SensorEventListener, DisplayManager.DisplayLi
     @Override public void onDisplayAdded(int id) {}
     @Override public void onDisplayRemoved(int id) { if (id == displayId) stop(); }
 
+    // Only the timing of a visible preview matters. Keep the sensor's clock
+    // so a delayed batch cannot move the sheet underneath a fresh press.
+    void typing() {
+        if (manager == null && !starting) return;
+        if (pending) view.removeCallbacks(this);
+        pending = false;
+        filter.typing(SystemClock.elapsedRealtimeNanos());
+    }
+
     void stop() {
         if (starting) view.removeCallbacks(begin);
         starting = false;

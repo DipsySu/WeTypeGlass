@@ -21,6 +21,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     private final Material single = new Material(), symbols = new Material();
     private ViewGroup decor;
     private PressPulse pulse;
+    private GravityFlow flow;
     private View floated;
     private GlassStyle style;
     private boolean light;
@@ -59,7 +60,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
 
     /** frame is the glass sheet's view. Its top inset rows are not part of the sheet. */
     void start(View root, View frame, int inset, boolean light, GlassStyle style, PressPulse feedback,
-               float tiltX, float tiltY) {
+               GravityFlow gravity, float tiltX, float tiltY) {
         if (!(root instanceof ViewGroup group) || !knownHost(root)) return;
         decor = group;
         this.light = light;
@@ -73,6 +74,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         sheetHeight = frame.getHeight() - inset;
         float tall = sheetHeight * 1272f / sheetWidth;
         pulse = tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL ? feedback : null;
+        flow = gravity;
         decor.getViewTreeObserver().addOnGlobalLayoutListener(this);
         onGlobalLayout();
     }
@@ -106,13 +108,13 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 else if (SYMBOLS.equals(name)) material = symbols;
                 else continue;
                 if (v.getWidth() <= 0 || v.getHeight() <= 0 || !v.isHardwareAccelerated()) continue;
-                if (pulse != null && material == single && v.isShown()) visible = v;
+                if (material == single && v.isShown()) visible = v;
                 RenderEffect effect = material.get(v);
                 if (attached.get(v) == effect) continue;
                 v.setRenderEffect(effect);
                 if (attached.put(v,effect) == null) v.addOnAttachStateChangeListener(this);
             }
-            if (pulse != null) follow(visible);
+            if (pulse != null || flow != null) follow(visible);
         } catch (Throwable e) {
             GlassHook.warn("key bubble rendering disabled",e);
             stop();
@@ -122,8 +124,13 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     // Follow the foot of the stock preview. Keep the host's input dispatch,
     // long-press selection and key hit boxes entirely out of the animation.
     private void follow(View bubble) {
-        if (floated != bubble && floated != null) deform(0);
+        if (bubble == null && floated == null) return;
+        if (floated != bubble) {
+            if (flow != null) flow.typing();
+            if (floated != null && pulse != null) deform(0);
+        }
         floated = bubble;
+        if (pulse == null) return;
         if (bubble == null) { pulse.up(); return; }
         bubble.getLocationInWindow(pos);
         float scale = 1272f / sheetWidth;
@@ -143,12 +150,12 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
             Material material = SINGLE.equals(v.getClass().getName()) ? single : symbols;
             RenderEffect base = material.get(v);
             attached.setValueAt(i,base);
-            if (v != floated) v.setRenderEffect(base);
+            if (v != floated || pulse == null) v.setRenderEffect(base);
         }
     }
 
     void deform(float depth) {
-        if (floated == null) return;
+        if (floated == null || pulse == null) return;
         RenderEffect base = attached.get(floated);
         if (base != null) floated.setRenderEffect(depth <= 0 ? base : single.shader.effect(depth,tiltX,tiltY));
     }
@@ -157,6 +164,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     @Override public void onViewDetachedFromWindow(View v) {
         if (floated == v) {
             floated = null;
+            if (flow != null) flow.typing();
             if (pulse != null) pulse.up();
         }
         attached.remove(v);
@@ -176,6 +184,8 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     void stop() {
         if (decor == null) return;
         cancelPress();
+        flow = null;
+        floated = null;
         ViewTreeObserver tree = decor.getViewTreeObserver();
         if (tree.isAlive()) tree.removeOnGlobalLayoutListener(this);
         decor = null;
