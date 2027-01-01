@@ -103,6 +103,7 @@ public final class SettingsActivity extends Activity {
         });
         stage.addView(header,ui.full(dense ? 51 : 60));
         preview = new KeyboardPreview(this);
+        preview.setBackspaceIcon(StyleProvider.backspaceIcon(this));
         preview.setElevation(ui.dp(6));
         preview.setOutlineAmbientShadowColor(0x50553a77);
         preview.setOutlineSpotShadowColor(0x80402a62);
@@ -761,6 +762,12 @@ public final class SettingsActivity extends Activity {
             save();
         });
         ui.divider(controls);
+        ui.toggle(controls,"吃豆人退格键（实验）","仅限竖屏 26 键，动效跟随按压反馈开关",
+                StyleProvider.backspaceIcon(this),on -> {
+            StyleProvider.saveBackspaceIcon(this,on);
+            preview.setBackspaceIcon(on);
+        });
+        ui.divider(controls);
         LinearLayout title = ui.row();
         title.addView(ui.text("首选词颜色",15,ui.ink),ui.flex(WRAP_CONTENT));
         TextView chosen = ui.text("主题色",13,ui.muted);
@@ -880,13 +887,15 @@ public final class SettingsActivity extends Activity {
         TextView reset = ui.action("恢复默认",15,ui.danger,() -> {
             picker.dismiss();
             StudioUi.Picker confirm = ui.new Picker("恢复默认外观？");
-            confirm.note("将还原两套外观、跟随应用和按压反馈。已收藏的主题会保留。");
+            confirm.note("将还原两套外观、跟随应用、按压反馈和原生退格键。已收藏的主题会保留。");
             confirm.primary("恢复默认",() -> {
                 confirm.dismiss();
                 state.tab = StudioState.GRADIENT;
                 state.backdrop = 0;
                 state.light = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                         != Configuration.UI_MODE_NIGHT_YES;
+                StyleProvider.saveBackspaceIcon(this,false);
+                preview.setBackspaceIcon(false);
                 setTheme(ThemeSettings.DEFAULT);
                 Toast.makeText(this,"已恢复默认外观",Toast.LENGTH_SHORT).show();
             });

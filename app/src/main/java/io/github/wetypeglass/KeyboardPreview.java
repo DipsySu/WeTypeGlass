@@ -31,16 +31,14 @@ final class KeyboardPreview extends View {
     private final Rect visible = new Rect();
     private final int touchSlop;
     private final GravityFlow flow = new GravityFlow(this,this::tiltFrame);
-    private final PressPulse pulse = new PressPulse(() -> {
-        effectDirty = true;
-        postInvalidateOnAnimation();
-    });
+    private final PressPulse pulse = new PressPulse(this::animateKey);
+    private final BackspacePulse bite = new BackspacePulse(this,this::animateKey);
     private GlassStyle style = GlassStyle.DEFAULT;
     private GlassStyle liveStyle;
     // Software GPU emulation can stall the first frame for seconds compiling
     // the full keyboard shader. Draw the known sample geometry directly there.
     private boolean light, dirty = true, pressEnabled = true, trackingPress;
-    private boolean compact, expanded, dragTilt, expandDown;
+    private boolean compact, expanded, dragTilt, expandDown, backspaceIcon, trackingDelete;
     private int backdrop;
     private boolean draft;
     private Runnable onDraft, onExpansion;
@@ -104,6 +102,11 @@ final class KeyboardPreview extends View {
         applyTilt();
     }
 
+    private void animateKey() {
+        effectDirty = true;
+        postInvalidateOnAnimation();
+    }
+
     private void applyTilt() {
         // Hold the same physical pose while comparing the two compositions.
         if (liveStyle != null) return;
@@ -142,17 +145,27 @@ final class KeyboardPreview extends View {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if (!focused) cancelPress();
         updateFlow();
     }
 
     @Override public void onVisibilityAggregated(boolean shown) {
         super.onVisibilityAggregated(shown);
+        if (!shown) cancelPress();
         updateFlow();
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w,h,oldW,oldH);
         updateFlow();
+    }
+
+    void setBackspaceIcon(boolean enabled) {
+        if (backspaceIcon == enabled) return;
+        cancelPress();
+        backspaceIcon = enabled;
+        dirty = true;
+        invalidate();
     }
 
     /** The sample has no IME connection. Its press is purely a local demonstration. */
@@ -188,6 +201,7 @@ final class KeyboardPreview extends View {
     }
 
     private void geometryChanged() {
+        cancelPress();
         setContentDescription(expanded ? "键盘效果预览，横拖调光，收起底排" : "键盘效果预览，横拖调光，展开底排");
         wallpaper.discardDisplayList();
         keyboard.discardDisplayList();
@@ -233,12 +247,12 @@ final class KeyboardPreview extends View {
         }
         if (dirty || material == null) {
             if (material == null) material = new GlassMaterial();
-            material.configure(WIDTH, HEIGHT, 0, 28f, true, light, style);
+            material.configure(WIDTH, HEIGHT, 0, 28f, true, light, style,backspaceIcon);
             effectDirty = true;
             dirty = false;
         }
         if (effectDirty) {
-            keyboard.setRenderEffect(material.effect(pulse.motion,shownX(),shownY()));
+            keyboard.setRenderEffect(material.effect(pulse.motion,shownX(),shownY(),bite.motion));
             effectDirty = false;
         }
     }
@@ -472,7 +486,8 @@ final class KeyboardPreview extends View {
     }
 
     private void drawFunctionKey(Canvas c,float x,float y,boolean shift,boolean source,int ink,float radius) {
-        paint.setColor(source ? 0xffb7bcc4 : light ? 0xffdae1e9 : 0x48ffffff);
+        int face = !shift && trackingDelete ? 0xfffcfcfc : 0xffb7bcc4;
+        paint.setColor(source ? face : light ? 0xffdae1e9 : 0x48ffffff);
         c.drawRoundRect(x-76,y-78,x+76,y+75,radius,radius,paint);
         // System fonts disagree on the size and baseline of the Shift and Delete symbols.
         int save = c.save();
@@ -489,6 +504,22 @@ final class KeyboardPreview extends View {
             path.lineTo(13,26);
             path.lineTo(-13,26);
             path.lineTo(-13,4);
+        } else if (!source && backspaceIcon) {
+            // Software fallback only. Hardware uses the same icon shader as the IME.
+            c.translate(-0.5f,2f);
+            Paint.Join join = paint.getStrokeJoin();
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(5.4f);
+            path.addArc(-20.75f,-26.5f,32.25f,26.5f,218f,284f);
+            path.lineTo(5.75f,0);
+            path.close();
+            c.drawPath(path,paint);
+            paint.setStrokeJoin(join);
+            paint.setStyle(Paint.Style.FILL);
+            c.drawCircle(-28.85f,0,6.35f,paint);
+            c.drawOval(2.85f,-18f,10.85f,-9.3f,paint);
+            c.restoreToCount(save);
+            return;
         } else {
             path.moveTo(-33,0);
             path.lineTo(-14,-22);
@@ -546,7 +577,11 @@ final class KeyboardPreview extends View {
                 downY = event.getY();
                 expandDown = expandAt(downX,downY);
                 dragTilt = false;
-                if (!expandDown && pressAt(downX,downY)) {
+                if (backspaceAt(downX,downY)) {
+                    flow.typing();
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    deletePressed(true);
+                } else if (!expandDown && pressAt(downX,downY)) {
                     flow.typing();
                     trackingPress = true;
                     setPressed(pressEnabled);
@@ -563,6 +598,8 @@ final class KeyboardPreview extends View {
                     dragTiltX = Math.max(-0.22f,Math.min(0.22f,startX+dx/getWidth()*0.44f));
                     dragTiltY = Math.max(-0.18f,Math.min(0.18f,startY+dy/getHeight()*0.36f));
                     applyTilt();
+                } else if (trackingDelete) {
+                    bite.selected(-dy > 90f*getHeight()/crop());
                 } else if (trackingPress) pressAt(event.getX(),event.getY());
                 return true;
             case MotionEvent.ACTION_UP:
@@ -575,6 +612,8 @@ final class KeyboardPreview extends View {
                     applyTilt();
                     updateFlow();
                     if (onDraft != null) onDraft.run();
+                } else if (trackingDelete) {
+                    deletePressed(false);
                 } else if (expandDown && expandAt(event.getX(),event.getY())) {
                     performClick();
                 } else if (trackingPress) {
@@ -597,7 +636,7 @@ final class KeyboardPreview extends View {
                 cancelPress();
                 return true;
             default:
-                return trackingPress;
+                return trackingPress || trackingDelete;
         }
     }
 
@@ -636,8 +675,26 @@ final class KeyboardPreview extends View {
         return Math.max(-0.16f,Math.min(1f,pulse.motion.depth));
     }
 
+    // Only this self-drawn, disconnected sample uses a touch threshold.
+    // The installed keyboard follows the host's own clear hint.
+    private boolean backspaceAt(float x,float y) {
+        if (!backspaceIcon || !pressEnabled || !useShader || compact && !expanded
+                || getWidth() <= 0 || getHeight() <= 0) return false;
+        return Math.abs(x*WIDTH/getWidth()-1182f) <= 76f
+                && Math.abs(y*crop()/getHeight()+TOP-651f) <= 76f;
+    }
+
+    private void deletePressed(boolean down) {
+        trackingDelete = down;
+        keyboard.discardDisplayList();
+        invalidate();
+        bite.pressed(down);
+    }
+
     private void cancelPress() {
         trackingPress = false;
+        if (trackingDelete) deletePressed(false);
+        bite.cancel();
         setPressed(false);
         pulse.cancel();
     }

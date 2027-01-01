@@ -24,8 +24,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private GlassStyle sourceStyle, sessionStyle;
     private GlassMaterial material;
     private RenderEffect resting;
-    private boolean pressEnabled;
+    private boolean pressEnabled, backspaceIcon;
     private final PressPulse pulse = new PressPulse(() -> drawFrame(false));
+    private final BackspacePulse bite;
+    private final BackspaceFeedback backspace;
     private final GravityFlow flow;
     private float tiltX, tiltY;
     private final WindowManager wm;
@@ -53,6 +55,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         service = ime;
         frame = view;
         this.programs = programs;
+        bite = new BackspacePulse(frame,() -> drawFrame(false));
+        backspace = new BackspaceFeedback(frame,bite);
         bubbles = new KeyBubbles(programs);
         flow = new GravityFlow(frame, this::tiltFrame);
         tone = hint;
@@ -173,6 +177,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             catch (Throwable ignored) { /* solid fallback */ }
             ThemeSettings theme = styles.value();
             boolean light = useDaylight(theme.mode);
+            boolean icon = styles.backspaceIcon() && KeyBubbles.knownHost(root)
+                    && frame.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
             GlassStyle selected = theme.forLight(light);
             if (selected != sourceStyle) {
                 if (selected.optics.cycle()==DayCycle.AUTO && openedAt < 0) openedAt = DayCycle.localHour();
@@ -190,7 +196,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             // Retry when it lets go, not on every layout of an unsupported ROM.
             boolean retryBlur = waitingForBackdrop && Backdrop.available(frame);
             if (sameSurface && sameBounds && !retryBlur && daylight == light
-                    && style.equals(appliedStyle) && pressEnabled == theme.press) {
+                    && style.equals(appliedStyle) && pressEnabled == theme.press
+                    && backspaceIcon == icon) {
                 if (style.gravityActive() && material != null) flow.start();
                 return;
             }
@@ -223,6 +230,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             daylight = light;
             appliedStyle = style;
             pressEnabled = theme.press;
+            backspaceIcon = icon;
             // Pinyin starts close to both top corners, outside the key grid.
             // Give the compositor and the material the same safe radius, in
             // every row. At 36 px on a 1272 px panel it starts to cut a
@@ -237,7 +245,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             boolean transmit = enabled
                     && (style.blur == 0 || style.transparency == 0 || backdrop != null);
             material = programs.sheet();
-            resting = material.resting(w,h,inset,radius,transmit,daylight,style);
+            resting = material.resting(w,h,inset,radius,transmit,daylight,style,icon);
             frame.setRenderEffect(tiltX == baseX && tiltY == baseY ? resting
                     : material.effect(null,tiltX,tiltY));
             applied = true;
@@ -249,6 +257,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             float tall = sheet * 1272f / w;
             if (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) tools.start(frame);
             else tools.stop();
+            if (icon && pressEnabled && tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL)
+                backspace.start(inset);
             if (style.gravityActive()) flow.start();
             styles.report(new GlassStatus(w, sheet, backdrop != null ? GlassStatus.BLURRED
                     : transmit ? GlassStatus.CLEAR : GlassStatus.SOLID, ModuleIdentity.VERSION_CODE));
@@ -279,6 +289,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
         // Reuse the short typing hold. Don't rebuild the shader for a
         // departing key's afterglow or a hand movement during the handoff.
         flow.typing();
+        backspace.cancel();
         if (pulse.motion.active()) pulse.cancel();
     }
 
@@ -291,11 +302,12 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private void drawFrame(boolean moved) {
         if (material == null || closed) return;
         try {
-            if (!pulse.motion.active() && tiltX == appliedStyle.optics.horizontal(0)
+            if (!pulse.motion.active() && !bite.motion.visible() && tiltX == appliedStyle.optics.horizontal(0)
                     && tiltY == appliedStyle.optics.vertical(0)) {
                 material.setPress(null);
+                material.setPose(null);
                 frame.setRenderEffect(resting);
-            } else frame.setRenderEffect(material.effect(pulse.motion,tiltX,tiltY));
+            } else frame.setRenderEffect(material.effect(pulse.motion,tiltX,tiltY,bite.motion));
             if (moved) bubbles.tilt(tiltX,tiltY);
             bubbles.deform(pulse.motion.depth);
         } catch (Throwable e) {
@@ -303,6 +315,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
             GlassHook.warn("glass animation unavailable",e);
             flow.stop();
             material = null;
+            backspace.stop();
             programs.clear();
             bubbles.cancelPress();
             try { frame.setRenderEffect(resting); } catch (Throwable ignored) {}
@@ -312,6 +325,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener, View.
     private void resetPress() {
         // Cancelling the old bubble can synchronously finish its press.
         material = null;
+        backspace.stop();
         try { bubbles.stop(); }
         finally {
             // A failed sheet animation can leave static bubbles in use.

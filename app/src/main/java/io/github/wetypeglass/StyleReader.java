@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.database.Cursor;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -25,7 +26,8 @@ final class StyleReader {
     private static final String KEPT = "wetypeglass-style";
     // Touched on the IO thread only.
     private static boolean settled;
-    private static ThemeSettings cached = ThemeSettings.DEFAULT;
+    private record Appearance(ThemeSettings theme,boolean backspaceIcon) {}
+    private static Appearance cached = new Appearance(ThemeSettings.DEFAULT,false);
     private final Context app;
     private final ContentResolver resolver;
     private final Consumer<ThemeSettings> changed;
@@ -36,7 +38,7 @@ final class StyleReader {
     // a process-wide "already done" would outlast what it stands for.
     private boolean persisted;
     private GlassStatus reported;
-    private ThemeSettings value = cached;
+    private Appearance value = cached;
     private final ContentObserver observer = new ContentObserver(MAIN) {
         @Override public void onChange(boolean selfChange) { load(); }
     };
@@ -47,7 +49,9 @@ final class StyleReader {
         this.changed = changed;
     }
 
-    ThemeSettings value() { return value; }
+    ThemeSettings value() { return value.theme(); }
+
+    boolean backspaceIcon() { return value.backspaceIcon(); }
 
     void load() {
         if (closed) return;
@@ -55,12 +59,12 @@ final class StyleReader {
         reading = true;
         IO.execute(() -> {
             if (closed) return;
-            ThemeSettings read = fetch();
+            Appearance read = fetch();
             if (read != null) keep(read);
             // Only until the first successful read in this process: a later failure keeps what is shown.
             else if (!settled) read = kept();
             settled = true;
-            ThemeSettings result = read;
+            Appearance result = read;
             MAIN.post(() -> {
                 if (closed) return;
                 reading = false;
@@ -68,14 +72,14 @@ final class StyleReader {
                 // when the module has never been read on this phone.
                 if (result != null) {
                     cached = result;
-                    if (!value.equals(result)) { value = result; changed.accept(result); }
+                    if (!value.equals(result)) { value = result; changed.accept(result.theme()); }
                 }
                 if (refresh) { refresh = false; load(); }
             });
         });
     }
 
-    private ThemeSettings fetch() {
+    private Appearance fetch() {
         if (!watching) {
             try {
                 resolver.registerContentObserver(StyleProvider.URI,false,observer);
@@ -93,7 +97,9 @@ final class StyleReader {
                 int count = c.getColumnCount();
                 int[] values = new int[count];
                 for (int i=0;i<count;i++) values[i] = c.getInt(i);
-                return ThemeSettings.decode(values);
+                Bundle extras = c.getExtras();
+                return new Appearance(ThemeSettings.decode(values),
+                        extras != null && extras.getBoolean(StyleProvider.BACKSPACE_ICON,false));
             }
         } catch (RuntimeException ignored) { /* before the first settings visit */ }
         return null;
@@ -116,17 +122,19 @@ final class StyleReader {
         });
     }
 
-    private void keep(ThemeSettings settings) {
+    private void keep(Appearance settings) {
         try {
             if (settings.equals(kept())) return;
-            StyleProvider.write(app.getSharedPreferences(KEPT,Context.MODE_PRIVATE),settings);
+            StyleProvider.editTheme(app.getSharedPreferences(KEPT,Context.MODE_PRIVATE),settings.theme())
+                    .putBoolean(StyleProvider.BACKSPACE_ICON,settings.backspaceIcon()).apply();
         } catch (RuntimeException ignored) { /* the next read asks the module again */ }
     }
 
-    private ThemeSettings kept() {
+    private Appearance kept() {
         try {
             SharedPreferences p = app.getSharedPreferences(KEPT,Context.MODE_PRIVATE);
-            return p.contains("mode") ? StyleProvider.read(p) : null;
+            return p.contains("mode") ? new Appearance(StyleProvider.read(p),
+                    p.getBoolean(StyleProvider.BACKSPACE_ICON,false)) : null;
         } catch (RuntimeException e) { return null; }
     }
 

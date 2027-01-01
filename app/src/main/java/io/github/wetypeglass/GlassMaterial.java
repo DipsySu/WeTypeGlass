@@ -9,9 +9,10 @@ final class GlassMaterial {
 
     private float lastX = Float.NaN, lastY, lastDepth, lastTiltX = Float.NaN, lastTiltY;
     private float lastGlowX = Float.NaN, lastGlowY, lastGlow;
+    private float lastJaw = Float.NaN, lastTurn, lastTravel, lastGone;
     private int width, height, top;
     private float radius;
-    private boolean blur, light;
+    private boolean blur, light, backspaceIcon;
     private GlassStyle style;
     private RenderEffect rest, unpressed;
 
@@ -37,10 +38,15 @@ final class GlassMaterial {
     // One resting snapshot, independent of the IME window and the last press.
     // A RenderEffect snapshots uniforms, not the contents of the host view.
     RenderEffect resting(int width,int height,int top,float radius,boolean blur,boolean light,GlassStyle style) {
+        return resting(width,height,top,radius,blur,light,style,false);
+    }
+
+    RenderEffect resting(int width,int height,int top,float radius,boolean blur,boolean light,
+                         GlassStyle style,boolean icon) {
         if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light
-                && style.equals(this.style)) return rest;
-        configure(width,height,top,radius,blur,light,style);
+                && backspaceIcon == icon && style.equals(this.style)) return rest;
+        configure(width,height,top,radius,blur,light,style,icon);
         this.width = width;
         this.height = height;
         this.top = top;
@@ -54,7 +60,15 @@ final class GlassMaterial {
 
     // Slider edits only change uniforms. Keep the compiled program for this view.
     void configure(int width,int height,int top,float radius,boolean blur,boolean light,GlassStyle style) {
+        configure(width,height,top,radius,blur,light,style,false);
+    }
+
+    void configure(int width,int height,int top,float radius,boolean blur,boolean light,
+                   GlassStyle style,boolean icon) {
         rest = unpressed = null;
+        backspaceIcon = icon;
+        setPose(null);
+        shader.setFloatUniform("backspaceIcon", icon ? 1f : 0f);
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
         shader.setFloatUniform("corner", radius);
@@ -73,8 +87,15 @@ final class GlassMaterial {
     // RenderEffect snapshots the uniforms. Press and drift share one snapshot,
     // without rebuilding the backdrop or its geometry.
     RenderEffect effect(PressMotion motion, float tiltX, float tiltY) {
-        boolean active = motion != null && motion.active();
-        setPress(active ? motion : null);
+        return effect(motion,tiltX,tiltY,null);
+    }
+
+    RenderEffect effect(PressMotion motion, float tiltX, float tiltY, BackspaceMotion pose) {
+        boolean pressed = motion != null && motion.active();
+        boolean moving = backspaceIcon && pose != null && pose.visible();
+        boolean active = pressed || moving;
+        setPress(pressed ? motion : null);
+        setPose(moving ? pose : null);
         position(tiltX,tiltY);
         // The panel can interrupt a press while gravity holds the sheet at
         // an angle. Restore the uniform snapshot from before that press.
@@ -87,8 +108,20 @@ final class GlassMaterial {
 
     void resetMotion() {
         unpressed = null;
+        setPose(null);
         setPress(null);
         position(0f,0f);
+    }
+
+    void setPose(BackspaceMotion pose) {
+        float jaw = pose == null ? 0f : pose.jaw, turn = pose == null ? 0f : pose.turn;
+        float travel = pose == null ? 0f : pose.travel, gone = pose == null ? 0f : pose.gone;
+        if (lastJaw == jaw && lastTurn == turn && lastTravel == travel && lastGone == gone) return;
+        shader.setFloatUniform("backspacePose",jaw,turn,travel,gone);
+        lastJaw = jaw;
+        lastTurn = turn;
+        lastTravel = travel;
+        lastGone = gone;
     }
 
     private void position(float tiltX,float tiltY) {
@@ -120,16 +153,16 @@ final class GlassMaterial {
         }
     }
 
-    // Use a smooth optical surface on verified portrait keycaps. All labels,
-    // icons, animations and touch targets still belong to the original IME.
-    // Unrecognised surfaces use the host silhouettes.
-    static final String SOURCE = """
+    // Only the optional backspace legend changes. All input stays with the IME.
+    static final String SOURCE = String.join("", """
         uniform shader content;
         uniform float2 size;
         uniform float origin;
         uniform float corner;
         uniform float frost;
         uniform float daylight;
+        uniform float backspaceIcon;
+        uniform float4 backspacePose;
         uniform float transmission;
         uniform float shine;
         uniform float keyRadius;
@@ -143,7 +176,7 @@ final class GlassMaterial {
         float luma(float3 c) {
             return dot(c, float3(0.25, 0.65, 0.10));
         }
-        """ + GradientPalette.FIELD + """
+        """, GradientPalette.FIELD, """
 
         // A light modifier key over a gradient takes the colour of the sheet
         // under it, a step deeper.
@@ -247,7 +280,11 @@ final class GlassMaterial {
         // Return the centre of one of its buttons, or a negative value.
         // Every pixel walks the same samples, so all lenses agree on it.
         float toolCentre(float s) {
-            float x = 206.0;
+            // WeType inserts Undo at the leading edge and springs its size
+            // from 30% to 110%. Measure one pitch further along when that
+            // neighbouring button is present. Short rows can still use slot 1.
+            float x = toolPaint(swatch(405.5,59.0,s).r) ? 359.0 : 206.0;
+            float stop = x+168.0;
             bool inside = toolPaint(swatch(x,59.0,s).r);
             for (int i = 0; i < 28; i++) {
                 bool next = toolPaint(swatch(x+6.0,59.0,s).r);
@@ -255,7 +292,7 @@ final class GlassMaterial {
                 inside = next;
                 x += 6.0;
             }
-            if (x >= 374.0) return -1.0;
+            if (x >= stop) return -1.0;
             // Refine just the first rising edge. Keep the four probes out
             // of the 28-step loop so unrolling cannot duplicate them.
             float low = x, high = x+6.0;
@@ -265,7 +302,27 @@ final class GlassMaterial {
             }
             return 0.5*(low+high)+TOOL_CHORD;
         }
-        float portrait(float s) {
+        // The source scales the first button around the row midpoint (94).
+        // Its top is 46 above the pivot at rest. Probe the cap above the
+        // arrow only during the scale change. No state survives a draw.
+        float leadingScale(float x, float s) {
+            if (toolPaint(swatch(x,49.5,s).r) && gap(swatch(x,46.5,s))) return 1.0;
+            float low = 39.0, high = 83.0;
+            for (int i = 0; i < 6; i++) {
+                float mid = (low+high)*0.5;
+                if (toolPaint(swatch(x,mid,s).r)) high = mid; else low = mid;
+            }
+            return clamp((94.0-0.5*(low+high))/46.0,0.26,1.16);
+        }
+        // The host keeps its full IME window in one-handed mode. Only
+        // columns contract. Detect a blank rail on exactly one side, then
+        // require the same row and gutter evidence as the full keyboard.
+        const float NARROW = 1013.0/1272.0;
+        float3 column(float x, float y, float dock, float s) {
+            return swatch(dock < 0.0 ? x : dock+x*NARROW,y,s);
+        }
+        float portrait(float s, out float dock) {
+            dock = -1.0;
             // WeType lays the rows out from the top at a pitch that follows
             // the width, then adds a strip below them that does not. So the
             // height is 1008 only on the phone this was drawn on (999 and
@@ -274,58 +331,176 @@ final class GlassMaterial {
             float tall = size.y/s;
             if (tall < 960.0 || tall > 1060.0) return 0.0;
             float3 first = swatch(66.0,220.0,s);
-            if (letterPaint(first.r) && gap(swatch(132.0,230.0,s))
-                    && gap(swatch(56.0,410.0,s)) && letterPaint(swatch(120.0,409.0,s).r)
-                    && gap(swatch(635.0,555.0,s)) && letterPaint(swatch(635.0,600.0,s).r))
+            bool ten = letterPaint(first.r) && gap(swatch(132.0,230.0,s));
+            bool five = modifierPaint(first.r) && gap(swatch(236.0,250.0,s));
+            if (!ten && !five) {
+                bool left = gap(first);
+                bool right = gap(swatch(1240.0,228.0,s));
+                if (left == right || !gap(swatch(left ? 30.0 : 1242.0,646.0,s))) return 0.0;
+                dock = left ? 259.0 : 0.0;
+                first = column(66.0,220.0,dock,s);
+                ten = letterPaint(first.r) && gap(column(132.0,230.0,dock,s));
+                five = modifierPaint(first.r) && gap(column(236.0,250.0,dock,s));
+            }
+            if (ten
+                    && gap(column(56.0,410.0,dock,s)) && letterPaint(column(120.0,409.0,dock,s).r)
+                    && gap(column(635.0,555.0,dock,s)) && letterPaint(column(635.0,600.0,dock,s).r))
                 return 1.0;
             // Symbol pages repeat the ten-column pitch on the second
-            // row, then use six wider punctuation keys. Do not guess the
-            // bottom category strip, which scrolls independently.
-            if (letterPaint(first.r) && gap(swatch(132.0,230.0,s))
-                    && letterPaint(swatch(66.0,408.0,s).r) && gap(swatch(132.0,408.0,s))
-                    && letterPaint(swatch(267.0,596.0,s).r) && gap(swatch(340.0,606.0,s)))
+            // row, then use six wider punctuation keys. Other categories
+            // change that row, so identify the scrolling strip separately.
+            if (ten
+                    && letterPaint(column(66.0,408.0,dock,s).r) && gap(column(132.0,408.0,dock,s))
+                    && letterPaint(column(267.0,596.0,dock,s).r) && gap(column(340.0,606.0,dock,s)))
                 return 3.0;
-            if (modifierPaint(first.r) && gap(swatch(236.0,250.0,s))
-                    && gap(swatch(767.0,428.0,s)) && letterPaint(swatch(632.0,399.0,s).r)
-                    && gap(swatch(635.0,734.0,s))) return 2.0;
+            if (five
+                    && gap(column(767.0,428.0,dock,s)) && letterPaint(column(632.0,399.0,dock,s).r)
+                    && gap(column(635.0,734.0,dock,s))) return 2.0;
             return 0.0;
+        }
+
+        // Both the edit tick and the narrow symbol return have a green
+        // background. Preserve their native white stroke and antialiasing.
+        float4 greenControl(float2 d, float3 c, float3 fill, float3 margin, float4 plate) {
+            if (abs(d.x) < 42.0 && abs(d.y) < 29.0) return float4(c,1.0);
+            float base = margin.g-margin.r;
+            float amount = clamp((c.g-c.r-base)/(fill.g-fill.r-base),0.0,1.0);
+            return mix(plate,float4(fill,1.0),amount);
+        }
+
+        // At y=59 a round button spans about 61 units on a 153 unit pitch.
+        // Only the wide tool-page control can cover two points 77 apart,
+        // even while the ordinary buttons are scrolling.
+        bool toolChip(float s) {
+            return toolPaint(swatch(906.0,59.0,s).r) && toolPaint(swatch(829.0,59.0,s).r);
+        }
+        bool toolsOpen(float s) {
+            return toolPaint(swatch(95.0,59.0,s).r) && toolPaint(swatch(1177.5,59.0,s).r)
+                    && toolChip(s) && gap(swatch(560.0,101.0,s));
+        }
+        // Only the light host skin has these neutral badges on a cool grey
+        // sheet. The ordinary green logo doesn't reach both tick samples.
+        bool editingTools(float s) {
+            if (greenLevel(swatch(95.0,59.0,s)) < 0.35
+                    || greenLevel(swatch(59.0,101.0,s)) < 0.35) return false;
+            float3 margin = swatch(169.0,101.0,s);
+            return margin.r > 0.8 && gap(margin);
+        }
+        // The one-handed row is 1013 units wide in the full-width window.
+        // Check the two stationary ends and the empty gutter on the other
+        // side. Its middle buttons have a different pitch and still scroll.
+        bool narrowTools(float s) {
+            float3 left = swatch(95.0,59.0,s), right = swatch(1177.0,59.0,s);
+            return (toolPaint(left.r) && gap(right) && toolPaint(swatch(918.0,59.0,s).r)
+                        && gap(swatch(169.0,101.0,s)))
+                || (toolPaint(right.r) && gap(left) && toolPaint(swatch(354.0,59.0,s).r)
+                        && gap(swatch(428.0,101.0,s)));
+        }
+        // The adjustment icon and the ellipsis share the upper sample.
+        // Their lower strokes meet at an antialiased edge. Probe inside
+        // each stroke and leave both margins of the rail clear.
+        bool sideControls(float x, float s) {
+            float3 base = swatch(x+20.0,535.0,s);
+            float grey = base.r < 0.5 ? 0.388 : 0.602;
+            return gap(base) && gap(swatch(x+224.0,535.0,s))
+                    && abs(swatch(x+129.5,535.5,s).r-grey) < 0.018
+                    && (abs(swatch(x+129.5,562.5,s).r-grey) < 0.018
+                        || abs(swatch(x+129.5,556.5,s).r-grey) < 0.018);
+        }
+        float4 flatTool(float3 c, float3 margin, float4 plate, float darkFace) {
+            // Recover the moving silhouette from its loss of background
+            // tint, then the grey print on white. This follows the host's
+            // rotating remove badges without assuming a fixed position.
+            float face = clamp(1.0-(c.b-c.r)/max(0.015,margin.b-margin.r),0.0,1.0);
+            float ink = clamp((1.0-luma(c)-(1.0-face)*(1.0-luma(margin)))/0.46,0.0,face);
+            if (margin.r < 0.5) {
+                face = clamp((c.r-margin.r)/(darkFace-margin.r),0.0,1.0);
+                ink = clamp((luma(c)-darkFace)/(0.620-darkFace),0.0,1.0);
+            }
+            float4 paper = mix(plate,float4(1.0),mix(0.15,0.86,daylight));
+            float4 print = float4(float3(mix(0.942,0.098,daylight)),1.0);
+            return mix(plate,paper,face)+(print-paper)*ink;
+        }
+
+        // On the tool page only these three controls have ink on white,
+        // not directly on the header strip. Stay inside their flat fills.
+        bool toolHeaderInk(float2 u, float s) {
+            if (abs(u.y-101.0) >= 34.0 || !((u.x > 762.0 && u.x < 1054.0)
+                    || abs(u.x-95.0) < 34.0 || abs(u.x-1177.5) < 34.0)) return false;
+            return toolsOpen(s);
         }
 
         // Return the centre and half extents of the nearest cap. The small
         // inset discards WeType's baked 3 px drop shadow and gives the rim
         // its own single, antialiased edge.
-        float4 keyBox(float2 u, float panel) {
-            float x = u.x;
+        float4 keyBox(float2 u, float panel, float s, float dock) {
+            // Use the common column boundaries to select a slot. The host
+            // distributes its rounding remainder per row, and its bottom
+            // keys have different proportions. Preserve physical radii.
+            bool narrow = dock >= 0.0;
+            float x = narrow ? (u.x-dock)/NARROW : u.x;
             if (panel == 3.0) {
                 if (u.y < 557.0) {
                     float col = clamp(floor((x-6.0)/126.0),0.0,9.0);
-                    return float4(69.0+126.0*col,u.y < 371.0 ? 280.0 : 465.0,52.5,74.0);
+                    float y = u.y < 371.0 ? 280.0 : 465.0;
+                    if (narrow) return float4(57.0+100.0*col,y,41.5,74.0);
+                    return float4(69.0+126.0*col,y,52.5,74.0);
                 }
-                if (x < 185.0 || x > 1086.0)
+                if (x < 185.0 || x > 1086.0) {
+                    if (narrow) return float4(x < 185.0 ? 74.5 : 939.5,651.0,59.0,74.0);
                     return float4(x < 185.0 ? 91.5 : 1181.5,651.0,74.5,74.0);
+                }
                 float col = clamp(floor((x-193.0)/147.3),0.0,5.0);
+                if (narrow) return float4(214.5+117.2*col,651.0,49.0,74.0);
                 return float4(267.5+147.3*col,651.0,63.0,74.0);
             }
             if (panel == 2.0) {
                 float y = u.y < 373.0 ? 284.0 : (u.y < 554.0 ? 463.0 :
                           (u.y < 736.0 ? 645.0 : 827.0));
-                if (x < 236.0 && u.y < 736.0) return float4(120.5,464.5,104.5,259.0);
-                if (x < 236.0 || x > 1034.0)
+                if (x < 236.0 && u.y < 736.0)
+                    return float4(narrow ? 96.0 : 120.5,464.5,narrow ? 83.5 : 104.5,259.0);
+                if (x < 236.0 || x > 1034.0) {
+                    if (narrow) return float4(x < 236.0 ? 96.0 : 917.0,y,83.5,78.0);
                     return float4(x < 236.0 ? 120.5 : 1150.5,y,104.5,78.0);
-                return float4(635.5+266.0*floor((x-502.5)/266.0),y,121.5,78.0);
+                }
+                // T9 and numbers share three rows. Only T9 has a wide
+                // space bar bridging both gaps of the numeric bottom row.
+                if (narrow && u.y >= 736.0 && gap(column(420.5,780.0,dock,s)) && gap(column(851.5,780.0,dock,s))
+                        && letterPaint(column(502.5,780.0,dock,s).r) && letterPaint(column(768.5,780.0,dock,s).r)) {
+                    if (x < 420.5) return float4(262.0,y,64.5,78.0);
+                    if (x < 851.5) return float4(505.5,y,161.0,78.0);
+                    return float4(750.0,y,65.5,78.0);
+                }
+                float col = floor((x-502.5)/266.0);
+                if (narrow) return float4(506.5+212.0*col,y,97.0,78.0);
+                return float4(635.5+266.0*col,y,121.5,78.0);
             }
             if (u.y < 371.0) {
                 float col = clamp(floor((x-6.0)/126.0),0.0,9.0);
+                if (narrow) return float4(56.0+100.0*col+min(col,2.0),280.0,41.5,74.0);
                 return float4(69.0+126.0*col+min(col,1.0),280.0,52.5,74.0);
             }
-            if (u.y < 557.0)
-                return float4(131.0+126.0*clamp(floor((x-68.0)/126.0),0.0,8.0),
-                              465.0,52.5,74.0);
+            if (u.y < 557.0) {
+                float col = clamp(floor((x-68.0)/126.0),0.0,8.0);
+                if (narrow) return float4(106.0+100.0*col,465.0,41.5,74.0);
+                return float4(131.0+126.0*col,465.0,52.5,74.0);
+            }
             if (u.y < 744.0) {
-                if (x < 185.0 || x > 1086.0)
+                if (x < 185.0 || x > 1086.0) {
+                    if (narrow) return float4(x < 185.0 ? 73.5 : 940.5,651.0,59.0,74.0);
                     return float4(x < 185.0 ? 91.5 : 1181.5,651.0,74.5,74.0);
+                }
                 float col = clamp(floor((x-193.0)/126.0),0.0,6.0);
+                if (narrow) return float4(204.0+100.0*col+min(col,3.0),651.0,41.5,74.0);
                 return float4(256.0+126.0*col+min(col,2.0),651.0,52.5,74.0);
+            }
+            if (narrow) {
+                if (x < 194.0) return float4(80.0,837.0,65.5,74.0);
+                if (x < 318.0) return float4(204.0,837.0,41.5,74.0);
+                if (x < 444.0) return float4(303.0,837.0,41.5,74.0);
+                if (x < 858.0) return float4(521.0,837.0,159.5,74.0);
+                if (x < 999.0) return float4(744.0,837.0,48.5,74.0);
+                return float4(903.5,837.0,96.0,74.0);
             }
             if (x < 194.0) return float4(100.5,837.0,83.5,74.0);
             if (x < 318.0) return float4(256.0,837.0,52.5,74.0);
@@ -333,6 +508,33 @@ final class GlassMaterial {
             if (x < 858.0) return float4(651.5,837.0,196.5,74.0);
             if (x < 999.0) return float4(928.5,837.0,60.5,74.0);
             return float4(1132.5,837.0,123.5,74.0);
+        }
+
+        // fusion.svg in 1272-wide design coordinates. Rotate in the legend's
+        // own space. The cap, its shadow and the native press never move.
+        float singleDotInk(float2 d, float s, float4 pose) {
+            float angle = 1.57079633*pose.y;
+            float2 axis = float2(cos(angle),sin(angle));
+            float2 p = float2(dot(d,axis),dot(d,float2(-axis.y,axis.x)));
+            float centre = 5.75-5.2*pose.x;
+            float2 q = float2(centre-p.x,abs(p.y));
+            float halfMouth = 0.66322512*(1.0-pose.x);
+            float2 ray = float2(cos(halfMouth),sin(halfMouth));
+            float line = length(q-ray*clamp(dot(q,ray),8.0*smoothstep(0.84,1.0,pose.x),26.5));
+            if (q.y*ray.x >= q.x*ray.y) line = min(line,abs(length(q)-26.5));
+            float dotEdge = length(p+float2(28.85-pose.z-0.8*pose.y,0.0))-6.35*(1.0-pose.w);
+            if (pose.w >= 0.999) dotEdge = 100.0;
+            float eye = length((p-float2(centre+1.10,-13.65))*float2(1.0,0.91954))-4.0;
+            return clamp(0.5-s*min(line-2.7,min(dotEdge,eye)),0.0,1.0);
+        }
+
+        // Check the top and right strokes of the stock backspace before
+        // changing any ink. This also excludes a blank or remapped cap.
+        bool stockBackspace(float3 paint, float s) {
+            float paper = luma(paint);
+            return abs(luma(swatch(1209.5,649.5,s))-paper) > 0.29
+                && abs(luma(swatch(1180.5,626.5,s))-paper) > 0.29
+                && abs(luma(swatch(1180.5,683.5,s))-paper) < 0.06;
         }
 
         // Outward normal and signed depth in design pixels. The bevel,
@@ -345,7 +547,8 @@ final class GlassMaterial {
         }
 
         float4 lens(float2 d, float2 halfSize, float radius, float s,
-                    float3 c, float3 paint, bool tool, float4 plate, float push, float glow, float3 edge) {
+                    float3 c, float3 paint, bool tool, bool language, bool voice, bool back, float4 plate,
+                    float push, float glow, float3 edge) {
             float depth = edge.z;
             float2 n = edge.xy;
             if (depth < 0.85/s) {
@@ -464,14 +667,14 @@ final class GlassMaterial {
                 // White lettering antialiased onto the action key.
                 ink = 1.0-clamp((c.g-c.r)/max(paint.g-paint.r,0.01),0.0,1.0);
                 float3 blue = mix(float3(0.262,0.540,0.970),float3(0.0,0.516,1.0),daylight);
-                glass = mix(float4(blue,1.0),float4(1.0),max(ink,shine*0.044*rim));
+                glass = mix(float4(back ? paint : blue,1.0),float4(1.0),back ? ink : max(ink,shine*0.044*rim));
             } else {
                 float lum = luma(c);
                 if (paper < 0.48) {
                     // The night skin paints light strokes on two different
                     // greys. Measure coverage relative to the actual cap.
                     float bright = tool ? 0.620 : 0.937;
-                    if (halfSize.x > 180.0) bright = 0.561;
+                    if (voice) bright = 0.561;
                     ink = clamp((lum-paper)/(bright-paper),0.0,1.0);
                     if (abs(halfSize.x-60.5) < 0.5) ink = min(1.0,ink*2.1);
                     // Muted Send must still look disabled. Keep full white
@@ -483,12 +686,15 @@ final class GlassMaterial {
                     ink = clamp((paper-lum)/max(paper-dark,0.1),0.0,1.0);
                 }
                 if (!tool && paper > 0.92) {
-                    if (halfSize.x > 180.0)
+                    if (voice)
                         ink = clamp((paper-lum)/0.304,0.0,1.0);
                     else if (abs(halfSize.x-60.5) < 0.5)
                         ink = min(1.0,ink*2.18);
-                    else ink += 0.10*ink*(1.0-ink);
+                    else if (!language) ink += 0.10*ink*(1.0-ink);
                 }
+                // Keep the globe secondary to the language label, with
+                // enough light to separate it from brighter dark gradients.
+                if (language) ink = min(1.0,ink*mix(3.05,2.40,daylight));
                 // Retain saturated accents such as a highlighted Shift icon.
                 float colour = max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
                 float accent = smoothstep(0.073,0.22,colour);
@@ -569,12 +775,23 @@ final class GlassMaterial {
             float scale = clamp(size.x / 1272.0, 0.5, 2.0);
             float2 u = q/scale;
             float3 c = float3(inputColor.rgb) / max(float(inputColor.a), 0.001);
-            float panel = portrait(scale);
+            // WeType replaces the 188-unit header and the page below it on
+            // separate draws. A stationary row must never borrow the incoming
+            // page's lenses, even for the first frame of a fast reversal.
+            float tall = size.y/scale;
+            bool standard = tall >= 960.0 && tall <= 1060.0;
+            bool header = u.y < 188.0 && standard;
+            float dock = -1.0;
+            float panel = 0.0;
+            if (!header) panel = portrait(scale,dock);
+            bool narrow = dock >= 0.0;
+            if (narrow && (u.x < dock || u.x >= dock+1013.0)) panel = 0.0;
             float day = daylight;
             // Identify the toolbar by its two fixed ends, because the buttons
             // between them scroll.
-            bool toolbar = panel == 1.0 && u.y < 196.0 && gap(swatch(169.0,101.0,scale))
-                    && toolPaint(swatch(1177.5,58.0,scale).r) && toolPaint(swatch(96.0,58.0,scale).r);
+            bool toolbar = header && gap(swatch(169.0,101.0,scale))
+                    && toolPaint(swatch(1177.5,58.0,scale).r) && toolPaint(swatch(96.0,58.0,scale).r)
+                    && !toolChip(scale);
             // Every row shares one top corner, so the silhouette holds still
             // when the toolbar gives way to candidates. Java sizes it to clear
             // the first glyph of a composition.
@@ -600,17 +817,26 @@ final class GlassMaterial {
             float glow = 0.0;
             bool hasLens = false;
             if (panel > 0.5 && u.y >= 196.0 && (panel != 3.0 || u.y < 744.0)) {
-                box = keyBox(u,panel);
+                box = keyBox(u,panel,scale,dock);
+                box.x += max(dock,0.0);
                 float sampleY = box.y-box.w+14.0;
                 paint = swatch(box.x,sampleY,scale);
                 // Check both gutters of this specific cap before using it.
                 // A different bottom row, popup or pressed skin falls back.
                 bool plain = letterPaint(paint.r) || modifierPaint(paint.r)
                           || greenLevel(paint) > 0.25;
-                if (plain && gap(swatch(box.x-box.z-9.0,box.y,scale))
-                          && gap(swatch(box.x+box.z+9.0,box.y,scale))) {
+                float gutter = box.z+(narrow ? 7.0 : 9.0);
+                if (plain && gap(swatch(box.x-gutter,box.y,scale))
+                          && gap(swatch(box.x+gutter,box.y,scale))) {
                     hasLens = true;
-                    if (panel == 1.0 && letterPaint(paint.r)) {
+                    // Symbol layouts share this key's geometry. Require the
+                    // QWERTY probes as well as both gutters and the stock ink.
+                    if (!narrow && backspaceIcon > 0.5 && panel == 1.0 && box.x == 1181.5 && box.y == 651.0
+                            && all(lessThan(abs(u-box.xy),float2(43.0,35.0))) && stockBackspace(paint,scale)) {
+                        float pen = luma(paint) < 0.48 ? 0.937 : 0.072;
+                        c = mix(paint,float3(pen),singleDotInk(u-box.xy,scale,backspacePose));
+                    }
+                    if (!narrow && panel == 1.0 && letterPaint(paint.r)) {
                         if (press.z != 0.0 && all(lessThan(abs(press.xy-box.xy),box.zw))) {
                             push = press.z;
                             c = float3(content.eval(p-float2(0.0,floor(7.0*scale*push+0.5))).rgb);
@@ -623,8 +849,9 @@ final class GlassMaterial {
             if (toolbar) {
                 float x = u.x < 176.0 ? 95.0 : 1177.5;
                 float2 probe = float2(x,59.0);
+                float zoom = 1.0;
                 bool found = u.x < 176.0 || u.x > 1094.0;
-                if (!found && u.x >= 200.0 && u.x < 1077.0 && abs(u.y-101.0) < 62.0) {
+                if (!found && u.x >= 190.0 && u.x < 1077.0 && abs(u.y-101.0) < 62.0) {
                     float first = toolCentre(scale);
                     x = first+153.0*floor((u.x-first)/153.0+0.5);
                     // The host clips a button at either end of the strip. Probe
@@ -635,14 +862,22 @@ final class GlassMaterial {
                     float between = x+76.5;
                     found = first > 0.0 && abs(inside-x) < 49.0
                             && (between > 1074.0 || gap(swatch(between,101.0,scale)));
+                    if (found && abs(x-252.5) < 3.0) {
+                        zoom = leadingScale(x,scale);
+                        probe.y = 94.0-35.0*zoom;
+                    }
+                    // The spring briefly overhangs the scrolling viewport.
+                    // Complete only its blank rim, never a scrolled button.
+                    if (u.x < 200.0) found = found && zoom > 1.0 && gap(c);
                 }
                 paint = swatch(probe.x,probe.y,scale);
-                box = float4(x,101.0,52.0,52.0);
+                box = float4(x,94.0+7.0*zoom,52.0*zoom,52.0*zoom);
                 hasLens = found && toolPaint(paint.r);
+                if (hasLens && zoom > 1.0 && u.x < 200.0) c = paint;
             }
 
             float3 profile = float3(0.0);
-            float capRadius = toolbar ? 52.0 : keyRadius;
+            float capRadius = toolbar ? box.z : keyRadius;
             if (hasLens) {
                 box.zw -= float2(7.0*push);
                 box.y += 7.0*push;
@@ -665,8 +900,49 @@ final class GlassMaterial {
                 plate += float4(day*smoothstep(0.0,0.10,strength)*max(MIN_SHEET-luma(plate.rgb),0.0));
             }
             plate = mix(plate,float4(1.0),0.085*ring*shine);
-            if (hasLens)
-                return half4(lens(u-box.xy,box.zw,capRadius,scale,c,paint,toolbar,plate,push,glow,profile)*cover);
+            if (hasLens) {
+                float keyX = box.x-max(dock,0.0);
+                // Keep the full-width 2.5.0 ink and action colours unchanged.
+                bool language = narrow && ((panel == 1.0 && keyX == 744.0)
+                        || (panel == 2.0 && keyX == 750.0));
+                bool voice = box.z > (narrow ? 145.0 : 180.0);
+                bool numericBack = narrow && panel == 2.0 && box.y == 827.0 && keyX < 150.0;
+                return half4(lens(u-box.xy,box.zw,capRadius,scale,c,paint,toolbar,language,voice,numericBack,
+                                  plate,push,glow,profile)*cover);
+            }
+
+            if (header && !toolbar && (editingTools(scale) || narrowTools(scale))) {
+                float3 margin = swatch(4.0,u.y,scale);
+                if (u.x < 169.0 && greenLevel(swatch(95.0,59.0,scale)) > 0.35)
+                    return half4(greenControl(u-float2(95.0,101.0),c,swatch(95.0,59.0,scale),margin,plate)*cover);
+                // The night skin puts its green logo on 77 grey and the
+                // remaining icons on 61. Neither grey is part of the ink.
+                float logoX = gap(swatch(95.0,59.0,scale)) ? 354.0 : 95.0;
+                float darkFace = abs(u.x-logoX) <= 53.0 ? 0.302 : 0.239;
+                if (greenLevel(c) > 0.002 && abs(u.x-logoX) < 43.0) {
+                    float amount = clamp((c.g-c.r)/0.647,0.0,1.0);
+                    return half4(mix(flatTool(float3(margin.r < 0.5 ? darkFace : 1.0),margin,plate,darkFace),
+                            float4(0.137,0.784,0.569,1.0),amount)*cover);
+                }
+                if (gap(margin) && max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b)) < 0.065)
+                    return half4(flatTool(c,margin,plate,darkFace)*cover);
+            }
+            if (narrow && panel == 3.0 && u.y >= 744.0 && u.y < 924.0 && u.x < dock+145.0) {
+                float3 margin = swatch(dock+4.0,u.y,scale);
+                float3 fill = swatch(dock+23.0,835.0,scale);
+                if (gap(margin) && gap(swatch(dock+145.0,835.0,scale))
+                        && greenLevel(fill) > 0.25 && greenLevel(swatch(dock+126.0,835.0,scale)) > 0.25)
+                    return half4(greenControl(u-float2(dock+74.5,835.0),c,fill,margin,plate)*cover);
+            }
+            if (standard && panel == 0.0 && u.y >= 188.0 && u.y < 928.0
+                    && (u.x < 259.0 || u.x >= 1013.0) && c.r < 0.90) {
+                float rail = u.x < 259.0 ? 0.0 : 1013.0;
+                if (sideControls(rail,scale)) {
+                    float paper = luma(swatch(rail+4.0,u.y,scale));
+                    float ink = clamp((luma(c)-paper)/(paper < 0.5 ? 0.263 : -0.30*paper),0.0,1.0);
+                    return half4(mix(plate,float4(float3(mix(0.942,0.098,day)),1.0),ink*0.86)*cover);
+                }
+            }
 
             // Only the suggestion strip and unrecognised panels need to
             // sample the host background. Lenses already have their paint.
@@ -695,11 +971,16 @@ final class GlassMaterial {
                 ink = clamp((lum-base)/max(0.35,0.91-base),0.0,1.0);
                 face = 0.0;
             }
+            bool headerButton = toolPage && night < 0.1 && chroma < 0.065 && toolHeaderInk(u,scale);
+            if (headerButton) {
+                face = 1.0;
+                ink = clamp((1.0-lum)/0.66,0.0,1.0);
+            }
             float2 d = float2(1.65, 2.3) * scale;
             float upper = 0.0, lower = 0.0;
             if (face > 0.0) {
-                upper = nearby(p - d, base, night);
-                lower = nearby(p + d, base, night);
+                upper = headerButton ? 1.0 : nearby(p - d, base, night);
+                lower = headerButton ? 1.0 : nearby(p + d, base, night);
             }
             float edgeGlow = 0.072*(1.0-upper) + 0.082*(1.0-lower);
             float glass = face*(0.148 + shine*edgeGlow);
@@ -728,6 +1009,12 @@ final class GlassMaterial {
                 // Raise the contrast of quiet captions, leaving artwork
                 // and the underlying plate intact.
                 ink += 0.52*ink*(1.0-ink)*neutral;
+                // Dark-source captions are only 65 grey levels above the
+                // tile. Recover midtones on both palettes, leaving white
+                // icons and the unprinted face unchanged.
+                float lift = night > 0.9 ? 0.86 : (night < 0.1 ? 0.90*(1.0-day) : 0.0);
+                if (lift > 0.0 && neutral > 0.0 && ink > 0.0 && ink < 1.0 && toolsOpen(scale))
+                    ink += lift*ink*(1.0-ink)*neutral;
             }
             float printLevel = mix(0.942,0.098,day);
             // On an unrecognised layout the stroke itself is neutral. Check
@@ -769,5 +1056,5 @@ final class GlassMaterial {
             float4 painted = suggestion(q,c,lum,night,float4(rgb,alpha),plate);
             return half4(painted * cover);
         }
-        """;
+        """);
 }

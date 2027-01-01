@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Bundle;
 
 /** Private preferences. Only the granted read URI exposes bounded theme values. */
 public final class StyleProvider extends ContentProvider {
@@ -18,6 +19,8 @@ public final class StyleProvider extends ContentProvider {
     static final String TARGET = "com.tencent.wetype";
     private static final String FILE = "theme-v2";
     private static final String REPORT = "status-v1";
+    // Local to this device. Keep the preference out of the frozen theme row and .wtg files.
+    static final String BACKSPACE_ICON = "backspace_icon";
     private static final String[] KEYS = {
             "mode","transparency","blur","roundness","shine","accent","gradient","strength","hue1","hue2",
             "dark_transparency","dark_blur","dark_roundness","dark_shine","dark_accent",
@@ -62,15 +65,25 @@ public final class StyleProvider extends ContentProvider {
         return ThemeSettings.decode(count == values.length ? values : java.util.Arrays.copyOf(values,count));
     }
 
-    static void write(SharedPreferences prefs, ThemeSettings settings) {
+    static SharedPreferences.Editor editTheme(SharedPreferences prefs, ThemeSettings settings) {
         int[] values = settings.encode();
         SharedPreferences.Editor edit = prefs.edit();
         for (int i=0;i<KEYS.length;i++) edit.putInt(KEYS[i],values[i]);
-        edit.apply();
+        return edit;
     }
 
     static void save(Context context, ThemeSettings settings) {
-        write(context.getSharedPreferences(FILE, Context.MODE_PRIVATE),settings);
+        editTheme(context.getSharedPreferences(FILE, Context.MODE_PRIVATE),settings).apply();
+        context.getContentResolver().notifyChange(URI,null,0);
+    }
+
+    static boolean backspaceIcon(Context context) {
+        return context.getSharedPreferences(FILE,Context.MODE_PRIVATE).getBoolean(BACKSPACE_ICON,false);
+    }
+
+    static void saveBackspaceIcon(Context context,boolean enabled) {
+        if (backspaceIcon(context) == enabled) return;
+        context.getSharedPreferences(FILE,Context.MODE_PRIVATE).edit().putBoolean(BACKSPACE_ICON,enabled).apply();
         context.getContentResolver().notifyChange(URI,null,0);
     }
 
@@ -109,6 +122,9 @@ public final class StyleProvider extends ContentProvider {
         Object[] cells = new Object[KEYS.length];
         for (int i=0;i<cells.length;i++) cells[i] = values[i];
         row.addRow(cells);
+        Bundle extras = new Bundle();
+        extras.putBoolean(BACKSPACE_ICON,backspaceIcon(getContext()));
+        row.setExtras(extras);
         return row;
     }
 
