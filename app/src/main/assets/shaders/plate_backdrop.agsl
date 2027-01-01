@@ -1,0 +1,57 @@
+uniform shader content;
+uniform float2 size;
+uniform float origin;
+uniform float corner;
+uniform float frost;
+uniform float daylight;
+uniform float transmission;
+uniform float shine;
+
+float luma(float3 c) {
+    return dot(c, float3(0.25, 0.65, 0.10));
+}
+
+// @include palette_field.agsl
+
+// 仅对富媒体面板背景层着色：自动贴合宿主底板明暗以保证前景文字可读，同时叠加当前主题的渐变毛玻璃氛围。
+half4 main(float2 p) {
+    half4 src = content.eval(p);
+    float2 q = p - float2(0.0, origin);
+    if (q.y < 0.0 || src.a < 0.012) return src;
+    float2 uv = clamp(q / max(size, float2(1.0)), 0.0, 1.0);
+    float scale = clamp(size.x / 1272.0, 0.5, 2.0);
+
+    float radius = corner;
+    float2 edge = float2(min(q.x, size.x - q.x), q.y);
+    float2 a = float2(radius) - edge;
+    float dist = length(max(a, float2(0.0))) + min(max(a.x, a.y), 0.0) - radius;
+    float cover = (1.0 - smoothstep(-0.75, 0.75, dist)) * float(src.a);
+    if (cover < 0.001) return half4(0.0);
+
+    float3 orig = float3(src.rgb) / max(float(src.a), 0.001);
+    float tone = smoothstep(0.42, 0.58, luma(orig));
+
+    float3 fallback = mix(float3(0.165, 0.223, 0.280), float3(0.226, 0.174, 0.154), smoothstep(0.02, 0.93, uv.x));
+    fallback += float3(0.035, 0.036, 0.005) * uv.y * (1.0 - uv.x);
+    float3 sheet = mix(fallback, float3(0.060, 0.062, 0.064), frost);
+    float3 pearl = mix(float3(0.886, 0.895, 0.908), float3(0.849, 0.860, 0.877), frost);
+    sheet = mix(sheet, pearl, tone);
+    float alpha = 1.0 - mix(0.435, 0.26, tone) * frost * transmission;
+    float ring = smoothstep(-4.0 * scale, -1.0 * scale, dist);
+
+    float4 plate = float4(sheet * alpha, alpha);
+    if (gradient > 0.5 && strength > 0.0) {
+        // 复用当前主题色场，但按 tone 映射至与宿主文字高对比度的明暗区间。
+        float3 tint = backdropTint(uv);
+        float tl = luma(tint);
+        float3 hue = tint - tl;
+        float3 adapted = mix(
+                clamp(float3(0.06 + 0.24 * tl) + hue * 0.85, 0.03, 0.48),
+                clamp(float3(0.76 + 0.20 * tl) + hue * 0.95, 0.58, 1.0),
+                tone);
+        float opacity = mix(alpha, 1.0, 0.65);
+        plate = mix(plate, float4(adapted * opacity, opacity), strength);
+    }
+    plate = mix(plate, float4(1.0), 0.085 * ring * shine);
+    return half4(plate * cover);
+}

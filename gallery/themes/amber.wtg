@@ -1,3 +1,1 @@
-WeTypeGlass/1
-琥珀
-0,29,20,10,39,-9094908,8,79,42,19,19,18,10,31,-12666,8,94,42,19,1,0,0,1,0,0,0,5,5,0,0,0,0,5,5,0
+{"format":"WeTypeGlass","version":2,"name":"琥珀","theme":{"v":2,"mode":0,"press":true,"light":{"transparency":29,"blur":20,"roundness":10,"shine":39,"accent":-9094908,"gradient":8,"strength":79,"hue1":42,"hue2":19,"gravity":false,"optics":{"x":0,"y":0,"pose":0,"shape":5,"finish":5,"cycle":0}},"dark":{"transparency":19,"blur":18,"roundness":10,"shine":31,"accent":-12666,"gradient":8,"strength":94,"hue1":42,"hue2":19,"gravity":false,"optics":{"x":0,"y":0,"pose":0,"shape":5,"finish":5,"cycle":0}}}}

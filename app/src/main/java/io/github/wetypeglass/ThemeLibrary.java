@@ -13,13 +13,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Private, named theme snapshots. They never leave the module process. */
+/** 本机主题收藏库，按具名 JSON 序列化存储。 */
 final class ThemeLibrary {
     static final int MAX_NAME = 24;
-    private static final String FILE = "theme-library-v1";
+    private static final String FILE = "theme-library-v2";
     private static final String KEY = "entries";
     private static final String NAME = "name";
-    private static final String SETTINGS = "settings";
+    private static final String THEME = "theme";
 
     static final class Entry {
         final String name;
@@ -41,7 +41,6 @@ final class ThemeLibrary {
         return Collections.unmodifiableList(read());
     }
 
-    /** Adds or replaces a name, and keeps the freshly saved snapshot first. */
     boolean put(String name, ThemeSettings settings) {
         String clean = cleanName(name);
         if (clean == null || settings == null) return false;
@@ -52,19 +51,18 @@ final class ThemeLibrary {
         return true;
     }
 
-    /** Keep the original snapshot and position. A rename must never replace another entry. */
     boolean rename(String original, String name) {
         String clean = cleanName(name);
         if (clean == null) return false;
         List<Entry> next = read();
         int position = -1;
-        for (int i=0;i<next.size();i++) {
+        for (int i = 0; i < next.size(); i++) {
             Entry entry = next.get(i);
             if (entry.name.equals(original)) position = i;
             else if (entry.name.equals(clean)) return false;
         }
         if (position < 0) return false;
-        next.set(position,new Entry(clean,next.get(position).settings));
+        next.set(position, new Entry(clean, next.get(position).settings));
         preferences.edit().putString(KEY, encode(next)).apply();
         return true;
     }
@@ -72,11 +70,11 @@ final class ThemeLibrary {
     boolean move(String name, int direction) {
         if (direction != -1 && direction != 1) return false;
         List<Entry> next = read();
-        for (int i=0;i<next.size();i++) {
+        for (int i = 0; i < next.size(); i++) {
             if (!next.get(i).name.equals(name)) continue;
-            int target = i+direction;
+            int target = i + direction;
             if (target < 0 || target >= next.size()) return false;
-            Collections.swap(next,i,target);
+            Collections.swap(next, i, target);
             preferences.edit().putString(KEY, encode(next)).apply();
             return true;
         }
@@ -104,33 +102,29 @@ final class ThemeLibrary {
         Set<String> names = new HashSet<>();
         try {
             JSONArray list = new JSONArray(saved);
-            for (int index = 0; index < list.length(); index++) {
+            for (int i = 0; i < list.length(); i++) {
                 try {
-                    JSONObject item = list.getJSONObject(index);
+                    JSONObject item = list.getJSONObject(i);
                     String name = cleanName(item.optString(NAME, null));
-                    if (name == null) continue;
-                    JSONArray encoded = item.getJSONArray(SETTINGS);
-                    if (encoded.length() != ThemeSettings.LEGACY_SIZE && encoded.length() != ThemeSettings.V23_SIZE
-                            && encoded.length() != ThemeSettings.SIZE)
-                        continue;
-                    int[] values = new int[encoded.length()];
-                    for (int value = 0; value < values.length; value++) values[value] = encoded.getInt(value);
-                    if (names.add(name)) entries.add(new Entry(name, ThemeSettings.decode(values)));
+                    String payload = item.optString(THEME, null);
+                    if (name == null || payload == null || payload.isEmpty()) continue;
+                    ThemeSettings decoded = ThemeSettings.fromJson(payload);
+                    if (names.add(name)) entries.add(new Entry(name, decoded));
                 } catch (JSONException | RuntimeException ignored) {
-                    // One damaged saved item must not hide the remaining snapshots.
+                    // 单条损坏记录不影响其余收藏加载
                 }
             }
         } catch (JSONException | RuntimeException ignored) {
-            // A damaged collection is treated as empty until the next successful save.
+            // 整体损坏时视为空列表
         }
         return entries;
     }
 
     private static boolean removeNamed(List<Entry> entries, String name) {
         boolean removed = false;
-        for (int index = entries.size() - 1; index >= 0; index--) {
-            if (name.equals(entries.get(index).name)) {
-                entries.remove(index);
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            if (name.equals(entries.get(i).name)) {
+                entries.remove(i);
                 removed = true;
             }
         }
@@ -146,12 +140,10 @@ final class ThemeLibrary {
     private static String encode(List<Entry> entries) {
         JSONArray list = new JSONArray();
         for (Entry entry : entries) {
-            JSONArray values = new JSONArray();
-            for (int value : entry.settings.encode()) values.put(value);
             JSONObject item = new JSONObject();
             try {
                 item.put(NAME, entry.name);
-                item.put(SETTINGS, values);
+                item.put(THEME, entry.settings.toJson());
                 list.put(item);
             } catch (JSONException impossible) {
                 throw new AssertionError(impossible);

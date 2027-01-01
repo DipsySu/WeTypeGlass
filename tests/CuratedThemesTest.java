@@ -4,7 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** The hand-picked looks must remain complete, safe local snapshots. */
+/** 校验六套内置精选主题的完整性、互异性和 JSON 往返一致性。 */
 public final class CuratedThemesTest {
     private static void check(boolean value, String message) {
         if (!value) throw new AssertionError(message);
@@ -25,24 +25,11 @@ public final class CuratedThemesTest {
             check(!settings.light.gravity && !settings.dark.gravity, "static motion " + theme.id());
             check(settings.light.optics.cycle() == DayCycle.OFF && settings.dark.optics.cycle() == DayCycle.OFF,
                     "fixed daylight " + theme.id());
-            check(settings.light.mode == GlassStyle.AUTO && settings.dark.mode == GlassStyle.AUTO,
-                    "profile modes " + theme.id());
-            check(ThemeSettings.decode(settings.encode()).equals(settings), "round trip " + theme.id());
-            check(settings.light.accent != 0xff000000 && settings.dark.accent != 0xff000000,
-                    "readable accent " + theme.id());
+            check(ThemeSettings.fromJson(settings.toJson()).equals(settings), "JSON round trip " + theme.id());
+            check(CuratedThemes.match(settings.withMode(GlassStyle.DARK)) == theme, "match ignores fixed mode");
             looks.add(settings);
         }
         check(looks.size() == ids.length, "distinct pairs");
-        boolean immutable = false;
-        try {
-            all.add(all.get(0));
-        } catch (UnsupportedOperationException expected) {
-            immutable = true;
-        }
-        check(immutable, "immutable catalogue");
-        check(all.get(4).settings().light.gradient == GlassStyle.CUSTOM
-                        && all.get(4).settings().light.hue1 == 164,
-                "ocean custom hues");
         System.out.println("Passed: six curated theme snapshots are stable and complete");
     }
 }

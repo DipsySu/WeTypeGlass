@@ -3,6 +3,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from itertools import combinations, product
 from pathlib import Path
 import colorsys
+import json
 import os
 import re
 
@@ -11,18 +12,19 @@ import skia
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SHADER_DIR = ROOT / "app/src/main/assets/shaders"
 SHADER = ROOT / "app/src/main/java/io/github/wetypeglass/GlassMaterial.java"
 
 
-def shader_source(path):
-    # Both materials splice the shared colour field between two text blocks.
-    palette = path.with_name("GradientPalette.java").read_text(encoding="utf-8")
-    blocks = path.read_text(encoding="utf-8").split('"""')
-    assert len(blocks) == 5 and "GradientPalette.FIELD" in blocks[2], path.name
-    return blocks[1] + palette.split('"""')[1] + blocks[3]
+def shader_source(name):
+    field = (SHADER_DIR / "palette_field.agsl").read_text(encoding="utf-8")
+    source = (SHADER_DIR / name).read_text(encoding="utf-8")
+    marker = "// @include palette_field.agsl"
+    assert marker in source, name
+    return source.replace(marker, field)
 
 
-SOURCE = shader_source(SHADER)
+SOURCE = shader_source("glass_sheet.agsl")
 EFFECT = skia.RuntimeEffect.MakeForShader(SOURCE)
 RGBA = dict(
     colorType=skia.ColorType.kRGBA_8888_ColorType,
@@ -166,6 +168,8 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("keyRadius", roundness * 3.5)
     builder.setUniform("press", list(press))
     builder.setUniform("afterglow", list(afterglow))
+    builder.setUniform("panelHint", 0.0)
+    builder.setUniform("toolOffset", -1.0)
     builder.setUniform("shine", shine / 50)
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
     builder.setUniform("gradient", float(gradient))
@@ -866,21 +870,33 @@ def contrast(first, second):
 def check_curated_contrast():
     # Render the exact files offered by the gallery. Compare each first
     # suggestion and letter with its face over pure black and pure white.
-    themes = sorted((ROOT/"gallery/themes").glob("*.wtg"))
-    assert len(themes)==6
+    themes = sorted((ROOT / "gallery/themes").glob("*.wtg"))
+    assert len(themes) == 6
     for path in themes:
-        row = list(map(int, path.read_text(encoding="utf-8").splitlines()[2].split(',')))
-        for day,offset,optics in ((True,1,23),(False,10,29)):
-            tr,_,radius,shine,accent,gradient,strength,h1,h2 = row[offset:offset+9]
-            opts = dict(daylight=day,transparency=tr,roundness=radius,shine=shine,
-                        accent=accent,gradient=gradient,strength=strength,hues=(h1,h2),
-                        pattern=row[optics+3],finish=row[optics+4])
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        theme = payload["theme"]
+        for day, key in ((True, "light"), (False, "dark")):
+            s = theme[key]
+            opt = s["optics"]
+            opts = dict(
+                daylight=day,
+                transparency=s["transparency"],
+                roundness=s["roundness"],
+                shine=s["shine"],
+                accent=s["accent"] & 0xFFFFFFFF,
+                gradient=s["gradient"],
+                strength=s["strength"],
+                hues=(s["hue1"], s["hue2"]),
+                pattern=opt["shape"],
+                finish=opt["finish"],
+            )
             cap = portrait_fixture()
-            cap[71:184,16:230,:3] = 251
-            cap[97:151,63:71,:3] = [38,168,107]
-            r = render(cap,True,0,3.5,(10,69,232,290),**opts).astype(float)
-            ratios = [contrast(over(r[y,x],bg),over(r[y,x-14],bg)) for y,x in ((123,67),(280,68)) for bg in (0,255)]
-            assert min(ratios) >= 4.5, (path.stem,day,"curated contrast",ratios)
+            cap[71:184, 16:230, :3] = 251
+            cap[97:151, 63:71, :3] = [38, 168, 107]
+            r = render(cap, True, 0, 3.5, (10, 69, 232, 290), **opts).astype(float)
+            ratios = [contrast(over(r[y, x], bg), over(r[y, x - 14], bg))
+                      for y, x in ((123, 67), (280, 68)) for bg in (0, 255)]
+            assert min(ratios) >= 4.5, (path.stem, day, "curated contrast", ratios)
 
 
 def check_modifier_tint():
@@ -1107,7 +1123,7 @@ def check_press():
 
 
 def bubble_effect():
-    return skia.RuntimeEffect.MakeForShader(shader_source(SHADER.with_name("KeyBubbleMaterial.java")))
+    return skia.RuntimeEffect.MakeForShader(shader_source("key_bubble.agsl"))
 
 
 def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,

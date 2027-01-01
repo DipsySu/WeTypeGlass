@@ -2,7 +2,7 @@ package io.github.wetypeglass;
 
 import java.util.List;
 
-/** Carefully paired looks that give a complete light and dark board at once. */
+/** 六套内置浅深成对主题。 */
 final class CuratedThemes {
     private CuratedThemes() {}
 
@@ -29,9 +29,17 @@ final class CuratedThemes {
                     style(19, 18, 10, 31, 0xffffce86, GlassStyle.CUSTOM, 94, 5, 5, 42, 19))
     );
 
+    static Theme match(ThemeSettings pair) {
+        if (pair == null) return null;
+        for (Theme theme : ALL) {
+            if (theme.settings().matchesLook(pair)) return theme;
+        }
+        return null;
+    }
+
     static String title(ThemeSettings pair) {
-        for (Theme theme : ALL) if (pair.equals(theme.settings())) return theme.name();
-        return "我的雾光";
+        Theme matched = match(pair);
+        return matched != null ? matched.name() : "我的雾光";
     }
 
     private static Theme theme(String id, String name, String caption, GlassStyle light, GlassStyle dark) {

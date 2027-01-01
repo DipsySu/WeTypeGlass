@@ -1,3 +1,1 @@
-WeTypeGlass/1
-黑曜
-0,37,25,9,24,-12563368,0,0,200,320,20,18,9,16,-4339502,0,0,200,320,1,0,0,1,0,0,0,0,5,0,0,0,0,0,5,0
+{"format":"WeTypeGlass","version":2,"name":"黑曜","theme":{"v":2,"mode":0,"press":true,"light":{"transparency":37,"blur":25,"roundness":9,"shine":24,"accent":-12563368,"gradient":0,"strength":0,"hue1":200,"hue2":320,"gravity":false,"optics":{"x":0,"y":0,"pose":0,"shape":0,"finish":5,"cycle":0}},"dark":{"transparency":20,"blur":18,"roundness":9,"shine":16,"accent":-4339502,"gradient":0,"strength":0,"hue1":200,"hue2":320,"gravity":false,"optics":{"x":0,"y":0,"pose":0,"shape":0,"finish":5,"cycle":0}}}}

@@ -13,7 +13,7 @@ import android.widget.TextView;
 
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
-/** A disposable native text field for checking the active keyboard appearance. */
+/** 临时试打输入框，用于实时检验当前输入法渲染效果，关闭时自动清空。 */
 final class StudioTryout {
     private StudioTryout() {}
 

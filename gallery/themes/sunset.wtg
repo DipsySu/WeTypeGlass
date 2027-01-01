@@ -1,3 +1,1 @@
-WeTypeGlass/1
-晚霞
-0,36,25,10,75,-6211531,5,78,200,320,27,23,10,64,-12640,5,83,200,320,1,0,0,1,0,0,0,3,4,0,0,0,0,3,4,0
+{"format":"WeTypeGlass","version":2,"name":"晚霞","theme":{"v":2,"mode":0,"press":true,"light":{"transparency":36,"blur":25,"roundness":10,"shine":75,"accent":-6211531,"gradient":5,"strength":78,"hue1":200,"hue2":320,"gravity":false,"optics":{"x":0,"y":0,"pose":0,"shape":3,"finish":4,"cycle":0}},"dark":{"transparency":27,"blur":23,"roundness":10,"shine":64,"accent":-12640,"gradient":5,"strength":83,"hue1":200,"hue2":320,"gravity":false,"optics":{"x":0,"y":0,"pose":0,"shape":3,"finish":4,"cycle":0}}}}

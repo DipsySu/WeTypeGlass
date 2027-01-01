@@ -5,115 +5,149 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.UriPermission;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 
-/** Private preferences. Only the granted read URI exposes bounded theme values. */
+/**
+ * 主题配置存储与实时推送：
+ * - 激活后使用 LSPosed 托管的 MODE_WORLD_READABLE 写入，供微信输入法通过 XSharedPreferences 零授权读取；
+ * - 保存时同步向微信输入法发送定向广播，实现不收起键盘的实时热换肤；
+ * - ContentProvider 仅保留只读查询与 4 个有界运行状态数字上报。
+ */
 public final class StyleProvider extends ContentProvider {
-    // In the hooked process getPackageName() would return the IME's ID.
     static final Uri URI = Uri.parse("content://" + ModuleIdentity.AUTHORITY + "/theme");
     static final String TARGET = "com.tencent.wetype";
-    private static final String FILE = "theme-v2";
+    static final String FILE = "theme-json-v2";
+    static final String COL_JSON = "json";
+    static final String KEY_JSON = "payload";
     private static final String REPORT = "status-v1";
-    private static final String[] KEYS = {
-            "mode","transparency","blur","roundness","shine","accent","gradient","strength","hue1","hue2",
-            "dark_transparency","dark_blur","dark_roundness","dark_shine","dark_accent",
-            "dark_gradient","dark_strength","dark_hue1","dark_hue2","press",
-            "gravity","dark_gravity","optics_version",
-            "light_x","light_y","pose","shape","finish","cycle",
-            "dark_light_x","dark_light_y","dark_pose","dark_shape","dark_finish","dark_cycle"
-    };
+    @SuppressWarnings("deprecation")
+    private static final int WORLD_READABLE = Context.MODE_WORLD_READABLE;
 
-    static boolean grant(Context context) {
+    /** 通过 LSPosed 的 MODE_WORLD_READABLE 托管机制判断模块是否已激活。 */
+    static boolean isModuleActivated(Context context) {
         try {
-            // grantUriPermission may silently do nothing for a missing package.
-            context.getPackageManager().getApplicationInfo(TARGET, PackageManager.ApplicationInfoFlags.of(0));
-            context.grantUriPermission(TARGET, URI, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            context.getSharedPreferences(FILE, WORLD_READABLE);
             return true;
-        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { return false; }
+        } catch (SecurityException ignored) {
+            return false;
+        }
     }
 
-    /**
-     * True once the IME has read the theme and kept the grant. Until then a
-     * force stop of either app silently drops it, so the page must say so.
-     */
-    static boolean linked(Context context) {
+    static SharedPreferences themePrefs(Context context) {
         try {
-            for (UriPermission p : context.getContentResolver().getOutgoingPersistedUriPermissions())
-                if (URI.equals(p.getUri()) && p.isReadPermission()) return true;
-        } catch (RuntimeException ignored) { /* treat as not linked */ }
-        return false;
+            return context.getSharedPreferences(FILE, WORLD_READABLE);
+        } catch (SecurityException ignored) {
+            return context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        }
+    }
+
+    /** 仅用于允许微信输入法将诊断状态数字回传至「运行状态」，不再阻塞主题配置读取。 */
+    static boolean grant(Context context) {
+        try {
+            context.getPackageManager().getApplicationInfo(TARGET, PackageManager.ApplicationInfoFlags.of(0));
+            context.grantUriPermission(TARGET, URI,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            return true;
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
+            return false;
+        }
     }
 
     static ThemeSettings read(Context context) {
-        return read(context.getSharedPreferences(FILE, Context.MODE_PRIVATE));
+        return read(themePrefs(context));
     }
 
-    // Both the module and the IME cache use the same column order. With an
-    // older file, decode just the first profile and copy it to both modes.
     static ThemeSettings read(SharedPreferences prefs) {
-        int count = prefs.contains(KEYS[ThemeSettings.DARK_OFFSET]) ? KEYS.length : ThemeSettings.DARK_OFFSET;
-        int[] values = ThemeSettings.DEFAULT.encode();
-        for (int i=0;i<count;i++) values[i] = prefs.getInt(KEYS[i],values[i]);
-        return ThemeSettings.decode(count == values.length ? values : java.util.Arrays.copyOf(values,count));
+        return ThemeSettings.fromJson(prefs.getString(KEY_JSON, null));
     }
 
     static void write(SharedPreferences prefs, ThemeSettings settings) {
-        int[] values = settings.encode();
-        SharedPreferences.Editor edit = prefs.edit();
-        for (int i=0;i<KEYS.length;i++) edit.putInt(KEYS[i],values[i]);
-        edit.apply();
+        prefs.edit().putString(KEY_JSON, settings.toJson()).apply();
     }
 
     static void save(Context context, ThemeSettings settings) {
-        write(context.getSharedPreferences(FILE, Context.MODE_PRIVATE),settings);
-        context.getContentResolver().notifyChange(URI,null,0);
+        String json = settings.toJson();
+        themePrefs(context).edit().putString(KEY_JSON, json).commit();
+        try {
+            context.getContentResolver().notifyChange(URI, null, 0);
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            Intent broadcast = new Intent(ModuleIdentity.ACTION_THEME_CHANGED)
+                    .setPackage(TARGET)
+                    .putExtra(COL_JSON, json);
+            context.sendBroadcast(broadcast);
+        } catch (RuntimeException ignored) {
+        }
     }
 
-    /** Where the keyboard's reports land. The settings page listens to it while it is visible. */
     static SharedPreferences reports(Context context) {
         return context.getSharedPreferences(REPORT, Context.MODE_PRIVATE);
     }
 
-    /** The keyboard's last report, or null. */
     static GlassStatus status(Context context) {
         SharedPreferences p = reports(context);
         if (!p.contains("width")) return null;
-        return new GlassStatus(p.getInt("width",0),p.getInt("sheet",0),p.getInt("backdrop",0),p.getInt("module",0));
+        return new GlassStatus(
+                p.getInt("width", 0),
+                p.getInt("sheet", 0),
+                p.getInt("backdrop", 0),
+                p.getInt("module", 0));
     }
 
     static long statusTime(Context context) {
-        return reports(context).getLong("time",0);
+        return reports(context).getLong("time", 0);
     }
 
-    @Override public boolean onCreate() { return true; }
+    @Override
+    public boolean onCreate() {
+        return true;
+    }
 
-    @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String order) {
-        if (!URI.equals(uri) || !TARGET.equals(getCallingPackage())) throw new SecurityException();
+    @Override
+    public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+        if (!URI.equals(uri) || !TARGET.equals(getCallingPackage())) {
+            throw new SecurityException();
+        }
         if (GlassStatus.SELECTION.equals(selection)) {
-            // The one thing the keyboard may tell the module: four bounded numbers.
             GlassStatus s = GlassStatus.decode(args);
-            // Every keyboard session reports once, so the time is the last time a keyboard came up.
-            if (s != null) reports(getContext()).edit()
-                    .putInt("width",s.width).putInt("sheet",s.sheet).putInt("backdrop",s.backdrop)
-                    .putInt("module",s.module).putLong("time",System.currentTimeMillis()).apply();
+            if (s != null) {
+                reports(getContext()).edit()
+                        .putInt("width", s.width)
+                        .putInt("sheet", s.sheet)
+                        .putInt("backdrop", s.backdrop)
+                        .putInt("module", s.module)
+                        .putLong("time", System.currentTimeMillis())
+                        .apply();
+            }
             return null;
         }
         ThemeSettings settings = read(getContext());
-        int[] values = settings.encode();
-        MatrixCursor row = new MatrixCursor(KEYS,1);
-        Object[] cells = new Object[KEYS.length];
-        for (int i=0;i<cells.length;i++) cells[i] = values[i];
-        row.addRow(cells);
+        MatrixCursor row = new MatrixCursor(new String[]{COL_JSON}, 1);
+        row.addRow(new Object[]{settings.toJson()});
         return row;
     }
 
-    @Override public String getType(Uri uri) { return null; }
-    @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
-    @Override public int update(Uri uri,ContentValues v,String s,String[] args) { throw new UnsupportedOperationException(); }
-    @Override public int delete(Uri uri,String s,String[] args) { throw new UnsupportedOperationException(); }
+    @Override
+    public String getType(Uri uri) {
+        return null;
+    }
+
+    @Override
+    public Uri insert(Uri uri, ContentValues values) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int update(Uri uri, ContentValues v, String s, String[] args) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int delete(Uri uri, String s, String[] args) {
+        throw new UnsupportedOperationException();
+    }
 }
