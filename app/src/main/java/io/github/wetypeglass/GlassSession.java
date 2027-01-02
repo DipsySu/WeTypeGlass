@@ -180,6 +180,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         } else if (next.mode() == ImeSurface.Mode.RICH_ISOLATED) {
             if (next.backgroundLayer() != plateTarget || next.richOverlay() != appliedRichOverlay) {
                 geometryChanged();
+            } else {
+                surface.refreshRichContent(appliedRichOverlay);
             }
         } else if (next.mode() == ImeSurface.Mode.KEYS) {
             if (detectPanelHint(frame, 0) != appliedPanelHint || (applied && rowsChanged())) {
@@ -305,7 +307,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             if (sameSurface && sameBounds && !retryBlur && daylight == light
                     && appliedPanelHint == panelHint && style.equals(appliedStyle)
                     && pressEnabled == theme.press && backspaceIcon == icon) {
-                if (!richIsolated) tools.bindTrial(service);
+                if (richIsolated) surface.refreshRichContent(appliedRichOverlay);
+                else tools.bindTrial(service);
                 if (style.gravityActive() && (material != null || plateMaterial != null)) flow.start();
                 return;
             }

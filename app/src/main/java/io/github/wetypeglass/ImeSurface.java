@@ -55,21 +55,13 @@ final class ImeSurface {
      */
     void isolateRichOverlay(View richOverlay, View backgroundLayer) {
         if (richOverlay == null) return;
-        int fullWidth = richOverlay.getWidth();
         clearContainerBg(richOverlay);
         View overlaySlot = richOverlay;
         if (richOverlay.getParent() instanceof View parent && parent.getHeight() == richOverlay.getHeight()) {
             clearContainerBg(parent);
             overlaySlot = parent;
         }
-        if (richOverlay instanceof ViewGroup group && fullWidth > 0) {
-            for (int i = 0; i < group.getChildCount(); i++) {
-                View child = group.getChildAt(i);
-                if (child.getWidth() >= fullWidth * 0.85f) {
-                    clearContainerBg(child);
-                }
-            }
-        }
+        refreshRichContent(richOverlay);
         // 隐藏同级位于富媒体覆盖层下方的主键盘视图（如 #t1 内的主键盘 LinearLayout）。
         if (overlaySlot.getParent() instanceof ViewGroup container) {
             int overlayIndex = container.indexOfChild(overlaySlot);
@@ -85,23 +77,47 @@ final class ImeSurface {
         }
     }
 
+    // Stickers and emoji can exchange full-width children in the same slot.
+    // Release removed children immediately in case the host reuses them.
+    void refreshRichContent(View overlay) {
+        if (!(overlay instanceof ViewGroup group) || overlay.getWidth() <= 0) return;
+        float minWidth = overlay.getWidth() * .85f;
+        for (int i = clearedBackgrounds.size() - 1; i >= 0; i--) {
+            View view = clearedBackgrounds.keyAt(i);
+            if (view == overlay || view == overlay.getParent()) continue;
+            if (view.getParent() != overlay || view.getWidth() < minWidth) {
+                restoreBackground(view, clearedBackgrounds.remove(view));
+            }
+        }
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child.getWidth() >= minWidth) clearContainerBg(child);
+        }
+    }
+
+    private static void restoreBackground(View view, Drawable original) {
+        try {
+            if (view.getBackground() == null) view.setBackground(original);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void clearContainerBg(View view) {
         if (clearedBackgrounds.containsKey(view)) return;
-        Drawable bg = view.getBackground();
-        if (bg != null) {
-            clearedBackgrounds.put(view, bg);
-            view.setBackground(null);
+        try {
+            Drawable bg = view.getBackground();
+            if (bg != null) {
+                clearedBackgrounds.put(view, bg);
+                view.setBackground(null);
+            }
+        } catch (RuntimeException ignored) {
+            // A custom child can reject background changes during layout.
         }
     }
 
     void restore() {
         for (int i = clearedBackgrounds.size() - 1; i >= 0; i--) {
-            View v = clearedBackgrounds.keyAt(i);
-            Drawable original = clearedBackgrounds.valueAt(i);
-            try {
-                if (v.getBackground() == null) v.setBackground(original);
-            } catch (Throwable ignored) {
-            }
+            restoreBackground(clearedBackgrounds.keyAt(i), clearedBackgrounds.valueAt(i));
         }
         clearedBackgrounds.clear();
         for (int i = hiddenSiblings.size() - 1; i >= 0; i--) {

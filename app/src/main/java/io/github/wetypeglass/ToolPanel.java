@@ -7,7 +7,7 @@ import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
 /** Project a verified three-layer handoff. Keep version-specific hooks on WeType 60201. */
-final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
+final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObserver.OnGlobalLayoutListener {
     private final TryoutPanel.Watcher tryout = new TryoutPanel.Watcher(() -> outgoingHeader(true));
     private final PanelMotion motion = new PanelMotion();
     private static final String KEYBOARD_PREFIX = "com.tencent.wetype.plugin.hld.keyboard.";
@@ -17,7 +17,7 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
     private View frame, lastGrid, lastScrim, lastKeys;
     private FrameLayout pages;
     private ViewGroup toolbar;
-    private int alignedEditorWidth;
+    private int toolbarId, alignedEditorWidth;
     private boolean sawToolsHeader;
     private ViewTreeObserver observer;
 
@@ -51,18 +51,34 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
             verified = KeyBubbles.knownHost(frame);
             this.frame = frame;
             pages = group;
-            int strip = frame.getResources().getIdentifier("lg", "id", "com.tencent.wetype");
-            if (verified && strip != 0 && frame.findViewById(strip) instanceof ViewGroup row
-                    && row.getClass().getName().equals("androidx.recyclerview.widget.RecyclerView")
-                    && row.getParent() instanceof View parent && parent.getClass().getName().equals(
-                            "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView")) toolbar = row;
             observer = frame.getViewTreeObserver();
+            toolbarId = verified ? frame.getResources().getIdentifier("lg", "id", "com.tencent.wetype") : 0;
+            if (toolbarId != 0) {
+                observer.addOnGlobalLayoutListener(this);
+                onGlobalLayout();
+            }
             observer.addOnPreDrawListener(this);
             if (verified) recorder.start(group);
         } catch (Throwable e) {
             GlassHook.warn("tool transition unavailable",e);
             stop();
         }
+    }
+
+    // The candidate strip can be inflated or replaced independently of #rl.
+    // Recheck only on a host layout when the last verified row is missing.
+    @Override public void onGlobalLayout() {
+        if (toolbarId == 0 || (toolbar != null && toolbar.isAttachedToWindow()
+                && toolbar.getParent() != null)) return;
+        toolbar = null;
+        alignedEditorWidth = 0;
+        sawToolsHeader = false;
+        try {
+            if (frame.findViewById(toolbarId) instanceof ViewGroup row && row.isAttachedToWindow()
+                    && row.getClass().getName().equals("androidx.recyclerview.widget.RecyclerView")
+                    && row.getParent() instanceof View parent && parent.getClass().getName().equals(
+                            "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView")) toolbar = row;
+        } catch (RuntimeException ignored) { /* keep the host's header unchanged */ }
     }
 
     private static FrameLayout findPagesContainer(View frame) {
@@ -237,12 +253,16 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
 
     void stop() {
         recorder.stop();
-        if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
+        if (observer != null && observer.isAlive()) {
+            observer.removeOnPreDrawListener(this);
+            if (toolbarId != 0) observer.removeOnGlobalLayoutListener(this);
+        }
         tryout.stop();
         observer = null;
         frame = null;
         pages = null;
         toolbar = null;
+        toolbarId = 0;
         alignedEditorWidth = 0;
         verified = false;
         clear();
