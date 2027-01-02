@@ -4,15 +4,19 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -23,17 +27,29 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
-/** View primitives shared by the theme editor and its local pickers. */
+/** 设置页与底部弹窗共用的基础控件与主题色板，支持就地状态更新。 */
 final class StudioUi {
-    private final Activity host;
-    final boolean light, dense, largeType;
-    final int ink, muted, paper, raised, track, line, sea, soft, danger;
+    final Activity host;
+    final boolean light;
+    final boolean dense;
+    final boolean largeType;
+    final int ink;
+    final int muted;
+    final int paper;
+    final int raised;
+    final int track;
+    final int line;
+    final int sea;
+    final int soft;
+    final int danger;
     private final float density;
 
     StudioUi(Activity host, boolean light, boolean dense) {
@@ -53,25 +69,35 @@ final class StudioUi {
         danger = light ? 0xffba3446 : 0xffff9aa6;
     }
 
-    int dp(float n) { return Math.round(n * density); }
+    int dp(float n) {
+        return Math.round(n * density);
+    }
 
     LinearLayout.LayoutParams size(int width, int height) {
-        return new LinearLayout.LayoutParams(width < 0 ? width : dp(width),height < 0 ? height : dp(height));
+        return new LinearLayout.LayoutParams(width < 0 ? width : dp(width), height < 0 ? height : dp(height));
     }
-    LinearLayout.LayoutParams full(int height) { return size(MATCH_PARENT,height); }
+
+    LinearLayout.LayoutParams full(int height) {
+        return size(MATCH_PARENT, height);
+    }
+
     LinearLayout.LayoutParams flex(int height) {
-        LinearLayout.LayoutParams lp = size(0,height);
+        LinearLayout.LayoutParams lp = size(0, height);
         lp.weight = 1;
         return lp;
     }
 
-    void pad(View v, int l, int t, int r, int b) { v.setPadding(dp(l),dp(t),dp(r),dp(b)); }
+    void pad(View v, int l, int t, int r, int b) {
+        v.setPadding(dp(l), dp(t), dp(r), dp(b));
+    }
+
     LinearLayout row() {
         LinearLayout box = new LinearLayout(host);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setBaselineAligned(false);
         return box;
     }
+
     LinearLayout column() {
         LinearLayout box = new LinearLayout(host);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -85,57 +111,57 @@ final class StudioUi {
         v.setText(label);
         v.setGravity(Gravity.CENTER_VERTICAL);
         v.setIncludeFontPadding(false);
-        v.setLineSpacing(dp(2),1f);
+        v.setLineSpacing(dp(2), 1f);
         return v;
     }
 
     TextView bold(String label, int size, int color) {
-        TextView v = text(label,size,color);
-        v.setTypeface(Typeface.create(Typeface.DEFAULT,600,false));
+        TextView v = text(label, size, color);
+        v.setTypeface(Typeface.create(Typeface.DEFAULT, 600, false));
         return v;
     }
 
     TextView action(String name, int sp, int color, Runnable click) {
-        TextView v = text(name,sp,color);
+        TextView v = text(name, sp, color);
         v.setSingleLine();
         v.setEllipsize(TextUtils.TruncateAt.END);
         v.setGravity(Gravity.CENTER);
-        v.setTypeface(Typeface.create(Typeface.DEFAULT,500,false));
-        wire(v,click);
+        v.setTypeface(Typeface.create(Typeface.DEFAULT, 500, false));
+        wire(v, click);
         return v;
     }
 
     void wire(View v, Runnable click) {
         v.setFocusable(true);
-        v.setForeground(new RippleDrawable(ColorStateList.valueOf(light ? 0x18087768 : 0x287de2c9),
-                null,shape(Color.WHITE,15)));
+        v.setForeground(new RippleDrawable(
+                ColorStateList.valueOf(light ? 0x18087768 : 0x287de2c9),
+                null,
+                shape(Color.WHITE, 15)));
         v.setOnClickListener(ignored -> click.run());
         v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(View host,
-                    android.view.accessibility.AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host,info);
+            @Override
+            public void onInitializeAccessibilityNodeInfo(
+                    View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
                 info.setClassName(Button.class.getName());
             }
         });
     }
 
     StudioIcon icon(StudioIcon.Kind kind, int color, int size) {
-        return new StudioIcon(kind,color,dp(size));
+        return new StudioIcon(kind, color, dp(size));
     }
 
     void glyph(TextView text, StudioIcon.Kind kind, int size, boolean after) {
-        StudioIcon image = icon(kind,text.getCurrentTextColor(),size);
-        text.setCompoundDrawablesWithIntrinsicBounds(after ? null : image,null,after ? image : null,null);
-        text.setCompoundDrawablePadding(text.length()==0 ? 0 : dp(5));
+        StudioIcon image = icon(kind, text.getCurrentTextColor(), size);
+        text.setCompoundDrawablesWithIntrinsicBounds(after ? null : image, null, after ? image : null, null);
+        text.setCompoundDrawablePadding(text.length() == 0 ? 0 : dp(5));
     }
 
     TextView iconButton(StudioIcon.Kind kind, String desc, int size, Runnable action) {
-        TextView v = action("",1,ink,action);
+        TextView v = action("", 1, ink, action);
         v.setContentDescription(desc);
-        // Centring a single compound drawable on an empty TextView otherwise
-        // places it at the left edge.
-        int tint = kind == StudioIcon.Kind.TRASH ? danger : ink;
-        v.setBackground(icon(kind,tint,size));
+        v.setBackground(icon(kind, ink, size));
         v.setTooltipText(desc);
         return v;
     }
@@ -148,174 +174,268 @@ final class StudioUi {
     }
 
     GradientDrawable sheet() {
-        GradientDrawable g = shape(paper,0);
+        GradientDrawable g = shape(paper, 0);
         float r = dp(28);
-        g.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
+        g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         return g;
     }
 
-    void divider(LinearLayout box) {
+    View divider(LinearLayout box) {
         View rule = new View(host);
         rule.setBackgroundColor(line);
-        box.addView(rule,new LinearLayout.LayoutParams(MATCH_PARENT,Math.max(1,dp(0.65f))));
+        box.addView(rule, new LinearLayout.LayoutParams(MATCH_PARENT, Math.max(1, dp(0.65f))));
+        return rule;
     }
 
     LinearLayout caption(String title, String hint) {
         LinearLayout stack = column();
-        stack.addView(text(title,15,ink),full(WRAP_CONTENT));
+        stack.addView(text(title, 15, ink), full(WRAP_CONTENT));
         if (hint != null) {
-            TextView t = text(hint,12,muted);
-            pad(t,0,4,5,0);
-            stack.addView(t,full(WRAP_CONTENT));
+            TextView t = text(hint, 12, muted);
+            pad(t, 0, 4, 5, 0);
+            stack.addView(t, full(WRAP_CONTENT));
         }
         return stack;
     }
 
-    TextView toggle(LinearLayout box,String title,String hint,boolean enabled,Consumer<Boolean> change) {
+    /** 支持就地更新开关状态与提示文案的句柄。 */
+    static final class ToggleHandle {
+        final Switch control;
+        final TextView hint;
+        private boolean suppress;
+
+        ToggleHandle(Switch control, TextView hint) {
+            this.control = control;
+            this.hint = hint;
+        }
+
+        void setChecked(boolean checked) {
+            if (control.isChecked() == checked) return;
+            suppress = true;
+            control.setChecked(checked);
+            suppress = false;
+        }
+    }
+
+    ToggleHandle toggle(LinearLayout box, String title, String hint, boolean enabled, Consumer<Boolean> change) {
         LinearLayout section = row();
         section.setMinimumHeight(dp(dense ? 64 : 76));
-        pad(section,0,8,0,8);
-        LinearLayout copy = caption(title,hint);
-        section.addView(copy,flex(WRAP_CONTENT));
+        pad(section, 0, 8, 0, 8);
+        LinearLayout copy = caption(title, hint);
+        section.addView(copy, flex(WRAP_CONTENT));
         Switch control = new Switch(host);
         control.setShowText(false);
         control.setContentDescription(title);
         control.setMinHeight(dp(48));
         control.setSwitchMinWidth(dp(46));
-        GradientDrawable rail = shape(track,16);
-        rail.setSize(dp(46),dp(28));
+        GradientDrawable rail = shape(track, 16);
+        rail.setSize(dp(46), dp(28));
         control.setTrackDrawable(rail);
-        control.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked},{}},
-                new int[]{sea,track}));
-        GradientDrawable knob = shape(Color.WHITE,13);
-        knob.setSize(dp(22),dp(22));
-        knob.setStroke(Math.max(1,dp(.45f)),0x16000000);
-        // Keep the margin inside the measured thumb, including at both endpoints.
-        control.setThumbDrawable(new android.graphics.drawable.InsetDrawable(knob,dp(3)) {
-            @Override public boolean getPadding(android.graphics.Rect out) {
+        control.setTrackTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{sea, track}));
+        GradientDrawable knob = shape(Color.WHITE, 13);
+        knob.setSize(dp(22), dp(22));
+        knob.setStroke(Math.max(1, dp(.45f)), 0x16000000);
+        control.setThumbDrawable(new InsetDrawable(knob, dp(3)) {
+            @Override
+            public boolean getPadding(Rect out) {
                 out.setEmpty();
                 return false;
             }
-            @Override public android.graphics.Insets getOpticalInsets() {
-                return android.graphics.Insets.NONE;
+
+            @Override
+            public Insets getOpticalInsets() {
+                return Insets.NONE;
             }
         });
         control.setThumbTintList(null);
         control.setSplitTrack(false);
         control.setBackground(null);
         control.setChecked(enabled);
-        control.setOnCheckedChangeListener((b,on) -> change.accept(on));
-        section.addView(control,size(WRAP_CONTENT,48));
+        ToggleHandle handle = new ToggleHandle(control, (TextView) copy.getChildAt(1));
+        control.setOnCheckedChangeListener((b, on) -> {
+            if (!handle.suppress) change.accept(on);
+        });
+        section.addView(control, size(WRAP_CONTENT, 48));
         section.setOnClickListener(v -> control.toggle());
-        box.addView(section,full(WRAP_CONTENT));
-        return (TextView)copy.getChildAt(1);
+        box.addView(section, full(WRAP_CONTENT));
+        return handle;
     }
 
-    /** Compact labelled choices. Extra-large type wraps into two rows. */
-    void choices(LinearLayout box,String label,String[] labels,int selected,IntConsumer choose) {
-        TextView title = text(label,14,muted);
-        pad(title,0,13,0,8);
-        box.addView(title,full(WRAP_CONTENT));
+    /** 支持就地更新选中项的分段选择器句柄，点击时不销毁重建 View。 */
+    final class SegmentHandle {
+        final LinearLayout view;
+        private final List<TextView> items;
+        private int selected;
+
+        SegmentHandle(LinearLayout view, List<TextView> items, int selected) {
+            this.view = view;
+            this.items = items;
+            this.selected = selected;
+            render();
+        }
+
+        void setSelected(int index) {
+            if (selected == index) return;
+            selected = index;
+            render();
+        }
+
+        private void render() {
+            for (int i = 0; i < items.size(); i++) {
+                TextView item = items.get(i);
+                boolean active = i == selected;
+                item.setSelected(active);
+                item.setTextColor(active ? sea : muted);
+                item.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.create(Typeface.DEFAULT, 500, false));
+                if (active) {
+                    item.setBackground(shape(raised, 13));
+                    item.setElevation(dp(1));
+                } else {
+                    item.setBackground(null);
+                    item.setElevation(0);
+                }
+            }
+        }
+    }
+
+    SegmentHandle choices(LinearLayout box, String label, String[] labels, int selected, IntConsumer choose) {
+        TextView title = text(label, 14, muted);
+        pad(title, 0, 13, 0, 8);
+        box.addView(title, full(WRAP_CONTENT));
+        SegmentHandle handle = segments(labels, selected, choose);
         LinearLayout.LayoutParams lp = full(WRAP_CONTENT);
         lp.bottomMargin = dp(13);
-        box.addView(segments(labels,selected,choose),lp);
+        box.addView(handle.view, lp);
+        return handle;
     }
 
-    LinearLayout segments(String[] labels,int selected,IntConsumer choose) {
+    SegmentHandle segments(String[] labels, int selected, IntConsumer choose) {
         LinearLayout group = column();
-        group.setBackground(shape(soft,16));
-        pad(group,3,3,3,3);
+        group.setBackground(shape(soft, 16));
+        pad(group, 3, 3, 3, 3);
         int columns = host.getResources().getConfiguration().fontScale > 1.15f
                 || host.getResources().getConfiguration().screenWidthDp < 345
                 ? 3 : labels.length;
+        List<TextView> items = new ArrayList<>(labels.length);
         LinearLayout row = null;
-        for (int i=0;i<labels.length;i++) {
-            if (i%columns == 0) {
+        for (int i = 0; i < labels.length; i++) {
+            if (i % columns == 0) {
                 row = row();
-                group.addView(row,full(largeType ? 48 : 40));
+                group.addView(row, full(largeType ? 48 : 40));
             }
             int index = i;
-            TextView item = action(labels[i],13,selected == i ? sea : muted,() -> choose.accept(index));
-            item.setSelected(i == selected);
-            if (i == selected) {
-                item.setBackground(shape(raised,13));
-                item.setElevation(dp(1));
-                item.setTypeface(Typeface.DEFAULT_BOLD);
-            }
-            row.addView(item,flex(MATCH_PARENT));
+            TextView item = action(labels[i], 13, muted, () -> choose.accept(index));
+            items.add(item);
+            row.addView(item, flex(MATCH_PARENT));
         }
-        return group;
+        return new SegmentHandle(group, items, selected);
     }
 
-    /** Keep the native accessibility and keyboard controls of SeekBar. */
-    void slider(LinearLayout box,String label,int min,int max,int value,String unit,boolean enabled,
-                IntConsumer update,Runnable commit) {
+    /** 支持就地更新进度与启用态的滑块句柄。 */
+    static final class SliderHandle {
+        final SeekBar bar;
+        final TextView number;
+        private final String unit;
+
+        SliderHandle(SeekBar bar, TextView number, String unit) {
+            this.bar = bar;
+            this.number = number;
+            this.unit = unit;
+        }
+
+        void bind(int value, boolean enabled) {
+            if (bar.getProgress() != value) bar.setProgress(value);
+            bar.setEnabled(enabled);
+            bar.setAlpha(enabled ? 1f : .4f);
+            number.setText(enabled ? value + unit : "关闭");
+        }
+    }
+
+    SliderHandle slider(LinearLayout box, String label, int min, int max, int value, String unit,
+                        boolean enabled, IntConsumer update, Runnable commit) {
         LinearLayout row = row();
         row.setMinimumHeight(dp(dense ? 54 : 63));
-        TextView name = text(label,15,ink);
-        row.addView(name,size(WRAP_CONTENT,WRAP_CONTENT));
+        TextView name = text(label, 15, ink);
+        row.addView(name, size(WRAP_CONTENT, WRAP_CONTENT));
         SeekBar bar = new SeekBar(host);
         bar.setMin(min);
         bar.setMax(max);
         bar.setContentDescription(label);
         bar.setSplitTrack(false);
-        boolean hue = max==359;
-        GradientDrawable base = shape(track,6);
+        boolean hue = max == 359;
+        GradientDrawable base = shape(track, 6);
         if (hue) {
             int[] spectrum = new int[13];
-            for (int i=0;i<spectrum.length;i++)
-                spectrum[i] = Color.HSVToColor(new float[]{i*30f%360f,0.48f,0.98f});
-            base = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,spectrum);
+            for (int i = 0; i < spectrum.length; i++) {
+                spectrum[i] = Color.HSVToColor(new float[]{i * 30f % 360f, 0.48f, 0.98f});
+            }
+            base = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, spectrum);
             base.setCornerRadius(dp(6));
         }
-        ClipDrawable progress = new ClipDrawable(shape(sea,6),Gravity.LEFT,ClipDrawable.HORIZONTAL);
-        LayerDrawable rail = new LayerDrawable(hue ? new Drawable[]{base} : new Drawable[]{base,progress});
-        rail.setId(0,android.R.id.background);
-        if (!hue) rail.setId(1,android.R.id.progress);
-        for (int i=0;i<rail.getNumberOfLayers();i++) {
-            rail.setLayerHeight(i,dp(hue ? 9 : 6));
-            rail.setLayerGravity(i,Gravity.FILL_HORIZONTAL|Gravity.CENTER_VERTICAL);
+        ClipDrawable progress = new ClipDrawable(shape(sea, 6), Gravity.LEFT, ClipDrawable.HORIZONTAL);
+        LayerDrawable rail = new LayerDrawable(hue ? new Drawable[]{base} : new Drawable[]{base, progress});
+        rail.setId(0, android.R.id.background);
+        if (!hue) rail.setId(1, android.R.id.progress);
+        for (int i = 0; i < rail.getNumberOfLayers(); i++) {
+            rail.setLayerHeight(i, dp(hue ? 9 : 6));
+            rail.setLayerGravity(i, Gravity.FILL_HORIZONTAL | Gravity.CENTER_VERTICAL);
         }
         bar.setProgressTintList(null);
         bar.setProgressBackgroundTintList(null);
         bar.setProgressDrawable(rail);
         bar.setBackground(null);
-        GradientDrawable thumb = shape(Color.WHITE,13);
-        thumb.setStroke(Math.max(1,dp(.8f)),0xffcdd8de);
-        thumb.setSize(dp(21),dp(21));
+        GradientDrawable thumb = shape(Color.WHITE, 13);
+        thumb.setStroke(Math.max(1, dp(.8f)), 0xffcdd8de);
+        thumb.setSize(dp(21), dp(21));
         bar.setThumbTintList(null);
         bar.setThumb(thumb);
         bar.setThumbOffset(dp(10.5f));
-        pad(bar,16,0,16,0);
+        pad(bar, 16, 0, 16, 0);
         bar.setProgress(value);
         bar.setEnabled(enabled);
         bar.setAlpha(enabled ? 1 : .4f);
-        row.addView(largeType ? new View(host) : bar,flex(48));
-        TextView number = text(enabled ? value+unit : "关闭",14,muted);
-        number.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        row.addView(largeType ? new View(host) : bar, flex(48));
+        TextView number = text(enabled ? value + unit : "关闭", 14, muted);
+        number.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         number.setFontFeatureSettings("tnum");
         number.setMinWidth(dp(38));
-        row.addView(number,size(WRAP_CONTENT,WRAP_CONTENT));
+        row.addView(number, size(WRAP_CONTENT, WRAP_CONTENT));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             private boolean tracking;
-            @Override public void onProgressChanged(SeekBar v,int progress,boolean fromUser) {
+
+            @Override
+            public void onProgressChanged(SeekBar v, int progress, boolean fromUser) {
                 if (!fromUser) return;
-                number.setText(progress+unit);
+                number.setText(progress + unit);
                 update.accept(progress);
-                if (!tracking) commit.run(); // keyboard and accessibility actions
+                if (!tracking) commit.run();
             }
-            @Override public void onStartTrackingTouch(SeekBar v) { tracking = true; }
-            @Override public void onStopTrackingTouch(SeekBar v) { tracking = false; commit.run(); }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar v) {
+                tracking = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar v) {
+                tracking = false;
+                commit.run();
+            }
         });
-        box.addView(row,full(WRAP_CONTENT));
-        if (largeType) box.addView(bar,full(48));
+        box.addView(row, full(WRAP_CONTENT));
+        if (largeType) box.addView(bar, full(48));
+        return new SliderHandle(bar, number, unit);
     }
 
+    /** 底部抽屉弹窗，顶部手柄与标题栏支持真实下拉关闭手势。 */
     final class Picker extends Dialog {
         final LinearLayout body = column();
+        private final ScrollView area;
 
         Picker(String title) {
-            super(host,light ? android.R.style.Theme_Material_Light_Dialog : android.R.style.Theme_Material_Dialog);
+            super(host, light ? android.R.style.Theme_Material_Light_Dialog : android.R.style.Theme_Material_Dialog);
             requestWindowFeature(Window.FEATURE_NO_TITLE);
             setTitle(title);
             setCanceledOnTouchOutside(true);
@@ -324,46 +444,86 @@ final class StudioUi {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setDimAmount(.34f);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-            ScrollView area = new ScrollView(host);
+
+            area = new ScrollView(host);
             area.setVerticalScrollBarEnabled(false);
             area.setBackground(sheet());
             area.setForceDarkAllowed(false);
             area.setClipToOutline(true);
             area.addView(body);
-            pad(body,22,10,22,24);
+            pad(body, 22, 10, 22, 24);
+
+            LinearLayout headerDrag = column();
             View handle = new View(host);
-            handle.setBackground(shape(track,3));
-            LinearLayout.LayoutParams grip = size(38,4);
+            handle.setBackground(shape(track, 3));
+            LinearLayout.LayoutParams grip = size(38, 4);
             grip.gravity = Gravity.CENTER_HORIZONTAL;
             grip.bottomMargin = dp(5);
-            body.addView(handle,grip);
+            headerDrag.addView(handle, grip);
             LinearLayout bar = row();
-            bar.addView(bold(title,19,ink),flex(WRAP_CONTENT));
-            bar.addView(iconButton(StudioIcon.Kind.CLOSE,"关闭",18,this::dismiss),size(44,44));
+            bar.addView(bold(title, 19, ink), flex(WRAP_CONTENT));
+            bar.addView(iconButton(StudioIcon.Kind.CLOSE, "关闭", 18, this::dismiss), size(44, 44));
             bar.setMinimumHeight(dp(52));
-            body.addView(bar,full(WRAP_CONTENT));
+            headerDrag.addView(bar, full(WRAP_CONTENT));
+            installPullToDismiss(headerDrag);
+            body.addView(headerDrag, full(WRAP_CONTENT));
             setContentView(area);
         }
 
+        private void installPullToDismiss(View dragZone) {
+            float dismissDistance = dp(56);
+            dragZone.setOnTouchListener(new View.OnTouchListener() {
+                float startY;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent e) {
+                    switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN -> {
+                            startY = e.getRawY();
+                            return true;
+                        }
+                        case MotionEvent.ACTION_MOVE -> {
+                            float dy = Math.max(0f, e.getRawY() - startY);
+                            area.setTranslationY(dy);
+                            return true;
+                        }
+                        case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            float dy = e.getRawY() - startY;
+                            if (e.getActionMasked() == MotionEvent.ACTION_UP && dy > dismissDistance) {
+                                dismiss();
+                            } else {
+                                area.animate().translationY(0f).setDuration(140).start();
+                            }
+                            return true;
+                        }
+                        default -> {
+                            return false;
+                        }
+                    }
+                }
+            });
+        }
+
         void note(String message) {
-            TextView note = text(message,14,muted);
-            note.setLineSpacing(dp(5),1);
-            pad(note,0,6,0,14);
-            body.addView(note,full(WRAP_CONTENT));
+            TextView note = text(message, 14, muted);
+            note.setLineSpacing(dp(5), 1);
+            pad(note, 0, 6, 0, 14);
+            body.addView(note, full(WRAP_CONTENT));
         }
 
         void primary(String label, Runnable onClick) {
-            TextView v = action(label,15,paper,onClick);
-            v.setBackground(shape(sea,16));
+            TextView v = action(label, 15, paper, onClick);
+            v.setBackground(shape(sea, 16));
             LinearLayout.LayoutParams p = full(48);
             p.topMargin = dp(14);
-            body.addView(v,p);
+            body.addView(v, p);
         }
 
-        @Override protected void onStart() {
+        @Override
+        protected void onStart() {
             super.onStart();
             int available = host.getWindow().getDecorView().getWidth();
-            getWindow().setLayout(Math.min(available,dp(520)),WRAP_CONTENT);
+            getWindow().setLayout(Math.min(available, dp(520)), WRAP_CONTENT);
         }
     }
 }

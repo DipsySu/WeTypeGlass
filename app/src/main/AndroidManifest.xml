@@ -4,6 +4,10 @@
     android:versionCode="15"
     android:versionName="2.5.1">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
+    <permission
+        android:name="io.github.dipsysu.wetypeglass.permission.THEME_SYNC"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.dipsysu.wetypeglass.permission.THEME_SYNC" />
     <queries>
         <package android:name="com.tencent.wetype" />
     </queries>
@@ -14,7 +18,8 @@
         android:label="@string/app_name"
         android:supportsRtl="true">
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposedminversion" android:value="82" />
+        <meta-data android:name="xposedminversion" android:value="93" />
+        <meta-data android:name="xposedsharedprefs" android:value="true" />
         <meta-data android:name="xposeddescription" android:value="@string/xposed_description" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
         <activity android:name="io.github.wetypeglass.SettingsActivity" android:exported="true"

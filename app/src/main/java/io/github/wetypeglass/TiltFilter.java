@@ -1,6 +1,6 @@
 package io.github.wetypeglass;
 
-/** Relative to the grip when the keyboard opens. No sample history or wall clock. */
+/** 相对握持姿态的加速度计低通滤波与打字防抖器。 */
 final class TiltFilter {
     private static final float DEAD_ZONE = 0.005f;
     private static final long HOLD_NS = 200_000_000L;

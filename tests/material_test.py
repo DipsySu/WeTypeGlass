@@ -3,6 +3,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from itertools import combinations, product
 from pathlib import Path
 import colorsys
+import json
 import os
 import re
 
@@ -11,19 +12,24 @@ import skia
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SHADER_DIR = ROOT / "app/src/main/assets/shaders"
 SHADER = ROOT / "app/src/main/java/io/github/wetypeglass/GlassMaterial.java"
 
 
-def shader_source(path):
-    # Both materials splice the shared colour field between two text blocks.
-    palette = path.with_name("GradientPalette.java").read_text(encoding="utf-8")
-    blocks = path.read_text(encoding="utf-8").split('"""')
-    assert len(blocks) == 5 and "GradientPalette.FIELD" in blocks[2], path.name
-    return blocks[1] + palette.split('"""')[1] + blocks[3]
+def shader_source(name):
+    field = (SHADER_DIR / "palette_field.agsl").read_text(encoding="utf-8")
+    source = (SHADER_DIR / name).read_text(encoding="utf-8")
+    marker = "// @include palette_field.agsl"
+    assert marker in source, name
+    return source.replace(marker, field)
 
 
-SOURCE = shader_source(SHADER)
+SOURCE = shader_source("glass_sheet.agsl")
 EFFECT = skia.RuntimeEffect.MakeForShader(SOURCE)
+PLATE_SOURCE = shader_source("plate_backdrop.agsl")
+PLATE_EFFECT = skia.RuntimeEffect.MakeForShader(PLATE_SOURCE)
+assert EFFECT is not None, "glass_sheet.agsl failed to compile"
+assert PLATE_EFFECT is not None, "plate_backdrop.agsl failed to compile"
 RGBA = dict(
     colorType=skia.ColorType.kRGBA_8888_ColorType,
     alphaType=skia.AlphaType.kUnpremul_AlphaType,
@@ -152,7 +158,7 @@ def check_custom_stops():
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
            gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0, finish=0, warmth=0.,
-           afterglow=(0., 0., 0.)):
+           afterglow=(0., 0., 0.), panel_hint=0.0, backspace_icon=0.0, backspace_pose=(0., 0., 0., 0.)):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -162,10 +168,14 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("origin", float(inset))
     builder.setUniform("frost", float(blur))
     builder.setUniform("daylight", float(daylight))
+    builder.setUniform("backspaceIcon", float(backspace_icon))
+    builder.setUniform("backspacePose", list(backspace_pose))
     builder.setUniform("transmission", transparency / 44)
     builder.setUniform("keyRadius", roundness * 3.5)
     builder.setUniform("press", list(press))
     builder.setUniform("afterglow", list(afterglow))
+    builder.setUniform("panelHint", float(panel_hint))
+    builder.setUniform("toolOffset", -1.0)
     builder.setUniform("shine", shine / 50)
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
     builder.setUniform("gradient", float(gradient))
@@ -473,6 +483,8 @@ def check_portrait_cap():
     pixels = portrait_fixture()
     gap = pixels[0, 0]
     out = render(pixels, True, 0, density=3.5, clip=(136, 371))
+    assert np.array_equal(out, render(pixels, True, 0, density=3.5, clip=(136, 371), panel_hint=1.0)), \
+        "panelHint=1 drifted on valid QWERTY layout"
     plate = out[369, 60]
     clean = pixels.copy()
     clean[354:357, 19:120] = gap
@@ -500,11 +512,13 @@ def check_portrait_cap():
         "corner changed between toolbar and composition"
 
     # Keep the first key's paint and gutters, but invalidate a different
-    # row. The blank area below the paint must remain blank at this size.
+    # row. The blank area below the paint must remain blank at this size,
+    # even when panelHint suggests a portrait layout.
     pixels[580:617, 620:652] = gap
     pixels[236:357, 15:123] = gap
-    other = render(pixels, True, 0, density=3.5, clip=(136, 304))
-    assert np.allclose(other[260:300, 15:123], other[280, 130], atol=2), "phantom cap"
+    for hint in (0.0, 1.0, 2.0, 3.0):
+        other = render(pixels, True, 0, density=3.5, clip=(136, 304), panel_hint=hint)
+        assert np.allclose(other[260:300, 15:123], other[280, 130], atol=2), f"phantom cap (panelHint={hint})"
 
     # Other phones add a different strip below the rows. The caps stay put.
     pixels = portrait_fixture()
@@ -863,24 +877,66 @@ def contrast(first, second):
     return (high + 0.05) / (low + 0.05)
 
 
+def parse_gallery_theme(path):
+    raw = path.read_text(encoding="utf-8")
+    if raw.startswith("WeTypeGlass/1\n"):
+        row = [int(v) for v in raw.splitlines()[2].split(",")]
+        result = {}
+        for day, key, offset, optics_offset in ((True, "light", 1, 23), (False, "dark", 10, 29)):
+            result[key] = dict(
+                daylight=day,
+                transparency=row[offset],
+                roundness=row[offset + 2],
+                shine=row[offset + 3],
+                accent=row[offset + 4] & 0xFFFFFFFF,
+                gradient=row[offset + 5],
+                strength=row[offset + 6],
+                hues=(row[offset + 7], row[offset + 8]),
+                pattern=row[optics_offset + 3],
+                finish=row[optics_offset + 4],
+            )
+        return result
+    payload = json.loads(raw)
+    theme = payload["theme"]
+    result = {}
+    for day, key in ((True, "light"), (False, "dark")):
+        s = theme[key]
+        opt = s["optics"]
+        result[key] = dict(
+            daylight=day,
+            transparency=s["transparency"],
+            roundness=s["roundness"],
+            shine=s["shine"],
+            accent=s["accent"] & 0xFFFFFFFF,
+            gradient=s["gradient"],
+            strength=s["strength"],
+            hues=(s["hue1"], s["hue2"]),
+            pattern=opt["shape"],
+            finish=opt["finish"],
+        )
+    return result
+
+
 def check_curated_contrast():
-    # Render the exact files offered by the gallery. Compare each first
+    # Render the exact v1 and v2 files offered by the gallery. Compare each first
     # suggestion and letter with its face over pure black and pure white.
-    themes = sorted((ROOT/"gallery/themes").glob("*.wtg"))
-    assert len(themes)==6
-    for path in themes:
-        row = list(map(int, path.read_text(encoding="utf-8").splitlines()[2].split(',')))
-        for day,offset,optics in ((True,1,23),(False,10,29)):
-            tr,_,radius,shine,accent,gradient,strength,h1,h2 = row[offset:offset+9]
-            opts = dict(daylight=day,transparency=tr,roundness=radius,shine=shine,
-                        accent=accent,gradient=gradient,strength=strength,hues=(h1,h2),
-                        pattern=row[optics+3],finish=row[optics+4])
+    v1_themes = sorted((ROOT / "gallery/themes").glob("*.wtg"))
+    v2_themes = sorted((ROOT / "gallery/themes/v2").glob("*.wtg"))
+    assert len(v1_themes) == 6 and len(v2_themes) == 6
+    for v1_path, v2_path in zip(v1_themes, v2_themes):
+        assert v1_path.name == v2_path.name
+        parsed_v1 = parse_gallery_theme(v1_path)
+        parsed_v2 = parse_gallery_theme(v2_path)
+        assert parsed_v1 == parsed_v2, f"v1/v2 mismatch for {v1_path.stem}"
+        for day, key in ((True, "light"), (False, "dark")):
+            opts = parsed_v2[key]
             cap = portrait_fixture()
-            cap[71:184,16:230,:3] = 251
-            cap[97:151,63:71,:3] = [38,168,107]
-            r = render(cap,True,0,3.5,(10,69,232,290),**opts).astype(float)
-            ratios = [contrast(over(r[y,x],bg),over(r[y,x-14],bg)) for y,x in ((123,67),(280,68)) for bg in (0,255)]
-            assert min(ratios) >= 4.5, (path.stem,day,"curated contrast",ratios)
+            cap[71:184, 16:230, :3] = 251
+            cap[97:151, 63:71, :3] = [38, 168, 107]
+            r = render(cap, True, 0, 3.5, (10, 69, 232, 290), **opts).astype(float)
+            ratios = [contrast(over(r[y, x], bg), over(r[y, x - 14], bg))
+                      for y, x in ((123, 67), (280, 68)) for bg in (0, 255)]
+            assert min(ratios) >= 4.5, (v2_path.stem, day, "curated contrast", ratios)
 
 
 def check_modifier_tint():
@@ -1107,7 +1163,7 @@ def check_press():
 
 
 def bubble_effect():
-    return skia.RuntimeEffect.MakeForShader(shader_source(SHADER.with_name("KeyBubbleMaterial.java")))
+    return skia.RuntimeEffect.MakeForShader(shader_source("key_bubble.agsl"))
 
 
 def render_bubble(original, *, daylight, transmission=1.0, shine=1.0,
@@ -1473,6 +1529,64 @@ def check_bubble_tilt():
             f"{label}: zero-strength popup added pigment"
 
 
+def render_plate(original, blur, inset=0, density=3.5, daylight=False, *,
+                 transparency=44, shine=50, gradient=0, strength=75, hues=DEFAULT_HUES,
+                 tilt=(0., 0.), pattern=0, finish=0, warmth=0.):
+    height, width = original.shape[:2]
+    image = skia.Image.fromarray(original, **RGBA)
+    builder = skia.RuntimeShaderBuilder(PLATE_EFFECT)
+    builder.setChild("content", image.makeShader())
+    builder.setUniform("size", [float(width), float(height - inset)])
+    builder.setUniform("corner", corner_radius(width, height - inset, density))
+    builder.setUniform("origin", float(inset))
+    builder.setUniform("frost", float(blur))
+    builder.setUniform("daylight", float(daylight))
+    builder.setUniform("transmission", transparency / 44)
+    builder.setUniform("shine", shine / 50)
+    builder.setUniform("gradient", float(gradient))
+    builder.setUniform("strength", strength / 100)
+    builder.setUniform("pattern", float(pattern))
+    builder.setUniform("finish", float(finish))
+    builder.setUniform("warmth", float(warmth))
+    builder.setUniform("tilt", list(tilt))
+    direction = np.array(tilt) / [.22, .18]
+    builder.setUniform("incident", list(direction / max(1., np.linalg.norm(direction))))
+    for index, colour in enumerate(gradient_stops(gradient, hues)):
+        builder.setUniform("tint" + str(index),
+                           [((colour >> bit) & 255) / 255 for bit in (16, 8, 0)])
+    surface = skia.Surface(width, height)
+    canvas = surface.getCanvas()
+    canvas.clear(skia.ColorTRANSPARENT)
+    canvas.drawPaint(skia.Paint(Shader=builder.makeShader()))
+    return surface.makeImageSnapshot().toarray(**RGBA)
+
+
+def check_plate_backdrop():
+    # Verify plate_backdrop.agsl compiles, clips rounded corners, respects blur/solid alpha,
+    # and adapts brightness to the host background tone so foreground emoji/text stay readable.
+    light_bg = np.full((240, 320, 4), [224, 225, 230, 255], np.uint8)
+    dark_bg = np.full((240, 320, 4), [32, 32, 32, 255], np.uint8)
+    for host_name, pixels, expect_light in (("light host", light_bg, True), ("dark host", dark_bg, False)):
+        solid = render_plate(pixels, blur=False, gradient=0)
+        assert solid[0, 0, 3] == 0, f"{host_name}: top corner not rounded"
+        assert solid[120, 160, 3] == 255, f"{host_name}: solid fallback not opaque"
+
+        frosted = render_plate(pixels, blur=True, gradient=0)
+        assert 120 <= frosted[120, 160, 3] <= 210, f"{host_name}: unexpected frosted alpha {frosted[120, 160, 3]}"
+
+        for gradient in (0, 4, 7):
+            tinted = render_plate(pixels, blur=True, gradient=gradient, strength=100)
+            centre = tinted[120, 160]
+            lum = float(luma(centre))
+            if expect_light:
+                assert lum > 140, f"{host_name} gradient={gradient} too dark for dark text: {centre}"
+            else:
+                assert lum < 120, f"{host_name} gradient={gradient} too bright for light text: {centre}"
+            if gradient > 0:
+                chroma = int(centre[:3].max()) - int(centre[:3].min())
+                assert chroma >= 6, f"{host_name} gradient={gradient} lost colour tint: {centre}"
+
+
 def check_blur_modes():
     for blur in (False, True):
         check_light(blur)
@@ -1493,7 +1607,7 @@ if __name__ == "__main__":
         check_custom_stops, check_gradients, check_custom_gradient, check_light_gradients,
         check_gravity_tilt, check_curated_contrast, check_modifier_legends_at_high_transparency,
         check_bubble_tilt, check_glass_depth, check_side_light, check_day_phases,
-        check_dark_coatings, check_finishes,
+        check_dark_coatings, check_finishes, check_plate_backdrop,
     )
     with ProcessPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         pending = {pool.submit(check): check.__name__ for check in checks}

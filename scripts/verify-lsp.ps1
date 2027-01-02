@@ -72,9 +72,10 @@ $badging = & "$bin/aapt2.exe" dump badging $apk
 if ($LASTEXITCODE -or !$badging[0].StartsWith("package: name='$($plan.packageName)' versionCode='$($plan.versionCode)' versionName='$($plan.versionName)'") -or
         $badging -cnotcontains "application-label:'微信键盘·雾光'") { throw 'APK identity or version mismatch.' }
 $tree = (& "$bin/aapt2.exe" dump xmltree --file AndroidManifest.xml $apk) -join [Environment]::NewLine
-if ($LASTEXITCODE -or $tree -match 'E: uses-permission|android.intent.category.LAUNCHER' -or
+if ($LASTEXITCODE -or $tree -match 'android.intent.category.LAUNCHER' -or
         $tree -notmatch 'android:exported\([^)]+\)=false' -or
         $tree -notmatch '(?s)"xposedmodule".*?android:value\([^)]+\)=true') { throw 'Unexpected module manifest.' }
+Assert-LspPermissions $tree $plan.packageName
 foreach ($item in @('xposedscope','de.robv.android.xposed.category.MODULE_SETTINGS','io.github.wetypeglass.SettingsActivity',
         'io.github.wetypeglass.StyleProvider',"$($plan.packageName).style",'/theme')) {
     if (!$tree.Contains('"' + $item + '"')) { throw "Missing manifest entry: $item" }

@@ -6,14 +6,7 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 
-/**
- * Use a small compositor blur region, not FLAG_BLUR_BEHIND. On ColorOS the
- * keyboard window itself extends to the status bar. Using a blur on that
- * entire window would also blur the app above the keys.
- *
- * The Android internal drawable is optional. Unsupported ROMs use the solid
- * shader. Never request special permissions or change system blur settings.
- */
+/** 键盘区域的系统跨窗口模糊背景层，不支持的 ROM 自动回退为纯色着色。 */
 final class Backdrop extends Drawable {
     private final View host;
     private final Drawable region;

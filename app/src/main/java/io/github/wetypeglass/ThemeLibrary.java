@@ -3,23 +3,27 @@ package io.github.wetypeglass;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
-/** Private, named theme snapshots. They never leave the module process. */
+/**
+ * 本机主题收藏库，按具名 JSON 序列化存储：
+ * - 首次升级时自动从 2.5.x 的 theme-library-v1 迁移收藏名、参数与顺序；
+ * - 遇到无法识别或更高版本的收藏条目时保留原文，不因编辑其他条目而覆盖或丢失。
+ */
 final class ThemeLibrary {
     static final int MAX_NAME = 24;
-    private static final String FILE = "theme-library-v1";
+    private static final String FILE = "theme-library-v2";
+    private static final String LEGACY_FILE = "theme-library-v1";
     private static final String KEY = "entries";
     private static final String NAME = "name";
-    private static final String SETTINGS = "settings";
+    private static final String THEME = "theme";
+    private static final String LEGACY_SETTINGS = "settings";
 
     static final class Entry {
         final String name;
@@ -31,106 +35,245 @@ final class ThemeLibrary {
         }
     }
 
+    /** 持久化记录：可识别条目保存 Entry，无法识别或更高版本条目原样保留 rawJson。 */
+    static final class Stored {
+        final Entry entry;
+        final String rawJson;
+
+        Stored(Entry entry, String rawJson) {
+            this.entry = entry;
+            this.rawJson = rawJson;
+        }
+    }
+
     private final SharedPreferences preferences;
 
     ThemeLibrary(Context context) {
-        preferences = context.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        Context app = context.getApplicationContext();
+        preferences = app.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        ensureMigrated(app);
+    }
+
+    private void ensureMigrated(Context app) {
+        if (preferences.contains(KEY)) return;
+        try {
+            File privateDir = new File(app.getDataDir(), "shared_prefs");
+            // 1. 若先在未激活状态下写入了私有目录的 v2 收藏，启用 LSPosed 后自动迁入。
+            Map<String, Object> prevV2 = LegacyPrefsXml.read(new File(privateDir, FILE + ".xml"));
+            if (prevV2 != null && prevV2.get(KEY) instanceof String rawV2 && isStoredArray(rawV2)) {
+                // [] 表示用户已清空收藏。原样复制也能保留尚不认识的条目。
+                preferences.edit().putString(KEY, rawV2).commit();
+                return;
+            }
+            // 2. 尝试从当前偏好目录读取 2.5.x 的 theme-library-v1。
+            SharedPreferences legacy = app.getSharedPreferences(LEGACY_FILE, Context.MODE_PRIVATE);
+            String raw = legacy.getString(KEY, null);
+            // 3. 启用 xposedsharedprefs 后，直接读取旧版留存在 getDataDir()/shared_prefs/theme-library-v1.xml 的收藏。
+            if (raw == null || raw.isBlank()) {
+                Map<String, Object> legacyXml = LegacyPrefsXml.read(new File(privateDir, LEGACY_FILE + ".xml"));
+                if (legacyXml != null && legacyXml.get(KEY) instanceof String xmlRaw) {
+                    raw = xmlRaw;
+                }
+            }
+            if (raw == null || raw.isBlank()) return;
+            List<Stored> migrated = parseLegacy(raw);
+            if (!migrated.isEmpty()) {
+                preferences.edit().putString(KEY, encodeStored(migrated)).commit();
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    static boolean isStoredArray(String json) {
+        try {
+            ThemeCodec.splitJsonArrayElements(json);
+            return true;
+        } catch (ThemeFormatException ignored) {
+            return false;
+        }
     }
 
     List<Entry> entries() {
-        return Collections.unmodifiableList(read());
+        List<Stored> stored = readStored();
+        List<Entry> visible = new ArrayList<>(stored.size());
+        for (Stored item : stored) {
+            if (item.entry != null) visible.add(item.entry);
+        }
+        return Collections.unmodifiableList(visible);
     }
 
-    /** Adds or replaces a name, and keeps the freshly saved snapshot first. */
     boolean put(String name, ThemeSettings settings) {
         String clean = cleanName(name);
         if (clean == null || settings == null) return false;
-        List<Entry> next = read();
+        List<Stored> next = readStored();
         removeNamed(next, clean);
-        next.add(0, new Entry(clean, settings));
-        preferences.edit().putString(KEY, encode(next)).apply();
+        next.add(0, new Stored(new Entry(clean, settings), null));
+        preferences.edit().putString(KEY, encodeStored(next)).apply();
         return true;
     }
 
-    /** Keep the original snapshot and position. A rename must never replace another entry. */
     boolean rename(String original, String name) {
         String clean = cleanName(name);
         if (clean == null) return false;
-        List<Entry> next = read();
+        List<Stored> next = readStored();
         int position = -1;
-        for (int i=0;i<next.size();i++) {
-            Entry entry = next.get(i);
+        for (int i = 0; i < next.size(); i++) {
+            Entry entry = next.get(i).entry;
+            if (entry == null) continue;
             if (entry.name.equals(original)) position = i;
             else if (entry.name.equals(clean)) return false;
         }
         if (position < 0) return false;
-        next.set(position,new Entry(clean,next.get(position).settings));
-        preferences.edit().putString(KEY, encode(next)).apply();
+        next.set(position, new Stored(new Entry(clean, next.get(position).entry.settings), null));
+        preferences.edit().putString(KEY, encodeStored(next)).apply();
         return true;
     }
 
     boolean move(String name, int direction) {
         if (direction != -1 && direction != 1) return false;
-        List<Entry> next = read();
-        for (int i=0;i<next.size();i++) {
-            if (!next.get(i).name.equals(name)) continue;
-            int target = i+direction;
-            if (target < 0 || target >= next.size()) return false;
-            Collections.swap(next,i,target);
-            preferences.edit().putString(KEY, encode(next)).apply();
-            return true;
+        List<Stored> next = readStored();
+        int current = -1;
+        for (int i = 0; i < next.size(); i++) {
+            Entry entry = next.get(i).entry;
+            if (entry != null && entry.name.equals(name)) {
+                current = i;
+                break;
+            }
         }
-        return false;
+        if (current < 0) return false;
+        int target = current + direction;
+        while (target >= 0 && target < next.size() && next.get(target).entry == null) {
+            target += direction;
+        }
+        if (target < 0 || target >= next.size()) return false;
+        Collections.swap(next, current, target);
+        preferences.edit().putString(KEY, encodeStored(next)).apply();
+        return true;
     }
 
     boolean remove(String name) {
         String clean = cleanName(name);
         if (clean == null) return false;
-        List<Entry> next = read();
+        List<Stored> next = readStored();
         if (!removeNamed(next, clean)) return false;
-        preferences.edit().putString(KEY, encode(next)).apply();
+        preferences.edit().putString(KEY, encodeStored(next)).apply();
         return true;
     }
 
-    private List<Entry> read() {
+    private List<Stored> readStored() {
         String saved;
         try {
             saved = preferences.getString(KEY, "[]");
         } catch (RuntimeException ignored) {
             return new ArrayList<>();
         }
-        if (saved == null) return new ArrayList<>();
-        ArrayList<Entry> entries = new ArrayList<>();
-        Set<String> names = new HashSet<>();
-        try {
-            JSONArray list = new JSONArray(saved);
-            for (int index = 0; index < list.length(); index++) {
-                try {
-                    JSONObject item = list.getJSONObject(index);
-                    String name = cleanName(item.optString(NAME, null));
-                    if (name == null) continue;
-                    JSONArray encoded = item.getJSONArray(SETTINGS);
-                    if (encoded.length() != ThemeSettings.LEGACY_SIZE && encoded.length() != ThemeSettings.V23_SIZE
-                            && encoded.length() != ThemeSettings.SIZE)
-                        continue;
-                    int[] values = new int[encoded.length()];
-                    for (int value = 0; value < values.length; value++) values[value] = encoded.getInt(value);
-                    if (names.add(name)) entries.add(new Entry(name, ThemeSettings.decode(values)));
-                } catch (JSONException | RuntimeException ignored) {
-                    // One damaged saved item must not hide the remaining snapshots.
-                }
-            }
-        } catch (JSONException | RuntimeException ignored) {
-            // A damaged collection is treated as empty until the next successful save.
-        }
-        return entries;
+        return parseStored(saved);
     }
 
-    private static boolean removeNamed(List<Entry> entries, String name) {
+    /** 解析 v2 收藏 JSON 数组，可识别条目解码为 Entry，未来/异常条目保留 rawJson。 */
+    static List<Stored> parseStored(String saved) {
+        ArrayList<Stored> items = new ArrayList<>();
+        if (saved == null || saved.isBlank()) return items;
+        Set<String> names = new HashSet<>();
+        try {
+            List<String> elements = ThemeCodec.splitJsonArrayElements(saved);
+            for (String raw : elements) {
+                Stored parsed = parseStoredElement(raw, names);
+                if (parsed != null) items.add(parsed);
+            }
+        } catch (ThemeFormatException | RuntimeException ignored) {
+        }
+        return items;
+    }
+
+    private static Stored parseStoredElement(String raw, Set<String> names) {
+        try {
+            Map<String, Object> item = ThemeCodec.parseObject(raw);
+            Object nameObj = item.get(NAME);
+            Object themeObj = item.get(THEME);
+            if (nameObj instanceof String rawName && themeObj instanceof String payload) {
+                String clean = cleanName(rawName);
+                ThemeSettings decoded = clean == null ? null : ThemeSettings.tryFromJson(payload);
+                if (decoded != null) {
+                    if (names.add(clean)) {
+                        return new Stored(new Entry(clean, decoded), null);
+                    }
+                    return null;
+                }
+            }
+        } catch (ThemeFormatException | RuntimeException ignored) {
+        }
+        // 无法解码（如更高版本字段或未来结构）时原样保留，不覆写为 DEFAULT。
+        return new Stored(null, raw);
+    }
+
+    /** 解析 2.5.x 的 theme-library-v1 收藏 JSON，按原顺序迁移。 */
+    static List<Stored> parseLegacy(String saved) {
+        ArrayList<Stored> items = new ArrayList<>();
+        if (saved == null || saved.isBlank()) return items;
+        Set<String> names = new HashSet<>();
+        try {
+            List<String> elements = ThemeCodec.splitJsonArrayElements(saved);
+            for (String raw : elements) {
+                try {
+                    Map<String, Object> item = ThemeCodec.parseObject(raw);
+                    Object nameObj = item.get(NAME);
+                    Object listObj = item.get(LEGACY_SETTINGS);
+                    if (!(nameObj instanceof String rawName) || !(listObj instanceof List<?> encoded)) continue;
+                    String name = cleanName(rawName);
+                    if (name == null) continue;
+                    int size = encoded.size();
+                    if (size != ThemeSettings.LEGACY_SIZE && size != ThemeSettings.V23_SIZE
+                            && size != ThemeSettings.SIZE) {
+                        continue;
+                    }
+                    int[] values = new int[size];
+                    boolean ok = true;
+                    for (int i = 0; i < size; i++) {
+                        Object v = encoded.get(i);
+                        if (v instanceof Integer n) values[i] = n;
+                        else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (ok && names.add(name)) {
+                        items.add(new Stored(new Entry(name, ThemeSettings.decode(values)), null));
+                    }
+                } catch (ThemeFormatException | RuntimeException ignored) {
+                }
+            }
+        } catch (ThemeFormatException | RuntimeException ignored) {
+        }
+        return items;
+    }
+
+    static String encodeStored(List<Stored> items) {
+        StringBuilder out = new StringBuilder();
+        out.append('[');
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) out.append(',');
+            Stored item = items.get(i);
+            if (item.entry != null) {
+                out.append("{\"name\":");
+                ThemeCodec.appendString(out, item.entry.name);
+                out.append(",\"theme\":");
+                ThemeCodec.appendString(out, item.entry.settings.toJson());
+                out.append('}');
+            } else {
+                out.append(item.rawJson);
+            }
+        }
+        out.append(']');
+        return out.toString();
+    }
+
+    private static boolean removeNamed(List<Stored> entries, String name) {
         boolean removed = false;
-        for (int index = entries.size() - 1; index >= 0; index--) {
-            if (name.equals(entries.get(index).name)) {
-                entries.remove(index);
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            Entry entry = entries.get(i).entry;
+            if (entry != null && name.equals(entry.name)) {
+                entries.remove(i);
                 removed = true;
             }
         }
@@ -141,22 +284,5 @@ final class ThemeLibrary {
         if (name == null) return null;
         String clean = name.trim();
         return clean.isEmpty() || clean.length() > MAX_NAME ? null : clean;
-    }
-
-    private static String encode(List<Entry> entries) {
-        JSONArray list = new JSONArray();
-        for (Entry entry : entries) {
-            JSONArray values = new JSONArray();
-            for (int value : entry.settings.encode()) values.put(value);
-            JSONObject item = new JSONObject();
-            try {
-                item.put(NAME, entry.name);
-                item.put(SETTINGS, values);
-                list.put(item);
-            } catch (JSONException impossible) {
-                throw new AssertionError(impossible);
-            }
-        }
-        return list.toString();
     }
 }

@@ -7,7 +7,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.TextAppearanceInfo;
 
-/** Single-focus hint. Never retain a connection, package, callback or text. */
+/** 单次聚焦的输入框明暗探测器，通过系统文本外观回调识别前景文字亮度。 */
 final class EditorTone {
     private int identity;
     private int tone;

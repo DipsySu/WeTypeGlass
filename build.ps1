@@ -1,20 +1,20 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 # Windows: pwsh -NoProfile -File .\build.ps1
-# SDK platform 36, build-tools 36.0.0, JDK 17 or newer. No Gradle daemon required.
+# SDK platform 36, build-tools 36.0.0, JDK 17 or newer.
 [CmdletBinding()]
 param(
     [string] $Sdk,
     [string] $BuildTools = '36.0.0',
     [string] $Jdk = $env:JAVA_HOME,
     [switch] $RunTests,
+    [switch] $SkipSkia,
     [string] $Python = 'python.exe',
     [switch] $Release,
+    [switch] $LocalReleaseId,
     [switch] $OnePassword,
     [string] $SigningConfig,
     [string] $KeyStore,
     [string] $KeyAlias,
-    # Name of an environment variable holding the keystore password, for
-    # unattended builds. The password itself is never a parameter.
     [string] $KeyStorePasswordEnv
 )
 $ErrorActionPreference = 'Stop'
@@ -23,6 +23,40 @@ Set-StrictMode -Version Latest
 function Invoke-BuildTool([string] $Program, [string[]] $Arguments) {
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE" }
+}
+
+function ConvertTo-JavaStringLiteral([string] $Text) {
+    $escaped = $Text.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", "\n`"`n            + `"")
+    return '"' + $escaped + '"'
+}
+
+function Write-ShaderSources([string] $ShaderDir, [string] $OutFile) {
+    $field = (Get-Content -LiteralPath (Join-Path $ShaderDir 'palette_field.agsl') -Raw -Encoding utf8).Replace("`r`n", "`n")
+    $sheet = (Get-Content -LiteralPath (Join-Path $ShaderDir 'glass_sheet.agsl') -Raw -Encoding utf8).Replace("`r`n", "`n")
+    $bubble = (Get-Content -LiteralPath (Join-Path $ShaderDir 'key_bubble.agsl') -Raw -Encoding utf8).Replace("`r`n", "`n")
+    $plate = (Get-Content -LiteralPath (Join-Path $ShaderDir 'plate_backdrop.agsl') -Raw -Encoding utf8).Replace("`r`n", "`n")
+    $marker = '// @include palette_field.agsl'
+    if (!$sheet.Contains($marker) -or !$bubble.Contains($marker) -or !$plate.Contains($marker)) {
+        throw 'AGSL shader missing palette_field include marker.'
+    }
+    $sheetFull = $sheet.Replace($marker, $field)
+    $bubbleFull = $bubble.Replace($marker, $field)
+    $plateFull = $plate.Replace($marker, $field)
+    $java = @"
+package io.github.wetypeglass;
+
+/** 编译期由 assets/shaders/*.agsl 生成的着色器常量。 */
+final class ShaderSources {
+    private ShaderSources() {}
+
+    static final String GLASS_SHEET = $(ConvertTo-JavaStringLiteral $sheetFull);
+
+    static final String KEY_BUBBLE = $(ConvertTo-JavaStringLiteral $bubbleFull);
+
+    static final String PLATE_BACKDROP = $(ConvertTo-JavaStringLiteral $plateFull);
+}
+"@
+    Set-Content -LiteralPath $OutFile -Value $java -Encoding utf8
 }
 
 if (!$IsWindows) { throw 'This build uses the Windows Android SDK tools.' }
@@ -62,20 +96,26 @@ $android = 'http://schemas.android.com/apk/res/android'
 $releaseId = $manifest.manifest.GetAttribute('package')
 $styleProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.wetypeglass.StyleProvider' }
 $shareProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.wetypeglass.ThemeShareProvider' }
+$syncPermission = @($manifest.manifest.permission) | Where-Object { $_ -and $_.GetAttribute('name', $android) -ceq "$releaseId.permission.THEME_SYNC" } | Select-Object -First 1
+$syncUsesPermission = @($manifest.manifest.'uses-permission') | Where-Object { $_ -and $_.GetAttribute('name', $android) -ceq "$releaseId.permission.THEME_SYNC" } | Select-Object -First 1
 if ($releaseId -cne 'io.github.dipsysu.wetypeglass' -or
         $styleProvider.GetAttribute('authorities', $android) -cne "$releaseId.style" -or
-        $shareProvider.GetAttribute('authorities', $android) -cne "$releaseId.share") {
-    throw 'Unexpected release application ID or style provider authority.'
+        $shareProvider.GetAttribute('authorities', $android) -cne "$releaseId.share" -or
+        !$syncPermission -or !$syncUsesPermission) {
+    throw 'Unexpected release application ID, provider authority, or sync permission.'
 }
-$applicationId = if ($Release) { $releaseId } else { 'io.github.wetypeglass' }
+$applicationId = if ($Release -or $LocalReleaseId) { $releaseId } else { 'io.github.wetypeglass' }
 $authority = "$applicationId.style"
+$syncPermName = "$applicationId.permission.THEME_SYNC"
 $manifest.manifest.SetAttribute('package', $applicationId)
-if (!$Release) {
+if (!$Release -and !$LocalReleaseId) {
     $null = $manifest.manifest.application.SetAttribute('label', $android, '微信键盘·雾光（开发版）')
     $null = $styleProvider.SetAttribute('authorities', $android, $authority)
     $null = $shareProvider.SetAttribute('authorities', $android, "$applicationId.share")
+    $null = $syncPermission.SetAttribute('name', $android, $syncPermName)
+    $null = $syncUsesPermission.SetAttribute('name', $android, $syncPermName)
 }
-$version = $manifest.manifest.GetAttribute('versionName', 'http://schemas.android.com/apk/res/android')
+$version = $manifest.manifest.GetAttribute('versionName', $android)
 if ($version -notmatch '^\d+\.\d+\.\d+([.-][A-Za-z0-9.-]+)?$') { throw 'Invalid manifest versionName.' }
 $entry = (Get-Content -LiteralPath "$app\assets\xposed_init" -Raw).Trim().Replace('.', '/')
 $src = @(Get-ChildItem -LiteralPath "$app\java" -Recurse -File -Filter '*.java' | ForEach-Object { $_.FullName })
@@ -106,8 +146,6 @@ if ($Release) {
             throw 'Use a separate release keystore outside this repository.'
         }
         $signer = @('--ks', $key, '--ks-key-alias', $KeyAlias)
-        # Without this apksigner prompts on the terminal. It tries the
-        # keystore password for the key as well.
         if ($KeyStorePasswordEnv) { $signer += @('--ks-pass', "env:$KeyStorePasswordEnv") }
     }
 } else {
@@ -121,26 +159,34 @@ New-Item -ItemType Directory -Force -Path "$cache\deps", "$work\classes", "$work
 try {
     if ($RunTests) {
         $tests = Join-Path $PSScriptRoot 'tests'
+        & "$tests\ManifestPermissionsTest.ps1"
         $testClasses = New-Item -ItemType Directory -Path "$work\test-classes"
         Invoke-BuildTool "$bin\javac.exe" @('--release', '17', '-proc:none', '-encoding', 'UTF-8',
             '-classpath', $platform, '-d', $testClasses.FullName,
             "$app\java\io\github\wetypeglass\EditorTone.java", "$tests\EditorToneTest.java",
             "$app\java\io\github\wetypeglass\Optics.java",
             "$app\java\io\github\wetypeglass\GlassStyle.java", "$tests\GlassStyleTest.java",
+            "$app\java\io\github\wetypeglass\ThemeFormatException.java",
+            "$app\java\io\github\wetypeglass\ThemeCodec.java",
             "$app\java\io\github\wetypeglass\ThemeSettings.java", "$tests\ThemeSettingsTest.java",
+            "$app\java\io\github\wetypeglass\LegacyPrefsXml.java",
+            "$app\java\io\github\wetypeglass\ThemeLibrary.java", "$tests\ThemeLibraryTest.java",
             "$app\java\io\github\wetypeglass\CuratedThemes.java", "$tests\CuratedThemesTest.java",
             "$app\java\io\github\wetypeglass\ThemeFile.java", "$tests\ThemeFileTest.java", "$tests\GalleryTest.java",
             "$app\java\io\github\wetypeglass\TiltFilter.java", "$tests\TiltFilterTest.java",
             "$app\java\io\github\wetypeglass\StudioState.java", "$tests\StudioStateTest.java",
             "$app\java\io\github\wetypeglass\DayCycle.java", "$tests\DayCycleTest.java",
             "$app\java\io\github\wetypeglass\StudioHistory.java", "$tests\StudioHistoryTest.java",
+            "$app\java\io\github\wetypeglass\StudioSave.java", "$tests\StudioSaveTest.java",
             "$app\java\io\github\wetypeglass\PressMotion.java", "$tests\PressMotionTest.java",
             "$app\java\io\github\wetypeglass\PanelMotion.java", "$tests\PanelMotionTest.java",
-            "$app\java\io\github\wetypeglass\GlassStatus.java", "$tests\GlassStatusTest.java")
+            "$app\java\io\github\wetypeglass\GlassStatus.java", "$tests\GlassStatusTest.java",
+            "$app\java\io\github\wetypeglass\ImeSurface.java", "$tests\ImeSurfaceTest.java")
         Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform",
             'io.github.wetypeglass.EditorToneTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStyleTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeSettingsTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.ThemeLibraryTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.CuratedThemesTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeFileTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GalleryTest', "$PSScriptRoot\gallery")
@@ -148,13 +194,18 @@ try {
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioStateTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.DayCycleTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioHistoryTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioSaveTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PressMotionTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PanelMotionTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStatusTest')
-        Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
+        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.ImeSurfaceTest')
+        if ($SkipSkia) {
+            Write-Warning 'Skipped material_test.py (-SkipSkia). Run without -SkipSkia in CI or a Skia environment.'
+        } else {
+            Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
+        }
     }
 
-    # This JAR is only on the compiler classpath. LSPosed provides its implementation.
     $apiHash = 'F48C635F1C7469FDEC0E00AD2EA0B7A6B2F5B55065784A35B7CA3A84615E8E25'
     if (!(Test-Path -LiteralPath $api)) {
         $url = 'https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar'
@@ -164,12 +215,12 @@ try {
     }
     if ((Get-FileHash -LiteralPath $api).Hash -ne $apiHash) { throw "Unexpected Xposed 82 JAR at $api" }
 
-    # Generate both sides of the read-only settings channel from one identity.
-    # Fully qualified Java component names and the Xposed entry are shared.
     $manifest.Save("$work\AndroidManifest.xml")
     $versionCode = [int] $manifest.manifest.GetAttribute('versionCode', $android)
-    "package io.github.wetypeglass; final class ModuleIdentity { static final String AUTHORITY = `"$authority`"; static final int VERSION_CODE = $versionCode; }" |
+    "package io.github.wetypeglass; final class ModuleIdentity { static final String PACKAGE = `"$applicationId`"; static final String AUTHORITY = `"$authority`"; static final String ACTION_THEME_CHANGED = `"$applicationId.ACTION_THEME_CHANGED`"; static final String PERMISSION_THEME_SYNC = `"$syncPermName`"; static final int VERSION_CODE = $versionCode; }" |
         Set-Content -LiteralPath "$work\gen\ModuleIdentity.java" -Encoding utf8
+    Write-ShaderSources -ShaderDir "$app\assets\shaders" -OutFile "$work\gen\ShaderSources.java"
+
     Invoke-BuildTool "$tools\aapt2.exe" @('compile', '--dir', "$app\res", '-o', "$work\res.zip")
     Invoke-BuildTool "$tools\aapt2.exe" @('link', '-o', "$work\module.apk", '-I', $platform,
         '--manifest', "$work\AndroidManifest.xml", '-A', "$app\assets", '--java', "$work\gen", "$work\res.zip")
@@ -188,7 +239,6 @@ try {
         '--no-compress', '-C', "$work\dex", 'classes.dex')
     Invoke-BuildTool "$tools\zipalign.exe" @('-f', '4', "$work\module.apk", "$work\aligned.apk")
 
-    # Local debug key only. Its conventional Android debug password is not a release credential.
     if (!$Release -and !(Test-Path -LiteralPath $key)) {
         New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
         Invoke-BuildTool "$bin\keytool.exe" @('-genkeypair', '-storetype', 'PKCS12', '-keystore', $key,
@@ -219,7 +269,6 @@ try {
     Write-Host "APK: $apk"
     Write-Host "SHA256: $hash"
 } finally {
-    # Only the fresh work directory for this invocation may be removed.
     $full = (Resolve-Path -LiteralPath $work).Path
     if ((Split-Path -Parent $full) -eq (Resolve-Path -LiteralPath $cache).Path -and
             (Split-Path -Leaf $full) -match '^compile-[0-9a-f]{32}$') {

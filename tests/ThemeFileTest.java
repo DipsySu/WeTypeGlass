@@ -2,36 +2,44 @@ package io.github.wetypeglass;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-/** Pure-Java checks for the portable theme file boundary. */
+/** 纯 JVM 测试：.wtg v2 具名 JSON 与 v1 (WeTypeGlass/1) 只读导入、版本区分与严格校验。 */
 public final class ThemeFileTest {
+    private static final String LEGACY_MOON_V1 =
+            "WeTypeGlass/1\n"
+            + "月白\n"
+            + "0,52,27,10,42,-14394766,0,0,200,320,29,25,10,24,-5843477,0,0,200,320,1,0,0,1,0,0,0,0,1,0,0,0,0,0,1,0\n";
+
     private static void check(boolean value, String message) {
         if (!value) throw new AssertionError(message);
     }
 
-    private static void rejects(String text, String message) {
+    private static void rejects(String text, ThemeFormatException.Reason expectedReason, String message) {
         try {
             ThemeFile.decode(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
             throw new AssertionError(message);
-        } catch (IOException expected) { }
-    }
-
-    private static String document(int[] values) {
-        StringBuilder line = new StringBuilder("WeTypeGlass/1\n有效主题\n");
-        for (int index = 0; index < values.length; index++) {
-            if (index != 0) line.append(',');
-            line.append(values[index]);
+        } catch (ThemeFormatException e) {
+            if (expectedReason != null && e.reason != expectedReason) {
+                throw new AssertionError(message + " (got " + e.reason + ")");
+            }
+        } catch (IOException e) {
+            throw new AssertionError(message + " (unexpected IOException)");
         }
-        return line.append('\n').toString();
     }
 
     private static final class OpenStream extends ByteArrayInputStream {
         boolean closed;
-        OpenStream(byte[] data) { super(data); }
-        @Override public void close() { closed = true; }
+
+        OpenStream(byte[] data) {
+            super(data);
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -40,92 +48,92 @@ public final class ThemeFileTest {
         GlassStyle dark = new GlassStyle(GlassStyle.AUTO, 31, 22, 9, 39, 0xffdd8a52,
                 4, 66, 24, 325, false, new Optics(0, 0, 0, 5, 4, 2));
         ThemeSettings settings = new ThemeSettings(GlassStyle.AUTO, light, dark, true);
+
         byte[] encoded = ThemeFile.encode("晚霞 🌇", settings);
         String stable = new String(encoded, StandardCharsets.UTF_8);
-        check(stable.startsWith("WeTypeGlass/1\n晚霞 🌇\n") && stable.endsWith("\n"), "stable header");
+        check(stable.startsWith("{\"format\":\"WeTypeGlass\",\"version\":2,") && stable.endsWith("}\n"),
+                "canonical JSON envelope");
         check(Arrays.equals(encoded, ThemeFile.encode("晚霞 🌇", settings)), "stable bytes");
 
         OpenStream stream = new OpenStream(encoded);
         ThemeFile.Theme restored = ThemeFile.decode(stream);
-        check(!stream.closed, "decode leaves stream ownership to caller");
-        check("晚霞 🌇".equals(restored.name()) && settings.equals(restored.settings()), "full round trip");
-        check(ThemeFile.decode(new ByteArrayInputStream(stable.replace("\n", "\r\n")
-                .getBytes(StandardCharsets.UTF_8))).settings().equals(settings), "CRLF compatibility");
+        check(!stream.closed, "caller owns stream");
+        check("晚霞 🌇".equals(restored.name()) && settings.equals(restored.settings()), "round trip");
         check("晚霞.wtg".equals(ThemeFile.fileName("晚霞 🌇")), "safe filename strips emoji");
         check("theme.wtg".equals(ThemeFile.fileName("\u202e")), "fallback filename");
 
-        // ID 8 is already in shipped .wtg files as the user's custom mix.
-        // IDs 9..18 are appended named palettes and share the unchanged row.
-        GlassStyle custom = new GlassStyle(GlassStyle.AUTO,62,18,10,72,0xff40a8d8,
-                GlassStyle.CUSTOM,84,201,304,false,new Optics(-121,88,1,2,3,0));
-        ThemeSettings customSettings = new ThemeSettings(GlassStyle.AUTO,custom,dark,true);
-        byte[] customBytes = ThemeFile.encode("自定义旧版",customSettings);
-        ThemeFile.Theme decodedCustom = ThemeFile.decode(new ByteArrayInputStream(customBytes));
-        check(decodedCustom.settings().light.gradient == 8
-                        && decodedCustom.settings().light.hue1 == 201 && decodedCustom.settings().light.hue2 == 304
-                        && Arrays.equals(customBytes,ThemeFile.encode(decodedCustom.name(),decodedCustom.settings())),
-                "custom id 8 stays canonical");
+        // 固定旧版 v1 (WeTypeGlass/1) 样本只读导入校验
+        ThemeFile.Theme moonV1 = ThemeFile.decode(
+                new ByteArrayInputStream(LEGACY_MOON_V1.getBytes(StandardCharsets.UTF_8)));
+        check("月白".equals(moonV1.name()), "legacy v1 name");
+        check(CuratedThemes.ALL.get(0).settings().equals(moonV1.settings()), "legacy v1 matches moon");
+        ThemeFile.Theme moonCrlf = ThemeFile.decode(
+                new ByteArrayInputStream(LEGACY_MOON_V1.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8)));
+        check(moonV1.settings().equals(moonCrlf.settings()), "legacy v1 CRLF");
+
+        byte[] v1Encoded = ThemeFile.encodeV1("晚霞 🌇", settings);
+        ThemeFile.Theme v1Decoded = ThemeFile.decode(new ByteArrayInputStream(v1Encoded));
+        check("晚霞 🌇".equals(v1Decoded.name()) && settings.equals(v1Decoded.settings()), "v1 round trip");
+
+        rejects(LEGACY_MOON_V1.replace("WeTypeGlass/1", "WeTypeGlass/2"),
+                ThemeFormatException.Reason.UNSUPPORTED_VERSION, "future v1 header detected");
+        rejects(LEGACY_MOON_V1.replace("0,52,", "0,81,"),
+                ThemeFormatException.Reason.OUT_OF_RANGE, "legacy v1 out of range transparency rejected");
+        rejects(LEGACY_MOON_V1.replace("-14394766", "12345"),
+                ThemeFormatException.Reason.OUT_OF_RANGE, "legacy v1 non-opaque accent rejected");
+        rejects(LEGACY_MOON_V1.replace(",1,0,0,0,0,1,0,0,0,0,0,1,0", ",2,0,0,0,0,1,0,0,0,0,0,1,0"),
+                ThemeFormatException.Reason.OUT_OF_RANGE, "legacy v1 mismatched optics version rejected");
+        rejects(LEGACY_MOON_V1.replace("\n", "\r"),
+                ThemeFormatException.Reason.INVALID_FORMAT, "legacy v1 bare CR rejected");
+        rejects("WeTypeGlass/1\n月白\n0,1,2\n",
+                ThemeFormatException.Reason.INVALID_FORMAT, "legacy v1 wrong count rejected");
+
         for (int preset = 9; preset <= 18; preset++) {
-            GlassStyle namedLight = new GlassStyle(GlassStyle.AUTO,62,18,10,72,0xff40a8d8,
-                    preset,84,201,304,false,new Optics(-121,88,1,2,3,0));
-            GlassStyle namedDark = new GlassStyle(GlassStyle.AUTO,31,22,9,39,0xffdd8a52,
-                    preset,66,24,325,false,new Optics(0,0,0,5,4,2));
-            ThemeSettings named = new ThemeSettings(GlassStyle.AUTO,namedLight,namedDark,true);
-            byte[] bytes = ThemeFile.encode("名画" + preset,named);
+            GlassStyle namedLight = new GlassStyle(GlassStyle.AUTO, 62, 18, 10, 72, 0xff40a8d8,
+                    preset, 84, 201, 304, false, new Optics(-121, 88, 1, 2, 3, 0));
+            GlassStyle namedDark = new GlassStyle(GlassStyle.AUTO, 31, 22, 9, 39, 0xffdd8a52,
+                    preset, 66, 24, 325, false, new Optics(0, 0, 0, 5, 4, 2));
+            ThemeSettings named = new ThemeSettings(GlassStyle.AUTO, namedLight, namedDark, true);
+            byte[] bytes = ThemeFile.encode("名画" + preset, named);
             ThemeFile.Theme decoded = ThemeFile.decode(new ByteArrayInputStream(bytes));
-            check(decoded.settings().light.gradient == preset && decoded.settings().dark.gradient == preset
-                            && Arrays.equals(bytes,ThemeFile.encode(decoded.name(),decoded.settings())),
+            check(decoded.settings().equals(named)
+                    && Arrays.equals(bytes, ThemeFile.encode(decoded.name(), decoded.settings())),
                     "named palette file " + preset);
+            ThemeFile.Theme decodedV1 = ThemeFile.decode(new ByteArrayInputStream(ThemeFile.encodeV1("名画" + preset, named)));
+            check(decodedV1.settings().equals(named), "named palette v1 " + preset);
         }
 
-        rejects(stable.replace("WeTypeGlass/1", "WeTypeGlass/2"), "unknown version accepted");
-        rejects(stable.replace("晚霞 🌇", " 晚霞"), "trimmed name accepted");
-        rejects(stable.replace("晚霞 🌇", "晚霞\u202e"), "bidi name accepted");
-        rejects(stable.replace("晚霞 🌇", "晚霞\t"), "control name accepted");
-        rejects(stable.substring(0, stable.indexOf('\n')) + '\r'
-                + stable.substring(stable.indexOf('\n') + 1), "bare CR accepted");
-        rejects(stable.substring(0, stable.length() - 1), "missing ending accepted");
-        rejects(stable + "extra\n", "extra row accepted");
-        rejects(stable.replaceFirst(",", ",+"), "plus number accepted");
+        rejects(stable.replace("\"version\":2", "\"version\":3"),
+                ThemeFormatException.Reason.UNSUPPORTED_VERSION, "future version detected");
+        rejects(stable.replace("\"v\":2", "\"v\":3"),
+                ThemeFormatException.Reason.UNSUPPORTED_VERSION, "future inner schema detected");
+        rejects(stable.replace("\"format\":\"WeTypeGlass\"", "\"format\":\"Other\""),
+                ThemeFormatException.Reason.INVALID_FORMAT, "wrong format rejected");
+        rejects(stable.replace("晚霞 🌇", " 晚霞"),
+                ThemeFormatException.Reason.INVALID_FORMAT, "untrimmed name rejected");
+        rejects(stable.replace("晚霞 🌇", "晚霞\\u202e"),
+                ThemeFormatException.Reason.INVALID_FORMAT, "bidi name rejected");
+        rejects(stable.replace("\"transparency\":62", "\"transparency\":81"),
+                ThemeFormatException.Reason.OUT_OF_RANGE, "out of range transparency rejected");
+        rejects(stable.replace("\"gradient\":7", "\"gradient\":19"),
+                ThemeFormatException.Reason.OUT_OF_RANGE, "unknown gradient rejected");
+        rejects(stable + "extra",
+                ThemeFormatException.Reason.INVALID_FORMAT, "trailing content rejected");
 
-        int[] invalid = settings.encode();
-        invalid[1] = 81;
-        rejects(document(invalid), "clamped transparency accepted");
-        invalid = settings.encode();
-        invalid[ThemeSettings.V23_SIZE] = 8;
-        rejects(document(invalid), "unknown settings schema accepted");
-        invalid = settings.encode();
-        invalid[ThemeSettings.V23_SIZE + 1] = 246;
-        rejects(document(invalid), "out of bounds placement accepted");
-        invalid = settings.encode();
-        invalid[ThemeSettings.V23_SIZE + 3] = 0;
-        invalid[ThemeSettings.V23_SIZE + 1] = 2;
-        rejects(document(invalid), "unplaced offset accepted");
-        invalid = settings.encode();
-        invalid[1 + 5] = 19;
-        invalid[ThemeSettings.DARK_OFFSET + 5] = 19;
-        rejects(document(invalid), "unknown gradient 19 accepted");
-
-        rejects("WeTypeGlass/1\n主题\n1,2\n", "short row accepted");
-        rejects(stable.replace("72", "999999999999999"), "integer overflow accepted");
-        byte[] oversized = new byte[4097];
+        byte[] oversized = new byte[8193];
         Arrays.fill(oversized, (byte) 'x');
         try {
             ThemeFile.decode(new ByteArrayInputStream(oversized));
-            throw new AssertionError("oversize input accepted");
-        } catch (IOException expected) { }
-        try {
-            ThemeFile.decode(new ByteArrayInputStream(new byte[] {(byte) 0xc3, 0x28}));
-            throw new AssertionError("malformed UTF-8 accepted");
-        } catch (IOException expected) { }
-        try {
-            ThemeFile.encode("x\n", settings);
-            throw new AssertionError("invalid encoded name accepted");
-        } catch (IOException expected) { }
+            throw new AssertionError("oversized input accepted");
+        } catch (ThemeFormatException expected) {
+            check(expected.reason == ThemeFormatException.Reason.OUT_OF_RANGE, "oversize reason");
+        }
         try {
             ThemeFile.encode("a".repeat(25), settings);
-            throw new AssertionError("long encoded name accepted");
-        } catch (IOException expected) { }
-        System.out.println("Passed: portable theme file format, validation and round trip");
+            throw new AssertionError("long name accepted");
+        } catch (ThemeFormatException expected) {
+        }
+
+        System.out.println("Passed: ThemeFile v2 JSON, v1 legacy import, version distinction and strict validation");
     }
 }

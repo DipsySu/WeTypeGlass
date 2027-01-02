@@ -1,9 +1,6 @@
 package io.github.wetypeglass;
 
-/**
- * What the keyboard last drew, for the settings page. Four bounded numbers
- * travel from WeType to the module. Nothing about the editor or the text.
- */
+/** 键盘最近一次绘制的尺寸、模糊方式与模块版本快照。 */
 final class GlassStatus {
     static final int SOLID = 0, CLEAR = 1, BLURRED = 2;
     /** A keyboard came up and was left as the host drew it: floating, full screen or too short. */

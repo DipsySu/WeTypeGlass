@@ -1,0 +1,112 @@
+package io.github.wetypeglass;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.text.format.DateUtils;
+import android.widget.TextView;
+
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
+/** 运行状态诊断弹窗与首页激活/版本提示计算。 */
+final class RuntimeStatusDialog {
+    private RuntimeStatusDialog() {}
+
+    /** 返回首页需要提示的异常文案；已激活且版本正常时返回 null。 */
+    static String bannerMessage(Activity host, boolean granted, long installed) {
+        if (!StyleProvider.isModuleActivated(host)) {
+            return "尚未在 LSPosed 激活，请勾选微信输入法并重载 · 查看状态";
+        }
+        if (!granted) {
+            return "未检测到微信输入法，请安装后重试 · 查看状态";
+        }
+        GlassStatus s = validStatus(host, installed);
+        if (s != null && s.module != ModuleIdentity.VERSION_CODE) {
+            return "模块已更新，请重载微信输入法使新版本生效 · 查看状态";
+        }
+        if (s == null) {
+            return "已激活，调出一次微信输入法即可确认连接 · 查看状态";
+        }
+        return null;
+    }
+
+    static void show(Activity host, StudioUi ui, boolean granted, long installed) {
+        StudioUi.Picker picker = ui.new Picker("运行状态");
+        TextView runtime = ui.text("", 14, ui.ink);
+        TextView status = ui.text("", 13, ui.muted);
+        runtime.setLineSpacing(ui.dp(7), 1f);
+        status.setLineSpacing(ui.dp(4), 1f);
+        ui.pad(runtime, 0, 12, 0, 18);
+        ui.pad(status, 0, 15, 0, 10);
+        picker.body.addView(runtime, ui.full(WRAP_CONTENT));
+        ui.divider(picker.body);
+        picker.body.addView(status, ui.full(WRAP_CONTENT));
+        Runnable refresh = () -> {
+            runtime.setText(runtimeText(host, granted, installed));
+            boolean active = StyleProvider.isModuleActivated(host);
+            status.setText(!active ? "模块尚未在 LSPosed 启用，勾选微信输入法作用域并重载输入法后生效"
+                    : !granted ? "已保存到本机，请确认已安装微信输入法"
+                    : "已启用免重载实时同步，更换主题即时生效，无需强停输入法");
+        };
+        SharedPreferences reports = StyleProvider.reports(host);
+        SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
+            runtime.removeCallbacks(refresh);
+            runtime.post(refresh);
+        };
+        picker.setOnDismissListener(d -> {
+            reports.unregisterOnSharedPreferenceChangeListener(listener);
+            runtime.removeCallbacks(refresh);
+        });
+        reports.registerOnSharedPreferenceChangeListener(listener);
+        refresh.run();
+        picker.show();
+    }
+
+    private static GlassStatus validStatus(Activity host, long installed) {
+        GlassStatus s = StyleProvider.status(host);
+        long time = StyleProvider.statusTime(host);
+        long now = System.currentTimeMillis();
+        if (s != null && time < installed && installed <= now) return null;
+        return s;
+    }
+
+    private static String runtimeText(Activity host, boolean granted, long installed) {
+        StringBuilder out = new StringBuilder();
+        boolean active = StyleProvider.isModuleActivated(host);
+        out.append("同步：").append(active ? "XSharedPreferences + 实时广播（免重载）" : "未在 LSPosed 激活");
+        GlassStatus s = validStatus(host, installed);
+        long time = StyleProvider.statusTime(host);
+        long now = System.currentTimeMillis();
+        if (s == null) {
+            out.append("\n键盘：").append(active ? "等待调出微信输入法上报状态" : "请先激活并重载微信输入法");
+        } else if (s.module != ModuleIdentity.VERSION_CODE) {
+            out.append("\n模块：输入法里运行的仍是旧版本（").append(s.module).append("），请重载微信输入法");
+        } else if (s.backdrop == GlassStatus.SKIPPED) {
+            out.append("\n键盘：").append(s.width).append(" × ").append(s.sheet)
+                    .append("，未套用玻璃（悬浮、全屏或过矮布局保持原样）");
+        } else if (s.backdrop == GlassStatus.FAILED) {
+            out.append("\n键盘：").append(s.width).append(" × ").append(s.sheet)
+                    .append("，玻璃效果未能启用");
+        } else {
+            out.append("\n键盘：").append(s.width).append(" × ").append(s.sheet)
+                    .append(s.fits() ? "，键位比例匹配" : "，键位比例不匹配，键帽沿用原轮廓");
+            out.append("\n背景：").append(s.backdrop == GlassStatus.BLURRED ? "系统模糊"
+                    : s.backdrop == GlassStatus.CLEAR ? "未叠加系统模糊"
+                    : "不透明底板，系统模糊未开启或不可用");
+        }
+        try {
+            PackageInfo ime = host.getPackageManager().getPackageInfo(StyleProvider.TARGET, 0);
+            out.append("\n气泡：微信输入法 ").append(ime.versionName)
+                    .append(ime.getLongVersionCode() == KeyBubbles.VERIFIED_HOST_VERSION
+                            ? "（精确适配）" : "（特征自动适配）");
+        } catch (Exception e) {
+            out.append("\n气泡：未找到微信输入法");
+        }
+        out.append("\n表情：富媒体分层隔离（氛围底板 + 原色表情包）");
+        if (s != null && time > 0) {
+            out.append("\n上报：").append(now - time < DateUtils.MINUTE_IN_MILLIS ? "刚刚"
+                    : DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS));
+        }
+        return out.toString();
+    }
+}

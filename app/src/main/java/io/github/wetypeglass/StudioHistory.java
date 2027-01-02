@@ -3,10 +3,7 @@ package io.github.wetypeglass;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * In-memory snapshots for one visit to the studio. Callers record only a completed
- * adjustment, so a slider drag or preview gesture is one undo step.
- */
+/** 单次设置会话内的撤销/重做历史栈，最多保留最近 30 步。 */
 final class StudioHistory {
     private static final int MAX_STEPS = 30;
 

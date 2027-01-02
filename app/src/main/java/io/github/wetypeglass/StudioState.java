@@ -1,21 +1,29 @@
 package io.github.wetypeglass;
 
-/** One editor. Only the theme is persisted, never the tab, test backdrop or preview pose. */
+/** 主题工作室的界面编辑态，仅 theme 本身持久化，不保存标签页与预览背景。 */
 final class StudioState {
-    static final String[] MODES = {"跟随应用","固定浅色","固定深色"};
-    static final int GRADIENT = 0, GLASS = 1, KEYS = 2, THEMES = 3;
+    static final String[] MODES = {"跟随应用", "固定浅色", "固定深色"};
+    static final int GRADIENT = 0;
+    static final int GLASS = 1;
+    static final int KEYS = 2;
+    static final int THEMES = 3;
+
     enum Dial { STRENGTH, TRANSPARENCY, BLUR, SHINE, RADIUS }
+
     ThemeSettings theme;
     boolean light;
-    int tab, backdrop;
-    boolean paintings; // Browsing either collection must not edit the selected preset.
+    int tab;
+    int backdrop;
+    boolean paintings;
 
     StudioState(ThemeSettings theme, boolean light) {
         this.light = light;
         apply(theme);
     }
 
-    GlassStyle current() { return theme.forLight(light); }
+    GlassStyle current() {
+        return theme.forLight(light);
+    }
 
     void apply(ThemeSettings value) {
         theme = value;
@@ -23,7 +31,11 @@ final class StudioState {
         paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
     }
 
-    /** Compare the visible profile only. Switching the app policy has no visual of its own. */
+    /** 应用精选主题的浅深外观与动效，同时保留用户当前的跟随/固定模式。 */
+    void applyCurated(ThemeSettings curated) {
+        apply(curated.withMode(theme.mode));
+    }
+
     boolean canCompare(ThemeSettings original) {
         if (original.mode != theme.mode) original = original.withMode(theme.mode);
         return !current().equals(original.forLight(light));
@@ -34,26 +46,36 @@ final class StudioState {
         paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
     }
 
-    void copyToOther() { theme = theme.withStyle(!light,current()); }
+    void copyToOther() {
+        theme = theme.withStyle(!light, current());
+    }
 
-    void update(GlassStyle value) { theme = theme.withStyle(light,value); }
+    void update(GlassStyle value) {
+        theme = theme.withStyle(light, value);
+    }
 
     void gradient(int preset, int hue1, int hue2) {
         GlassStyle s = current();
-        update(new GlassStyle(s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,
-                preset,s.strength,hue1,hue2,s.gravity,s.optics));
+        update(new GlassStyle(s.mode, s.transparency, s.blur, s.roundness, s.shine, s.accent,
+                preset, s.strength, hue1, hue2, s.gravity, s.optics));
         paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
     }
 
     void adjust(Dial dial, int value) {
         GlassStyle s = current();
-        update(new GlassStyle(s.mode,
+        update(new GlassStyle(
+                s.mode,
                 dial == Dial.TRANSPARENCY ? value : s.transparency,
                 dial == Dial.BLUR ? value : s.blur,
                 dial == Dial.RADIUS ? value : s.roundness,
                 dial == Dial.SHINE ? value : s.shine,
-                s.accent,s.gradient,dial == Dial.STRENGTH ? value : s.strength,
-                s.hue1,s.hue2,s.gravity,s.optics));
+                s.accent,
+                s.gradient,
+                dial == Dial.STRENGTH ? value : s.strength,
+                s.hue1,
+                s.hue2,
+                s.gravity,
+                s.optics));
     }
 
     void resetGlass() {
@@ -62,9 +84,12 @@ final class StudioState {
 
     void accent(int color) {
         GlassStyle s = current();
-        update(new GlassStyle(s.mode,s.transparency,s.blur,s.roundness,s.shine,color,
-                s.gradient,s.strength,s.hue1,s.hue2,s.gravity,s.optics));
+        update(new GlassStyle(s.mode, s.transparency, s.blur, s.roundness, s.shine, color,
+                s.gradient, s.strength, s.hue1, s.hue2, s.gravity, s.optics));
     }
 
-    int previewBackdrop() { return tab == GLASS ? backdrop : 0; }
+    /** 对比背景在各标签页保持生效，便于随时检查可读性。 */
+    int previewBackdrop() {
+        return backdrop;
+    }
 }

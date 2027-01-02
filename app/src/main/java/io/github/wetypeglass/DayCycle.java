@@ -2,10 +2,7 @@ package io.github.wetypeglass;
 
 import java.time.LocalTime;
 
-/**
- * A keyboard-open snapshot of the day. Callers choose when to read the clock;
- * this class never schedules work or observes time passing.
- */
+/** 晨昏时段计算：按本地小时映射清晨/白昼/黄昏/深夜的光向、色温与高光权重。 */
 final class DayCycle {
     static final int OFF = 0, MORNING = 1, DAY = 2, DUSK = 3, NIGHT = 4, AUTO = 5;
 

@@ -1,0 +1,143 @@
+uniform float gradient;
+uniform float strength;
+uniform float pattern;
+uniform float finish;
+uniform float warmth;
+uniform float2 tilt;
+uniform float2 incident;
+uniform float3 tint0;
+uniform float3 tint1;
+uniform float3 tint2;
+uniform float3 tint3;
+
+// 按压与余光彩光，在预乘色空间叠加于原始字形之下。
+float3 pressLight(float3 rgb, float alpha, float2 normal, float2 pos, float power) {
+    if (gradient < 0.5 || strength <= 0.0 || shine <= 0.0 || power <= 0.0) return rgb;
+    float2 light = float2(-0.78, -0.63) + 0.42 * incident;
+    float facing = dot(normal, light);
+    float along = normal.y * pos.x + normal.x * pos.y;
+    float streak = smoothstep(-0.52, 0.72, along + 0.16 * power);
+    float glint = smoothstep(0.04, 0.92, abs(facing));
+    float3 pigment = mix(tint2, tint1, smoothstep(-0.86, 0.86, facing));
+    float lo = min(pigment.r, min(pigment.g, pigment.b));
+    float hi = max(pigment.r, max(pigment.g, pigment.b));
+    float3 hue = (pigment - lo) / max(hi - lo, 0.18);
+    float3 ray = mix(float3(0.27), float3(1.0), hue);
+    float amount = power * min(1.25, shine) * smoothstep(0.0, 0.65, strength);
+    amount *= (0.11 + 0.89 * streak) * (0.26 + 0.74 * glint);
+    return mix(rgb, ray * alpha, min(0.88, amount * (0.64 + 0.12 * dot(normal, incident))));
+}
+
+// 仅折射合成渐变场，不采样额外背景纹理。
+float2 bentUV(float2 uv, float2 normal, float curve, float2 span) {
+    float path = finish > 1.5 && finish < 3.5 ? 56.0 : 40.0;
+    return clamp(uv - normal * (path * curve) / span, 0.0, 1.0);
+}
+
+// 主高光位于左上角，右下角保留微弱回光。
+float windowLight(float2 normal, float2 pos) {
+    float along = normal.y * pos.x + normal.x * pos.y;
+    float sweep = smoothstep(-0.84, 0.96, along);
+    float facing = dot(normal, float2(-0.51, -0.86));
+    return (0.18 + 0.82 * sweep) * (max(facing, 0.0) + 0.64 * max(-facing, 0.0));
+}
+
+// 玻璃材质涂层（磨砂/水晶/冰透/珍珠/烟熏）。
+float3 coated(float3 face, float alpha, float rim, float vertical) {
+    if (finish < 0.5) return face;
+    float amount = min(1.15, shine);
+    if (finish < 1.5) {
+        float haze = mix(0.48, 0.94, daylight);
+        return mix(face, float3(haze * alpha), 0.17);
+    }
+    if (finish < 2.5) {
+        return mix(face, float3(alpha), 0.32 * amount * rim);
+    }
+    if (finish < 3.5) {
+        return mix(face, float3(0.68, 0.93, 1.0) * alpha, 0.105 + 0.18 * amount * rim);
+    }
+    if (finish < 4.5) {
+        float3 pearl = mix(float3(1.0, 0.78, 0.84), float3(0.75, 0.89, 1.0), vertical);
+        return mix(face, pearl * alpha, 0.16 + 0.12 * rim * amount);
+    }
+    return face * mix(0.69, 0.86, daylight);
+}
+
+// 在面板归一化坐标中计算连续渐变色场。
+float3 backdropTint(float2 uv) {
+    uv -= tilt * (4.0 * uv * (1.0 - uv));
+    float x = uv.x, y = uv.y;
+    float3 c;
+    float saturation;
+    if (pattern > 0.5) {
+        float2 d = uv - float2(0.52, 0.47);
+        if (pattern < 1.5) {
+            d.y += 0.14 * d.x;
+            float haze = smoothstep(0.0, 0.43, dot(d, d));
+            c = mix(mix(tint0, tint1, haze), mix(tint2, tint3, x), 0.15 + 0.80 * haze);
+        } else if (pattern < 2.5) {
+            float fold = x + 0.52 * d.y * d.y - 0.34 * y;
+            float veil = 1.0 - smoothstep(0.02, 0.30, abs(fold - 0.29));
+            float lip = 1.0 - smoothstep(0.0, 0.105, abs(fold - 0.51));
+            c = mix(mix(tint3, tint2, y), mix(tint1, tint0, y), 0.88 * veil);
+            c = mix(c, tint1, 0.70 * lip);
+        } else if (pattern < 3.5) {
+            float level = y - 0.44 + 0.06 * d.x;
+            c = mix(tint2, tint1, smoothstep(-0.50, 0.02, level));
+            c = mix(c, tint3, smoothstep(0.0, 0.48, level));
+            c = mix(c, tint0, 0.78 * (1.0 - smoothstep(0.0, 0.12, abs(level))));
+        } else if (pattern < 4.5) {
+            float2 a = uv - float2(0.17, 0.23);
+            float2 b = uv - float2(0.76, 0.72);
+            c = mix(tint1, tint2, smoothstep(0.0, 1.0, x + 0.2 * y));
+            c = mix(c, tint3, 1.0 - smoothstep(0.0, 0.31, dot(a, a)));
+            c = mix(c, tint0, 1.0 - smoothstep(0.0, 0.24, dot(b, b)));
+        } else {
+            float beam = 0.72 * x + 0.53 * y;
+            c = mix(tint3, tint2, smoothstep(0.12, 0.95, beam));
+            c = mix(c, tint1, 1.0 - smoothstep(0.04, 0.28, abs(beam - 0.54)));
+            c = mix(c, tint0, 1.0 - smoothstep(0.0, 0.13, abs(beam - 0.52)));
+        }
+        saturation = 0.77;
+    } else if (gradient > 8.5) {
+        float across = smoothstep(0.17, 0.83, x + 0.09 * (y - 0.48));
+        float ridge = 4.0 * across * (1.0 - across);
+        float level = y + 0.065 * (x - 0.5);
+        float3 pigment = mix(tint1, tint2, across);
+        c = mix(tint0, pigment, smoothstep(0.02, 0.43, level - 0.078 * ridge));
+        c = mix(c, tint3, smoothstep(0.47, 0.98, level + 0.025 * ridge));
+        saturation = 0.72;
+    } else if (gradient < 1.5) {
+        float3 sky = mix(tint0, tint3, smoothstep(0.08, 1.05, x));
+        float3 wave = mix(tint1, tint2, smoothstep(0.04, 0.85, x));
+        float crest = y + 0.46 * (x - 0.5) * (x - 0.5);
+        c = mix(sky, wave, smoothstep(0.01, 0.62, crest + 0.30 - 0.62 * x));
+        c = mix(c, mix(float3(0.094, 0.239, 0.349), tint2, x), smoothstep(0.40, 1.06, crest));
+        saturation = 0.49;
+    } else if (gradient < 3.5) {
+        float t = 0.63 * x + 0.48 * y - 0.10 * x * (1.0 - y);
+        c = mix(tint1, tint0, smoothstep(0.01, 0.34, t));
+        c = mix(c, tint2, smoothstep(0.30, 0.76, t));
+        c = mix(c, tint3, smoothstep(0.61, 1.10, t));
+        saturation = 1.12;
+    } else if (gradient < 5.5) {
+        float t = y + 0.21 * x;
+        c = mix(tint1, tint2, smoothstep(0.03, 0.94, x + 0.16 * y));
+        c = mix(tint0, c, smoothstep(-0.08, 0.58, t));
+        c = mix(c, tint3, smoothstep(0.47, 1.10, t));
+        saturation = 0.55;
+    } else {
+        float2 d = uv - float2(0.52, 0.49);
+        d.y += 0.26 * d.x;
+        c = mix(tint1, tint2, smoothstep(0.06, 0.62, x));
+        c = mix(c, tint3, smoothstep(0.39, 0.95, x + 0.10 * y));
+        c = mix(tint0, c, 1.0 - smoothstep(0.05, 0.57, dot(d, d)));
+        saturation = 0.60;
+    }
+    c = clamp(c + warmth * float3(1.0, 0.14, -0.92), 0.0, 1.0);
+    float l = luma(c);
+    float3 hue = (c - l) * saturation;
+    float3 night = clamp(float3(0.028 + 0.26 * l) + hue, 0.025, 0.55);
+    float3 day = clamp(float3(0.63 + 0.32 * l) + 1.35 * hue, 0.45, 1.0);
+    return mix(night, day, daylight);
+}
