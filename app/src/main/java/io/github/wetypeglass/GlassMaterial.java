@@ -121,11 +121,14 @@ final class GlassMaterial {
         return mapChanged || flagChanged;
     }
 
-    /** 在样式与尺寸未变、仅键帽查找图更新后轻量重建静止态 RenderEffect（避免重传全部颜色/渐变 Uniform）。 */
+    /** 在样式与尺寸未变、仅键帽查找图更新后轻量重建静止态 RenderEffect（强制 toolTransition=0 避免污染缓存）。 */
     RenderEffect refreshResting() {
         if (style == null) return null;
         if (rest != null) return rest;
+        float savedTransition = lastToolTransition;
+        if (savedTransition != 0f) setToolTransition(0f);
         rest = effect(null, style.optics.horizontal(0), style.optics.vertical(0));
+        if (savedTransition != 0f) setToolTransition(savedTransition);
         return rest;
     }
 

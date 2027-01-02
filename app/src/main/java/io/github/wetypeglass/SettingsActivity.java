@@ -849,6 +849,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         granted = StyleProvider.grant(this);
         StyleProvider.reports(this).registerOnSharedPreferenceChangeListener(reportListener);
         StyleProvider.addServiceListener(serviceListener);
+        syncRemoteIfUnedited();
         updateStatusBanner();
         int hour = DayCycle.localHour();
         if (previewHour != hour) {

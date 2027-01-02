@@ -49,6 +49,7 @@ public final class GlassHook extends XposedModule {
     private final GlassPrograms programs = new GlassPrograms();
     private final EditorTone tone = new EditorTone();
     private boolean insetsRegistered;
+    private boolean floatingHooked;
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
@@ -93,6 +94,10 @@ public final class GlassHook extends XposedModule {
             }
         }
         registerAllHooks(oldById);
+        if (oldById.containsKey(ID_WMI_ADD) || oldById.containsKey(ID_WMI_REMOVE)
+                || oldById.containsKey(ID_WMI_REMOVE_IMM)) {
+            listenForFloatingWindows(oldById);
+        }
         XposedInterface.HookHandle oldInsets = oldById.remove(ID_INSETS);
         if (oldInsets != null) {
             try {
@@ -128,7 +133,6 @@ public final class GlassHook extends XposedModule {
         listen("hideWindow", oldById);
         listen("onDestroy", oldById);
         if (Build.VERSION.SDK_INT >= 34) listenForAppearance(oldById);
-        listenForFloatingWindows(oldById);
     }
 
     private void bindHook(String id, Method method, XposedInterface.Hooker hooker,
@@ -166,8 +170,9 @@ public final class GlassHook extends XposedModule {
         }
     }
 
-    /** 监听微信输入法通过 PopupWindow 挂载的悬浮键盘窗口，为内含 ImeRootView 的浮窗启用四边全圆角毛玻璃。 */
+    /** 监听微信输入法通过 PopupWindow 挂载的悬浮键盘窗口，仅在输入法服务进程内懒加载注册。 */
     private void listenForFloatingWindows(Map<String, XposedInterface.HookHandle> oldById) {
+        if (floatingHooked) return;
         try {
             Class<?> wmi = Class.forName("android.view.WindowManagerImpl");
             Method addView = wmi.getDeclaredMethod("addView", View.class, ViewGroup.LayoutParams.class);
@@ -192,6 +197,7 @@ public final class GlassHook extends XposedModule {
             };
             bindHook(ID_WMI_REMOVE, wmi.getDeclaredMethod("removeView", View.class), removeHooker, oldById);
             bindHook(ID_WMI_REMOVE_IMM, wmi.getDeclaredMethod("removeViewImmediate", View.class), removeHooker, oldById);
+            floatingHooked = true;
         } catch (Throwable e) {
             warn("floating window hooks unavailable", e);
         }
@@ -310,6 +316,7 @@ public final class GlassHook extends XposedModule {
 
     private void attach(InputMethodService service) {
         activeService = service;
+        listenForFloatingWindows(null);
         Dialog dialog = service.getWindow();
         Window window = dialog == null ? null : dialog.getWindow();
         if (window == null || window.getAttributes().type != WindowManager.LayoutParams.TYPE_INPUT_METHOD) return;

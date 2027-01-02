@@ -147,18 +147,18 @@ public final class StyleProvider extends ContentProvider {
         if (remote == null) return;
         try {
             SharedPreferences local = localPrefs(app);
-            if (!remote.contains(KEY_JSON) && local.contains(KEY_JSON)) {
-                SharedPreferences.Editor editor = remote.edit()
-                        .putString(KEY_JSON, local.getString(KEY_JSON, null));
-                if (local.contains(BACKSPACE_ICON)) {
-                    editor.putBoolean(BACKSPACE_ICON, local.getBoolean(BACKSPACE_ICON, false));
-                }
+            boolean remoteHasData = remote.contains(KEY_JSON) || remote.contains(BACKSPACE_ICON);
+            boolean localHasData = local.contains(KEY_JSON) || local.contains(BACKSPACE_ICON);
+            if (!remoteHasData && localHasData) {
+                SharedPreferences.Editor editor = remote.edit();
+                if (local.contains(KEY_JSON)) editor.putString(KEY_JSON, local.getString(KEY_JSON, null));
+                if (local.contains(BACKSPACE_ICON)) editor.putBoolean(BACKSPACE_ICON, local.getBoolean(BACKSPACE_ICON, false));
                 editor.commit();
-            } else if (remote.contains(KEY_JSON) && !local.contains(KEY_JSON)) {
-                local.edit()
-                        .putString(KEY_JSON, remote.getString(KEY_JSON, null))
-                        .putBoolean(BACKSPACE_ICON, remote.getBoolean(BACKSPACE_ICON, false))
-                        .apply();
+            } else if (remoteHasData && !localHasData) {
+                SharedPreferences.Editor editor = local.edit();
+                if (remote.contains(KEY_JSON)) editor.putString(KEY_JSON, remote.getString(KEY_JSON, null));
+                if (remote.contains(BACKSPACE_ICON)) editor.putBoolean(BACKSPACE_ICON, remote.getBoolean(BACKSPACE_ICON, false));
+                editor.apply();
             }
         } catch (Throwable ignored) {
         }
@@ -166,10 +166,13 @@ public final class StyleProvider extends ContentProvider {
 
     static SharedPreferences themePrefs(Context context) {
         Context app = context.getApplicationContext();
-        SharedPreferences remote = remotePrefs(xposedService);
+        XposedService service = xposedService;
+        SharedPreferences remote = remotePrefs(service);
         if (remote != null) {
-            if (!remote.contains(KEY_JSON) && localPrefs(app).contains(KEY_JSON)) {
-                syncLocalToRemoteIfNeeded(app, xposedService);
+            if (!remote.contains(KEY_JSON) && !remote.contains(BACKSPACE_ICON)
+                    && (localPrefs(app).contains(KEY_JSON) || localPrefs(app).contains(BACKSPACE_ICON))) {
+                IO.execute(() -> syncLocalToRemoteIfNeeded(app, service));
+                return localPrefs(app);
             }
             return remote;
         }

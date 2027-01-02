@@ -44,7 +44,7 @@ final class StyleReader {
     private SharedPreferences remotePrefs;
     private Appearance value = cached;
     private final SharedPreferences.OnSharedPreferenceChangeListener remoteListener =
-            (prefs, key) -> load();
+            (prefs, key) -> MAIN.post(this::load);
 
     StyleReader(Context context, XposedInterface xposed, Consumer<ThemeSettings> changed) {
         this.app = context.getApplicationContext();
