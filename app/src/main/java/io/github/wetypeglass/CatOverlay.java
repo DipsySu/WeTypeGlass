@@ -14,7 +14,6 @@ import java.util.function.Supplier;
 
 /** Draw-only overlay. No window, input listener, touch target or always-running animation. */
 final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawListener {
-    private static final long IDLE_MS = 4200;
     private final KeyCat art = new KeyCat();
     private final CatMotion motion = new CatMotion();
     private final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
@@ -96,7 +95,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
         // A new editor can reuse the visible IME between two traversals.
         onPreDraw();
         if (!shown || !motion.down(x, y, extra)) return;
-        play(CatMotion.TAP_MS);
+        play(motion.tapDuration());
     }
 
     void up() { motion.up(); }
@@ -105,7 +104,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
         onPreDraw();
         if (!shown) return;
         if (animator.isRunning() || !motion.jump()) {
-            owner.postDelayed(hop, IDLE_MS);
+            owner.postDelayed(hop, motion.idleDelay());
             return;
         }
         play(CatMotion.HOP_MS);
@@ -116,7 +115,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
         animator.cancel();
         animator.setDuration(duration);
         animator.start();
-        owner.postDelayed(hop, IDLE_MS + duration);
+        owner.postDelayed(hop, motion.idleDelay() + duration);
     }
 
     void cancel() {
@@ -124,7 +123,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
         animator.cancel();
         motion.clear();
         if (owner != null) {
-            if (shown) owner.postDelayed(hop, IDLE_MS);
+            if (shown) owner.postDelayed(hop, motion.idleDelay());
             invalidateSelf();
         }
     }
@@ -147,7 +146,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
         canvas.clipRect(bounds);
         canvas.translate(bounds.left, bounds.top);
         canvas.scale(scale, scale);
-        art.draw(canvas, motion, light, tucked);
+        art.draw(canvas, motion, light, tucked, extra);
         canvas.restoreToCount(save);
     }
 

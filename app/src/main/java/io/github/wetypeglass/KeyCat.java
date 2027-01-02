@@ -52,19 +52,23 @@ final class KeyCat {
 
     private float size, perch, rise;
 
-    void draw(Canvas c, CatMotion m, boolean light, boolean tucked) {
-        // Leave the full candidate line clear, including the ears at the top of a hop.
-        size = tucked ? .80f : 1f;
-        perch = tucked ? 19f : 0f;
-        rise = tucked ? Math.min(3f, m.lift) : m.lift;
+    void draw(Canvas c, CatMotion m, boolean light, boolean tucked, float rowExtra) {
+        // Leave room for the rotated ears (88 units including the outline) along the
+        // entire jump. A shortened key row brings the legends closer to the header.
+        perch = (tucked ? 21f : 16f) + Math.min(0f, rowExtra * .5f);
+        float ceiling = tucked ? 167f : 139f;
+        float height = tucked ? 4f : 14f;
+        size = Math.min(tucked ? .80f : .92f, (CatMotion.Y + perch - ceiling - height) / 88f);
+        rise = height * Math.min(1f, m.lift / 17f);
+        float stretch = Math.min(1f - m.squash, (CatMotion.Y + perch - ceiling - rise) / (88f * size));
         int save = c.save();
-        c.translate(CatMotion.X, CatMotion.Y);
-        float floor = 1f - .017f*m.lift;
+        c.translate(m.perchX, CatMotion.Y);
+        float floor = 1f - .017f*Math.min(19f, m.lift);
         oval(c,0,5+perch,51*floor*size,6*size,light ? 0x302a1826 : 0x5021151e);
         int body = c.save();
         c.translate(m.lean,perch-rise);
         c.scale(size,size);
-        c.scale(1f + m.squash*.6f,1f - m.squash);
+        c.scale(1f + m.squash*.6f, stretch);
         tail(c,m.tail);
         oval(c,0,-14,37,17,INK);
         oval(c,0,-15,34,15,GINGER);
@@ -75,7 +79,7 @@ final class KeyCat {
         int head = c.save();
         c.translate(m.lean,perch-rise);
         c.scale(size,size);
-        c.scale(1f + m.squash*.6f,1f - m.squash);
+        c.scale(1f + m.squash*.6f, stretch);
         c.rotate(5f*m.look,0,-27);
         head(c,m);
         c.restoreToCount(head);

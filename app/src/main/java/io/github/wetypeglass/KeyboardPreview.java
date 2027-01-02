@@ -475,15 +475,19 @@ final class KeyboardPreview extends View {
             c.drawRect(0, 0, WIDTH, HEIGHT, paint);
             paint.setShader(null);
         }
+        // Keep the sample words above the whole flight path, not just the centre gap.
+        int header = c.save();
+        if (cat != null) c.translate(0, -23);
         paint.setColor(source || light ? 0xfffcfcfc : cap);
         c.drawRoundRect(18, 71, 230, 184, 22, 22, paint);
-        paint.setTextSize(68);
+        paint.setTextSize(cat == null ? 68 : 62);
         paint.setColor(accent);
         c.drawText("雾光", 124, 151, paint);
         paint.setColor(ink);
-        c.drawText("午后", cat == null ? 362 : 337, 151, paint);
-        c.drawText("微光", cat == null ? 598 : 508, 151, paint);
+        c.drawText("午后", 362, 151, paint);
+        c.drawText("微光", 598, 151, paint);
         c.drawText("五光十色", 912, 151, paint);
+        c.restoreToCount(header);
         if (!showChrome) drawExpandArrow(c, ink);
         paint.setStyle(Paint.Style.FILL);
         float radius = source ? 17f : style.roundness * 3.5f;
