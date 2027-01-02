@@ -12,7 +12,10 @@ public class View {
     public Runnable pending;
     public final ViewTreeObserver tree = new ViewTreeObserver();
     private float alpha = 1f, translationX, translationY;
+    private android.graphics.drawable.Drawable background;
 
+    public android.graphics.drawable.Drawable getBackground() { return background; }
+    public void setBackground(android.graphics.drawable.Drawable value) { background = value; }
     public View findViewById(int id) { return id == Resources.PAGES ? pages : strip; }
     public int getWidth() { return w; }
     public int getHeight() { return h; }

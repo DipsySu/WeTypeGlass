@@ -6,6 +6,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 
+import java.util.ArrayList;
 import java.util.Locale;
 
 /**
@@ -26,8 +27,11 @@ final class ImeSurface {
 
     private final ArrayMap<View, Drawable> clearedBackgrounds = new ArrayMap<>();
     private final ArrayMap<View, Float> hiddenSiblings = new ArrayMap<>();
+    private final ArrayList<View> faded = new ArrayList<>();
+    private View foreground;
 
     Inspection inspect(View inputArea, boolean verifiedHost) {
+        clearWatch();
         if (!(inputArea instanceof ViewGroup root)) {
             return new Inspection(Mode.KEYS, null, null);
         }
@@ -37,6 +41,7 @@ final class ImeSurface {
         if (richOverlay == null) {
             return new Inspection(Mode.KEYS, bgLayer, null);
         }
+        foreground = richOverlay;
         if (bgLayer != null && bgLayer.isShown() && bgLayer.getWidth() > 0 && bgLayer.getHeight() > 0) {
             return new Inspection(Mode.RICH_ISOLATED, bgLayer, richOverlay);
         }
@@ -70,11 +75,12 @@ final class ImeSurface {
             int overlayIndex = container.indexOfChild(overlaySlot);
             for (int i = 0; i < overlayIndex; i++) {
                 View sibling = container.getChildAt(i);
-                if (sibling == backgroundLayer || sibling.getVisibility() != View.VISIBLE) continue;
+                if (sibling == backgroundLayer || sibling.getVisibility() != View.VISIBLE
+                        || sibling.getAlpha() <= 0f) continue;
                 if (!hiddenSiblings.containsKey(sibling)) {
                     hiddenSiblings.put(sibling, sibling.getAlpha());
                 }
-                if (sibling.getAlpha() != 0f) sibling.setAlpha(0f);
+                sibling.setAlpha(0f);
             }
         }
     }
@@ -130,10 +136,39 @@ final class ImeSurface {
         return bg;
     }
 
-    private static View findVisibleRichMedia(View view, int depth, boolean verifiedHost) {
+    void clearWatch() {
+        foreground = null;
+        faded.clear();
+    }
+
+    // Alpha animations do not require a layout pass. On a normal key frame
+    // there are no rich candidates, so this never walks the keyboard tree.
+    boolean alphaChanged() {
+        if (foreground != null && (!foreground.isShown() || transparent(foreground))) return true;
+        for (int i = 0; i < faded.size(); i++) {
+            View view = faded.get(i);
+            if (view.isShown() && !transparent(view)) return true;
+        }
+        return false;
+    }
+
+    private boolean transparent(View view) {
+        while (true) {
+            // A lower page that we hid will be restored when the top page exits.
+            if (view.getAlpha() <= 0f && !hiddenSiblings.containsKey(view)) return true;
+            if (!(view.getParent() instanceof View parent)) return false;
+            view = parent;
+        }
+    }
+
+    private View findVisibleRichMedia(View view, int depth, boolean verifiedHost) {
         if (depth > 6 || !view.isShown() || view.getWidth() <= 0 || view.getHeight() <= 0) return null;
         String name = view.getClass().getName();
-        if (isRichMediaClass(name, verifiedHost)) return view;
+        if (isRichMediaClass(name, verifiedHost)) {
+            if (!transparent(view)) return view;
+            faded.add(view);
+            return null;
+        }
         if (view instanceof ViewGroup group) {
             for (int i = group.getChildCount() - 1; i >= 0; i--) {
                 View child = group.getChildAt(i);

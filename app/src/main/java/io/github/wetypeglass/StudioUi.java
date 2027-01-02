@@ -51,11 +51,13 @@ final class StudioUi {
     final int soft;
     final int danger;
     private final float density;
+    private final Pickers pickers;
 
-    StudioUi(Activity host, boolean light, boolean dense) {
+    StudioUi(Activity host, boolean light, boolean dense, Pickers pickers) {
         this.host = host;
         this.light = light;
         this.dense = dense;
+        this.pickers = pickers;
         largeType = host.getResources().getConfiguration().fontScale > 1.3f;
         density = host.getResources().getDisplayMetrics().density;
         ink = light ? 0xff182d37 : 0xffeff4fc;
@@ -447,6 +449,17 @@ final class StudioUi {
         return new SliderHandle(bar, number, unit);
     }
 
+    /** 同一 Activity 的深浅色板共用一份窗口清单。 */
+    static final class Pickers {
+        private final List<Picker> open = new ArrayList<>();
+        private boolean closed;
+
+        void close() {
+            closed = true;
+            for (Picker picker : List.copyOf(open)) picker.dismiss();
+        }
+    }
+
     /** 底部抽屉弹窗，顶部手柄与标题栏支持真实下拉关闭手势。 */
     final class Picker extends Dialog {
         final LinearLayout body = column();
@@ -454,6 +467,7 @@ final class StudioUi {
         private final LinearLayout bar = row();
         private LinearLayout actions = body;
         private int maxWidth = 520;
+        private Runnable release;
 
         Picker(String title) {
             super(host, light ? android.R.style.Theme_Material_Light_Dialog : android.R.style.Theme_Material_Dialog);
@@ -561,6 +575,8 @@ final class StudioUi {
             return true;
         }
 
+        void scrollToTop() { area.scrollTo(0, 0); }
+
         void note(String message) {
             TextView note = text(message,14,muted);
             note.setLineSpacing(dp(5),1);
@@ -576,8 +592,33 @@ final class StudioUi {
             actions.addView(v,p);
         }
 
+        // Dialog 的显示和关闭通知通过消息队列派发，旧窗口的通知可能迟于 onDestroy。
+        @Override public void setOnShowListener(OnShowListener listener) {
+            super.setOnShowListener(listener == null ? null : dialog -> {
+                if (!pickers.closed && isShowing()) listener.onShow(dialog);
+            });
+        }
+
+        @Override public void setOnDismissListener(OnDismissListener listener) {
+            super.setOnDismissListener(listener == null ? null : dialog -> {
+                if (!pickers.closed) listener.onDismiss(dialog);
+            });
+        }
+
+        // 注销监听和取消延迟任务必须同步执行，即使是宿主主动销毁窗口。
+        void onRelease(Runnable cleanup) {
+            release = cleanup;
+        }
+
+        @Override protected void onStop() {
+            pickers.open.remove(this);
+            if (release != null) release.run();
+            super.onStop();
+        }
+
         @Override protected void onStart() {
             super.onStart();
+            pickers.open.add(this);
             int available = host.getWindow().getDecorView().getWidth();
             // A result can arrive before the recreated activity's first layout.
             if (available <= 0) available = host.getWindowManager().getCurrentWindowMetrics().getBounds().width();

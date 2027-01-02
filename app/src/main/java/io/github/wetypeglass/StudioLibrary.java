@@ -23,12 +23,16 @@ import static io.github.wetypeglass.StudioState.MODES;
 
 /** 本机主题收藏管理弹窗，支持列表内就地排序与刷新，避免弹窗反复关闭重弹。 */
 final class StudioLibrary {
+    // Each entry owns a swatch and several controls. Keep the number of live
+    // views bounded even when a legacy library contains thousands of themes.
+    private static final int PAGE_SIZE = 32;
+    private int page;
     private final Activity host;
     private final StudioUi ui;
     private final ThemeSettings current;
     private final boolean light;
     private final Consumer<ThemeSettings> apply;
-    private final ThemeLibrary library;
+    private ThemeLibrary library;
     private final BiConsumer<String, ThemeSettings> share;
 
     StudioLibrary(Activity host, StudioUi ui, ThemeSettings current, boolean light,
@@ -43,18 +47,37 @@ final class StudioLibrary {
     }
 
     void showFavorites() {
+        if (showMigrationError(this::showFavorites)) return;
         StudioUi.Picker picker = ui.new Picker("主题收藏");
         LinearLayout listBox = ui.column();
         picker.body.addView(listBox, ui.full(WRAP_CONTENT));
-        Runnable refresh = () -> populate(picker, listBox);
-        refresh.run();
-        picker.primary("收藏当前搭配", () -> nameTheme(refresh));
+        populate(picker, listBox, library.entries(), 0);
+        picker.primary("收藏当前搭配", () -> nameTheme(() -> populate(picker, listBox, library.entries(), 0)));
         picker.show();
     }
 
-    private void populate(StudioUi.Picker picker, LinearLayout listBox) {
+    private boolean showMigrationError(Runnable retry) {
+        if (library.migration == ThemeLibrary.Migration.READY) return false;
+        StudioUi.Picker picker = ui.new Picker("暂时无法载入收藏");
+        picker.note(library.migration == ThemeLibrary.Migration.TOO_LARGE
+                ? "旧收藏文件超过 " + (LegacyPrefsXml.LIBRARY_MAX_BYTES / 1024 / 1024)
+                        + " MiB。请先在原环境中备份并缩小收藏库，再重试。"
+                : "未能迁移旧收藏。原文件已保留，暂时无法添加收藏。请检查可用存储空间后重试。");
+        picker.primary("重新读取", () -> {
+            picker.dismiss();
+            library = new ThemeLibrary(host);
+            retry.run();
+        });
+        picker.show();
+        return true;
+    }
+
+    private void populate(StudioUi.Picker picker, LinearLayout listBox, List<ThemeLibrary.Entry> entries, int requested) {
         listBox.removeAllViews();
-        List<ThemeLibrary.Entry> entries = library.entries();
+        int last = Math.max(0, (entries.size() - 1) / PAGE_SIZE);
+        int next = Math.max(0, Math.min(requested, last));
+        if (next != page) picker.scrollToTop();
+        page = next;
         if (entries.isEmpty()) {
             TextView empty = ui.text("还没有收藏。把喜欢的浅色和深色搭配存到一起，下次可以一键切换。", 14, ui.muted);
             empty.setLineSpacing(ui.dp(5), 1f);
@@ -62,10 +85,25 @@ final class StudioLibrary {
             listBox.addView(empty, ui.full(WRAP_CONTENT));
             return;
         }
-        Runnable refresh = () -> populate(picker, listBox);
-        for (int i = 0; i < entries.size(); i++) {
+        Runnable refresh = () -> populate(picker, listBox, library.entries(), page);
+        if (last > 0) navigation(picker, listBox, entries, last);
+        int end = Math.min(entries.size(), (page + 1) * PAGE_SIZE);
+        for (int i = page * PAGE_SIZE; i < end; i++) {
             addEntry(picker, listBox, entries.get(i), i, entries.size(), refresh);
         }
+        if (last > 0) navigation(picker, listBox, entries, last);
+    }
+
+    private void navigation(StudioUi.Picker picker, LinearLayout box, List<ThemeLibrary.Entry> entries, int last) {
+        LinearLayout row = ui.row();
+        TextView previous = ui.action("上一页", 14, ui.sea, () -> populate(picker, box, entries, page - 1));
+        TextView next = ui.action("下一页", 14, ui.sea, () -> populate(picker, box, entries, page + 1));
+        if (page == 0) previous.setVisibility(View.INVISIBLE);
+        if (page == last) next.setVisibility(View.INVISIBLE);
+        row.addView(previous, ui.flex(48));
+        row.addView(ui.text((page + 1) + " / " + (last + 1), 13, ui.muted), ui.size(WRAP_CONTENT, WRAP_CONTENT));
+        row.addView(next, ui.flex(48));
+        box.addView(row, ui.full(WRAP_CONTENT));
     }
 
     private void addEntry(StudioUi.Picker picker, LinearLayout listBox, ThemeLibrary.Entry entry,
@@ -185,6 +223,7 @@ final class StudioLibrary {
     }
 
     private void editName(ThemeLibrary.Entry original, String imported, Runnable onChanged) {
+        if (showMigrationError(() -> editName(original, imported, onChanged))) return;
         StudioUi.Picker picker = ui.new Picker(original != null ? "重命名收藏"
                 : imported == null ? "收藏当前主题" : "收藏导入的主题");
         if (original == null) {

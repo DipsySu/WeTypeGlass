@@ -23,7 +23,7 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
 
     ToolPanel(Runnable onSwitch) { this.onSwitch = onSwitch; }
 
-    // Called only on a geometry or style update. Reuse the page container
+    // Called on layout and style updates. Reuse the page container
     // when possible. No keyboard text, key objects or list items are needed.
     float rowExtra(View sheet, int visibleHeight, int left, int top, int[] location) {
         int width = sheet.getWidth();

@@ -69,9 +69,11 @@ jobs:
         with:
           path: .build/deps
           key: xposed-api-82
-      - name: Check manifest permissions
+      - name: Check manifest permissions and listing links
         shell: pwsh
-        run: ./tests/ManifestPermissionsTest.ps1
+        run: |
+          ./tests/ManifestPermissionsTest.ps1
+          ./tests/ListingLinksTest.ps1
       - name: Build the development APK
         shell: pwsh
         run: ./build.ps1 -BuildTools $env:BUILD_TOOLS

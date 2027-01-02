@@ -135,9 +135,11 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener,
         for (int i = decor.getChildCount()-1; i >= 0; --i) {
             View child = decor.getChildAt(i);
             if (!HINT.equals(child.getClass().getName()) || !(child instanceof ViewGroup box)
-                    || !box.isShown() || box.getChildCount()!=1
-                    || !(box.getChildAt(0) instanceof LinearLayout row) || row.getChildCount()!=1) continue;
+                    || !box.isShown() || box.getAlpha() <= 0f || box.getChildCount()!=1
+                    || !(box.getChildAt(0) instanceof LinearLayout row) || row.getChildCount()!=1
+                    || row.getAlpha() <= 0f) continue;
             View item = row.getChildAt(0);
+            if (!item.isShown() || item.getAlpha() <= 0f) continue;
             box.getLocationInWindow(pos);
             // The clear item is one sixth of the page. Its padding stays
             // fixed and its container reserves room for two items.
@@ -147,10 +149,13 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener,
                     && Math.abs((pos[1]-top+box.getHeight())*scale-(727f+3f*rowExtra))<36f
                     && near(box.getWidth(),360f*hintScale) && near(box.getHeight(),344f+2f*itemExtra)
                     && near(row.getWidth(),360f*hintScale) && near(row.getHeight(),171f+itemExtra)
-                    && near(item.getWidth(),312f*hintScale) && near(item.getHeight(),123f+itemExtra) && item.isShown())
+                    && near(item.getWidth(),312f*hintScale) && near(item.getHeight(),123f+itemExtra))
                 pulse.selected(item.isSelected());
             return;
         }
+        // A slide back can remove the whole hint before the key is released.
+        // Keep the last pose only while the visible hint is being remeasured.
+        pulse.selected(false);
     }
 
     @Override public boolean onPreDraw() {

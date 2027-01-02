@@ -73,7 +73,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private float appliedDensity;
     private float appliedPanelHint;
     private float rowExtra;
-    private ViewTreeObserver beforeDraw;
+    private boolean beforeDraw;
     private ViewTreeObserver layoutTree;
     private Backdrop backdrop;
     private final GlassPrograms programs;
@@ -101,6 +101,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         frame.addOnLayoutChangeListener(this);
         layoutTree = frame.getViewTreeObserver();
         layoutTree.addOnGlobalLayoutListener(this);
+        layoutTree.addOnPreDrawListener(this);
         try {
             if (wm != null) {
                 wm.addCrossWindowBlurEnabledListener(service.getMainExecutor(), changed);
@@ -186,7 +187,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         if (depth > 5 || !root.isShown()) return 0f;
         String name = root.getClass().getName();
         if (name.contains("QwertyKeyboard")) return 1f;
-        if (name.contains("NumberKeyboard") || name.contains("NumKeyboard")) return 2f;
+        if (KeyboardRows.pinyinNine(name) || name.contains("NumberKeyboard") || name.contains("NumKeyboard")) return 2f;
         if (name.contains("SymbolKeyboard")) return 3f;
         if (root instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -208,52 +209,55 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         geometryChanged();
     }
 
-    /** 监听子面板切入/退出与布局切换：富媒体模式比较底板与前景覆盖层，按键模式比较 panelHint。 */
+    /** 子页面就绪、切换或调整高度时，外框和可见区域都可能没有变化。 */
     @Override
     public void onGlobalLayout() {
-        if (closed || !frame.isShown()) return;
+        if (closed || beforeDraw || !frame.isShown()) return;
         ImeSurface.Inspection next = surface.inspect(frame, KeyBubbles.knownHost(frame));
         if (next.mode() != appliedMode) {
-            schedule();
-            return;
-        }
-        if (next.mode() == ImeSurface.Mode.RICH_ISOLATED) {
+            geometryChanged();
+        } else if (next.mode() == ImeSurface.Mode.RICH_ISOLATED) {
             if (next.backgroundLayer() != plateTarget || next.richOverlay() != appliedRichOverlay) {
-                schedule();
+                geometryChanged();
             }
         } else if (next.mode() == ImeSurface.Mode.KEYS) {
-            if (detectPanelHint(frame, 0) != appliedPanelHint) {
-                schedule();
+            if (detectPanelHint(frame, 0) != appliedPanelHint || (applied && rowsChanged())) {
+                geometryChanged();
             }
         }
     }
 
+    private boolean rowsChanged() {
+        frame.getLocationInWindow(pos);
+        int inset = Math.max(0, visibleTop - pos[1]);
+        return rowExtra != tools.rowExtra(frame, frame.getHeight() - inset, pos[0], pos[1] + inset, pos);
+    }
+
     private void geometryChanged() {
-        if (!applied || !frame.isShown()) {
+        if (closed || beforeDraw || !frame.isAttachedToWindow()) return;
+        if (!frame.isShown()) {
             schedule();
             return;
         }
-        if (closed || beforeDraw != null || !frame.isAttachedToWindow()) return;
+        // Coalesce changes through this traversal, including the exit from RICH_SKIP.
+        // A plain post would run after the first draw of the new page.
         if (pending) frame.removeCallbacks(this);
-        beforeDraw = frame.getViewTreeObserver();
-        beforeDraw.addOnPreDrawListener(this);
+        beforeDraw = true;
         pending = frame.postDelayed(this, 64);
     }
 
     @Override
     public boolean onPreDraw() {
+        if (closed || (!beforeDraw && !surface.alphaChanged())) return true;
         frame.removeCallbacks(this);
         run();
         return true;
     }
 
-    private void removePreDraw() {
-        if (beforeDraw != null && beforeDraw.isAlive()) beforeDraw.removeOnPreDrawListener(this);
-        beforeDraw = null;
-    }
-
     @Override
     public void onViewAttachedToWindow(View v) {
+        // Android merges the floating observer into the window on attach.
+        layoutTree = frame.getViewTreeObserver();
         schedule();
     }
 
@@ -264,9 +268,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
 
     @Override
     public void run() {
-        removePreDraw();
+        beforeDraw = false;
         pending = false;
         if (closed) return;
+        surface.clearWatch();
         try {
             int w = frame.getWidth();
             int h = frame.getHeight();
@@ -587,8 +592,11 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         }
         styles.stop();
         frame.removeCallbacks(this);
-        removePreDraw();
-        if (layoutTree != null && layoutTree.isAlive()) layoutTree.removeOnGlobalLayoutListener(this);
+        surface.clearWatch();
+        if (layoutTree != null && layoutTree.isAlive()) {
+            layoutTree.removeOnGlobalLayoutListener(this);
+            layoutTree.removeOnPreDrawListener(this);
+        }
         layoutTree = null;
         frame.removeOnAttachStateChangeListener(this);
         frame.removeOnLayoutChangeListener(this);

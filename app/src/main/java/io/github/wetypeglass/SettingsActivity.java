@@ -50,7 +50,8 @@ public final class SettingsActivity extends Activity implements StudioHost {
     private StudioImage image;
     private StudioGradient gradient;
     private boolean editingHues;
-    private record Session(StudioHistory history, ImageDraft draft, StudioGradient.Draft gradient) {}
+    private record Session(StudioSession settings, ImageDraft draft, StudioGradient.Draft gradient) {}
+    private final StudioUi.Pickers pickers = new StudioUi.Pickers();
     private StudioUi ui;
     private SharedPreferences uiPrefs;
 
@@ -98,17 +99,17 @@ public final class SettingsActivity extends Activity implements StudioHost {
         Configuration config = getResources().getConfiguration();
         boolean daylight = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
         previewHour = DayCycle.localHour();
-        ThemeSettings persisted = StyleProvider.read(this);
-        themeSaves = new StudioSave<>(persisted);
-        backspaceIcon = StyleProvider.backspaceIcon(this);
-        backspaceSaves = new StudioSave<>(backspaceIcon);
-        keyCat = StyleProvider.keyCat(this);
-        catSaves = new StudioSave<>(keyCat);
         Object previous = getLastNonConfigurationInstance();
         Session session = previous instanceof Session prior ? prior : null;
-        history = session != null && session.history.current().equals(persisted)
-                ? session.history : new StudioHistory(persisted);
-        state = new StudioState(persisted, bundle == null ? daylight : bundle.getBoolean("light", daylight));
+        StudioSession settings = StudioSession.restore(session == null ? null : session.settings,
+                StyleProvider.read(this), StyleProvider.backspaceIcon(this), StyleProvider.keyCat(this));
+        themeSaves = settings.themeSaves();
+        backspaceIcon = settings.backspaceIcon();
+        backspaceSaves = settings.backspaceSaves();
+        keyCat = settings.keyCat();
+        catSaves = settings.catSaves();
+        history = settings.history();
+        state = new StudioState(settings.theme(), bundle == null ? daylight : bundle.getBoolean("light", daylight));
         state.tab = StudioState.THEMES;
         uiPrefs = StudioPreferences.open(this, StyleProvider.isModuleActivated(this));
         dragHintDismissed = uiPrefs.getBoolean("dragHintSeen", false);
@@ -124,7 +125,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         narrow = config.screenWidthDp < 355 || config.fontScale > 1.12f;
         shortWindow = config.screenHeightDp < 620 || config.screenWidthDp > config.screenHeightDp
                 || (config.fontScale > 1.3f && config.screenHeightDp < 710);
-        ui = new StudioUi(this, state.light, dense);
+        ui = new StudioUi(this, state.light, dense, pickers);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
@@ -247,7 +248,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     /** 仅在初始化或浅/深色主题色板切换时重建框架与 Tab 实例；日常编辑走就地 bind。 */
     private void rebuildSurfaceForPalette() {
-        if (ui.light != state.light) ui = new StudioUi(this, state.light, dense);
+        if (ui.light != state.light) ui = new StudioUi(this, state.light, dense, pickers);
         int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         WindowInsetsController controller = getWindow().getInsetsController();
@@ -905,12 +906,13 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     @Override
     public void onCommit() {
+        // 自定义色卡从历史读取配色，松手后先记录最终值再刷新卡片。
+        save();
         if (editingHues) {
             editingHues = false;
             StudioPalette.remember(this, state);
             bindActiveTab();
         }
-        save();
     }
 
     @Override
@@ -928,7 +930,9 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     @Override
     public Object onRetainNonConfigurationInstance() {
-        return new Session(history, image.previewDraft(), gradient == null ? null : gradient.draft());
+        StudioSession settings = new StudioSession(state.theme, history, themeSaves,
+                backspaceIcon, backspaceSaves, keyCat, catSaves);
+        return new Session(settings, image.previewDraft(), gradient == null ? null : gradient.draft());
     }
 
     @Override
@@ -963,8 +967,9 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     @Override
     protected void onDestroy() {
+        pickers.close();
         image.close();
-        if (gradient != null) gradient.close();
+        gradient = null;
         super.onDestroy();
     }
 
