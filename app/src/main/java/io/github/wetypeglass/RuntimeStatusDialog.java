@@ -1,6 +1,14 @@
 package io.github.wetypeglass;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PersistableBundle;
+import android.widget.Toast;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.text.format.DateUtils;
@@ -41,26 +49,40 @@ final class RuntimeStatusDialog {
         picker.body.addView(runtime, ui.full(WRAP_CONTENT));
         ui.divider(picker.body);
         picker.body.addView(status, ui.full(WRAP_CONTENT));
+        TextView report = ui.text("", 13, ui.ink);
+        report.setLineSpacing(ui.dp(4), 1);
+        ui.pad(report, 0, 12, 0, 0);
+        ui.divider(picker.body);
+        picker.body.addView(report, ui.full(WRAP_CONTENT));
+        picker.primary("复制兼容性报告", () -> copyReport(host, report.getText().toString()));
+        picker.note("只复制上方的兼容性报告，供你自行分享。不会附带输入内容、候选词或当前应用。");
         Runnable refresh = () -> {
-            runtime.setText(runtimeText(host, granted, installed));
+            GlassStatus snapshot = validStatus(host, installed);
+            PackageInfo ime = null;
+            try { ime = host.getPackageManager().getPackageInfo(StyleProvider.TARGET, 0); }
+            catch (Exception ignored) { /* No visible host package. */ }
+            report.setText(reportText(host, snapshot, ime));
+            runtime.setText(runtimeText(host, snapshot, ime));
             boolean active = StyleProvider.isModuleActivated(host);
             status.setText(!active ? "模块尚未连接到 libxposed API 102 框架，请在管理器启用本模块"
                     : !granted ? "已保存到本机，请确认已安装微信输入法"
                     : "已启用 libxposed API 102 RemotePreferences 实时同步、热重载与动态结构探测");
         };
         SharedPreferences reports = StyleProvider.reports(host);
+        Handler main = new Handler(Looper.getMainLooper());
         SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
-            runtime.removeCallbacks(refresh);
-            runtime.post(refresh);
+            if (!picker.isShowing()) return;
+            main.removeCallbacks(refresh);
+            main.post(refresh);
         };
         Runnable serviceListener = () -> {
-            runtime.removeCallbacks(refresh);
-            runtime.post(refresh);
+            main.removeCallbacks(refresh);
+            main.post(refresh);
         };
-        picker.setOnDismissListener(d -> {
+        picker.onRelease(() -> {
             reports.unregisterOnSharedPreferenceChangeListener(listener);
             StyleProvider.removeServiceListener(serviceListener);
-            runtime.removeCallbacks(refresh);
+            main.removeCallbacks(refresh);
         });
         reports.registerOnSharedPreferenceChangeListener(listener);
         StyleProvider.addServiceListener(serviceListener);
@@ -72,11 +94,10 @@ final class RuntimeStatusDialog {
         GlassStatus s = StyleProvider.status(host);
         long time = StyleProvider.statusTime(host);
         long now = System.currentTimeMillis();
-        if (s != null && time < installed && installed <= now) return null;
-        return s;
+        return CompatibilityReport.current(s, time, installed, now);
     }
 
-    private static String runtimeText(Activity host, boolean granted, long installed) {
+    private static String runtimeText(Activity host, GlassStatus s, PackageInfo ime) {
         StringBuilder out = new StringBuilder();
         boolean active = StyleProvider.isModuleActivated(host);
         String fw = StyleProvider.frameworkLabel();
@@ -84,7 +105,6 @@ final class RuntimeStatusDialog {
                 ? (fw != null ? fw : "libxposed API 102")
                         + (StyleProvider.hasRemotePreferences() ? "（RemotePreferences 实时同步）" : "（无 RemotePreferences）")
                 : "未连接（需 libxposed API 102）");
-        GlassStatus s = validStatus(host, installed);
         long time = StyleProvider.statusTime(host);
         long now = System.currentTimeMillis();
         if (s == null) {
@@ -106,13 +126,12 @@ final class RuntimeStatusDialog {
                     : "不透明底板，系统模糊未开启或不可用");
             out.append("\n探测：").append(formatProbes(s));
         }
-        try {
-            PackageInfo ime = host.getPackageManager().getPackageInfo(StyleProvider.TARGET, 0);
+        if (ime == null) {
+            out.append("\n宿主：未找到微信输入法");
+        } else {
             out.append("\n宿主：微信输入法 ").append(ime.versionName)
                     .append("（").append(ime.getLongVersionCode()).append(" · 动态适配")
                     .append(active && StyleProvider.isScopeActive() ? " · 作用域已锁定" : "").append("）");
-        } catch (Exception e) {
-            out.append("\n宿主：未找到微信输入法");
         }
         out.append("\n表情：富媒体分层隔离（氛围底板 + 原色表情包）");
         if (s != null && time > 0) {
@@ -135,5 +154,33 @@ final class RuntimeStatusDialog {
     private static void appendProbe(StringBuilder out, String label, boolean ok) {
         if (out.length() > 0) out.append("  ");
         out.append(label).append(ok ? "✓" : "○");
+    }
+
+    private static String reportText(Activity host, GlassStatus status, PackageInfo ime) {
+        String module = null;
+        try {
+            module = host.getPackageManager().getPackageInfo(host.getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        long imeCode = ime == null ? -1 : ime.getLongVersionCode();
+        return CompatibilityReport.format(Build.MANUFACTURER, Build.MODEL, Build.VERSION.RELEASE,
+                Build.VERSION.SDK_INT, ime == null ? null : ime.versionName, imeCode,
+                imeCode, module, ModuleIdentity.VERSION_CODE, status);
+    }
+
+    private static void copyReport(Activity host, String visibleText) {
+        ClipboardManager clipboard = host.getSystemService(ClipboardManager.class);
+        if (clipboard != null) {
+            try {
+                ClipData clip = ClipData.newPlainText("雾光兼容性报告", visibleText);
+                PersistableBundle flags = new PersistableBundle();
+                flags.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+                clip.getDescription().setExtras(flags);
+                clipboard.setPrimaryClip(clip);
+                return;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        Toast.makeText(host, "未能复制，请检查系统剪贴板设置", Toast.LENGTH_SHORT).show();
     }
 }

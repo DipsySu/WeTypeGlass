@@ -5,6 +5,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.UriPermission;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
@@ -189,6 +190,18 @@ public final class StyleProvider extends ContentProvider {
         } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
             return false;
         }
+    }
+
+    /**
+     * True once the IME has read the theme and kept the grant. Until then a
+     * force stop of either app silently drops it, so the page must say so.
+     */
+    static boolean linked(Context context) {
+        try {
+            for (UriPermission p : context.getContentResolver().getOutgoingPersistedUriPermissions())
+                if (URI.equals(p.getUri()) && p.isReadPermission()) return true;
+        } catch (RuntimeException ignored) { /* treat as not linked */ }
+        return false;
     }
 
     static ThemeSettings read(Context context) {

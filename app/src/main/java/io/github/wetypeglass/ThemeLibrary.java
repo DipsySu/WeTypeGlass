@@ -39,14 +39,28 @@ final class ThemeLibrary {
         }
     }
 
+    enum Migration { READY, TOO_LARGE, FAILED }
+
     private final SharedPreferences preferences;
+    final Migration migration;
 
     ThemeLibrary(Context context) {
         preferences = context.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        migration = Migration.READY;
+    }
+
+    static boolean isStoredArray(String json) {
+        try {
+            ThemeCodec.splitJsonArrayElements(json);
+            return true;
+        } catch (ThemeFormatException ignored) {
+            return false;
+        }
     }
 
     List<Entry> entries() {
         List<Stored> stored = readStored();
+        if (stored == null) return Collections.emptyList();
         List<Entry> visible = new ArrayList<>(stored.size());
         for (Stored item : stored) {
             if (item.entry != null) visible.add(item.entry);
@@ -58,6 +72,7 @@ final class ThemeLibrary {
         String clean = cleanName(name);
         if (clean == null || settings == null) return false;
         List<Stored> next = readStored();
+        if (next == null) return false;
         removeNamed(next, clean);
         next.add(0, new Stored(new Entry(clean, settings), null));
         preferences.edit().putString(KEY, encodeStored(next)).apply();
@@ -68,6 +83,7 @@ final class ThemeLibrary {
         String clean = cleanName(name);
         if (clean == null) return false;
         List<Stored> next = readStored();
+        if (next == null) return false;
         int position = -1;
         for (int i = 0; i < next.size(); i++) {
             Entry entry = next.get(i).entry;
@@ -84,6 +100,7 @@ final class ThemeLibrary {
     boolean move(String name, int direction) {
         if (direction != -1 && direction != 1) return false;
         List<Stored> next = readStored();
+        if (next == null) return false;
         int current = -1;
         for (int i = 0; i < next.size(); i++) {
             Entry entry = next.get(i).entry;
@@ -107,17 +124,19 @@ final class ThemeLibrary {
         String clean = cleanName(name);
         if (clean == null) return false;
         List<Stored> next = readStored();
-        if (!removeNamed(next, clean)) return false;
+        if (next == null || !removeNamed(next, clean)) return false;
         preferences.edit().putString(KEY, encodeStored(next)).apply();
         return true;
     }
 
     private List<Stored> readStored() {
+        // 阻止首笔编辑生成 entries 键，否则重新打开时会永久跳过尚未成功的迁移。
+        if (migration != Migration.READY) return null;
         String saved;
         try {
             saved = preferences.getString(KEY, "[]");
         } catch (RuntimeException ignored) {
-            return new ArrayList<>();
+            return null;
         }
         return parseStored(saved);
     }

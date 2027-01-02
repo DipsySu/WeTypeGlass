@@ -33,9 +33,7 @@ foreach ($path in $inputs.Keys) {
     if ($path -eq 'repo/README.md') {
         $md = Get-Content -LiteralPath $file -Raw -Encoding utf8
         if ($md -cne (Get-PublicReadme $src) -or !$md.Contains($plan.packageName)) { throw 'Listing does not match the current project.' }
-        foreach ($match in [regex]::Matches($md,'(?:\(|src=")\./([^"\)]+)')) {
-            if ("repo/$($match.Groups[1].Value)" -cnotin $inputs.Keys) { throw 'Broken local README link.' }
-        }
+        Assert-LspReadmeLinks $md $inputs.Keys
     } elseif ((Get-FileHash -LiteralPath $file).Hash -cne (Get-FileHash -LiteralPath $src).Hash) {
         throw "Stale or modified staged file: $path"
     }

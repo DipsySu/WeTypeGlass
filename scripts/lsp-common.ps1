@@ -53,3 +53,15 @@ function Assert-LspPermissions([string] $Tree, [string] $PackageName) {
         throw 'Expected zero declared or requested permissions in the API 102 module manifest.'
     }
 }
+
+# Staged paths are case-sensitive. Source-only documents must use repository links.
+function Assert-LspReadmeLinks([string] $Markdown, [string[]] $Paths) {
+    $links = @()
+    $links += [regex]::Matches($Markdown, '\]\(([^)\s]+)(?:\s+"[^"]*")?\)') | ForEach-Object { $_.Groups[1].Value }
+    $links += [regex]::Matches($Markdown, '(?:src|href)="([^"]+)"') | ForEach-Object { $_.Groups[1].Value }
+    foreach ($link in ($links | Select-Object -Unique)) {
+        if ($link -match '^(?:#|[A-Za-z][A-Za-z0-9+.-]*:|//)') { continue }
+        $relative = ($link -replace '^\./', '') -replace '[?#].*$', ''
+        if ("repo/$relative" -cnotin $Paths) { throw "Broken local README link: $link" }
+    }
+}

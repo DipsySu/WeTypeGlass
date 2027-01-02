@@ -17,6 +17,10 @@ interface StudioHost {
     void onApplyCurated(CuratedThemes.Theme item);
     void onImportTheme();
     void onShareCurrent();
+    GlassStyle customStyle();
+    void onEditGradient();
+    void onPickImage();
+    void onPickRecent(RecentColors.Pick pick);
     void onGradientSelected(int id, int hue1, int hue2, boolean commit);
     void onDialChanged(StudioState.Dial dial, int value, boolean recolor);
     void onStyleMutated(boolean recolor, boolean updateProfiles);

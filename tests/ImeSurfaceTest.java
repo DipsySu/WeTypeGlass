@@ -30,6 +30,16 @@ public final class ImeSurfaceTest {
         check(!ImeSurface.isRichMediaClass("android.widget.FrameLayout"),
                 "android framework view ignored");
         check(!ImeSurface.isRichMediaClass(null), "null ignored");
+        String prefix = "com.tencent.wetype.plugin.hld.keyboard.";
+        for (String panel : new String[]{"selfdraw.HandWriteKeyboard", "selfdraw.HandWriteFullScreenKeyboard",
+                "selfdraw.S28HandwriteT26Keyboard", "S28HandwriteT26Keyboard"}) {
+            check(!ImeSurface.isRichMediaClass(prefix + panel, true), "verified key sheet: " + panel);
+            check(ImeSurface.isRichMediaClass(prefix + panel, false), "unknown host: " + panel);
+        }
+        check(ImeSurface.isRichMediaClass(prefix + "selfdraw.HandWriteKeyboardOther", true),
+                "unrecognised handwriting keyboard still isolated");
+        check(ImeSurface.isRichMediaClass(prefix + "selfdraw.S11EmojiKeyboard", true),
+                "emoji still isolated on verified host");
         System.out.println("Passed: ImeSurface rich media class classification");
     }
 }

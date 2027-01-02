@@ -9,9 +9,14 @@ import android.graphics.Shader;
 
 import java.util.Arrays;
 
-/** 渐变调色板定义、零权限 Material You 系统壁纸动态色板与着色器 uniform 绑定。 */
+/** 渐变调色板定义、零权限 Material You 系统壁纸动态色板、多色渐变与着色器 uniform 绑定。 */
 final class GradientPalette {
     private GradientPalette() {}
+
+    static String label(GlassStyle style) {
+        if (style.photo!=null) return "原调";
+        return style.ramp == null ? NAMES[style.gradient] : style.ramp.size()+" 色";
+    }
 
     static final String[] NAMES = {
             "原色", "雾光", "香槟", "抹茶", "东京夜", "加州霞", "冰川", "紫藤", "自定义",
@@ -19,6 +24,9 @@ final class GradientPalette {
             "随壁纸"
     };
 
+    // Straight sRGB stops. The material adapts their luminance to the keyboard.
+    // 2–3: Champagne Fig and Matcha Dew. 4–5: Tokyo Midnight and California Haze.
+    // 6–7: Glacier Mist and Wisteria Air.
     static final int[][] COLORS = {
             {0xffe6e8ec, 0xffc1c7cf, 0xff69717c, 0xff30343b},
             {0xff609aca, 0xff359a95, 0xff50407c, 0xffdf9670},
@@ -28,7 +36,9 @@ final class GradientPalette {
             {0xfffce3c4, 0xffe08266, 0xff6a587b, 0xff181722},
             {0xffffffff, 0xffa2efe8, 0xff70c4fa, 0xff4e8bff},
             {0xffffffff, 0xfff7c2e4, 0xffc6a8fc, 0xff87a8ff},
-            null, // 8 为用户自定义双色混合
+            null, // 8 resolves to an editable pair, photo pigments or custom colour nodes.
+            // Painting series, in plate order from guanmo_ai/status/2136753886832558090.
+            // Paper, left pigment, right pigment, ink.
             {0xfff8eeea, 0xffdb5a46, 0xff2b3f6e, 0xff0e111e},
             {0xfffaf2df, 0xffe6b84c, 0xff6b3552, 0xff171014},
             {0xfff5f7f6, 0xff46c2bd, 0xffd46d5e, 0xff121b1e},
@@ -94,8 +104,10 @@ final class GradientPalette {
         return style == null ? 0xff07c160 : style.accent;
     }
 
+    /** 四锚点色标：支持随壁纸动态取色、多色节点渐变、原调取色与预设配色。 */
     static int[] stops(GlassStyle style) {
         if (style.gradient == GlassStyle.WALLPAPER) return monetStops;
+        if (style.ramp != null) return RampField.stops(style.ramp);
         return style.gradient == GlassStyle.CUSTOM ? style.customStops() : COLORS[style.gradient];
     }
 
@@ -113,41 +125,76 @@ final class GradientPalette {
         return 0xff000000 | (r << 16) | (g << 8) | bl;
     }
 
+    static int[] nodeColors(ColorRamp ramp) { return RampField.colors(ramp); }
+
+    static float[] nodePositions(ColorRamp ramp) { return RampField.positions(ramp); }
+
+    static LinearGradient nodeGradient(ColorRamp ramp,float x,float y,float width,float height) {
+        float w = Math.max(1f,width), h = Math.max(1f,height);
+        float[] axis = RampField.axis(ramp.angle(),w,h);
+        // Invert t=0.5+dot(uv-0.5,axis) for Canvas pixel coordinates.
+        float dx = axis[0]/w, dy = axis[1]/h;
+        float half = .5f/(dx*dx+dy*dy);
+        float cx = x+w*.5f, cy = y+h*.5f;
+        return new LinearGradient(cx-dx*half,cy-dy*half,cx+dx*half,cy+dy*half,
+                nodeColors(ramp),nodePositions(ramp),Shader.TileMode.CLAMP);
+    }
+
+    /** 单个材质实例独占自己的着色器缓存，按键不触发重编译。 */
+    static final class Programs {
+        private final String source;
+        private RuntimeShader original, multi;
+
+        Programs(String source) { this.source = source; }
+
+        RuntimeShader select(GlassStyle style) {
+            if (style.ramp == null) {
+                if (original == null) original = new RuntimeShader(source);
+                return original;
+            }
+            if (multi == null) multi = new RuntimeShader(RampField.source(source));
+            return multi;
+        }
+    }
+
+    static void project(RuntimeShader shader,ColorRamp ramp,float width,float height) {
+        if (ramp != null) shader.setFloatUniform("rampAxis",RampField.axis(ramp.angle(),width,height));
+    }
+
     /** 名画与壁纸渐变的轻量化 Canvas 渲染，用于色卡缩略图与软件预览降级。 */
     static Shader painting(int[] colors, float x, float y, float width, float height) {
-        Shader pigments = new LinearGradient(
-                x + width * .21f, y + height * .50f, x + width * .79f, y + height * .54f,
-                colors[1], colors[2], Shader.TileMode.CLAMP);
-        Shader wash = new LinearGradient(
-                x, y, x + width * .05f, y + height,
-                new int[]{colors[0], colors[0] & 0xffffff, colors[3] & 0xffffff, colors[3]},
-                new float[]{.04f, .43f, .50f, .95f}, Shader.TileMode.CLAMP);
-        return new ComposeShader(pigments, wash, PorterDuff.Mode.SRC_OVER);
+        Shader pigments = new LinearGradient(x+width*.21f,y+height*.50f,x+width*.79f,y+height*.54f,
+                colors[1],colors[2],Shader.TileMode.CLAMP);
+        Shader wash = new LinearGradient(x,y,x+width*.05f,y+height,
+                new int[]{colors[0],colors[0]&0xffffff,colors[3]&0xffffff,colors[3]},
+                new float[]{.04f,.43f,.50f,.95f},Shader.TileMode.CLAMP);
+        return new ComposeShader(pigments,wash,PorterDuff.Mode.SRC_OVER);
     }
 
     static void bind(RuntimeShader shader, GlassStyle style) {
         shader.setFloatUniform("gradient", (float) style.gradient);
         shader.setFloatUniform("strength", style.tintStrength());
-        shader.setFloatUniform("warmth", DayCycle.warmth(style.optics.cycle()));
-        shader.setFloatUniform("finish", (float) style.optics.finish());
-        shader.setFloatUniform("pattern", (float) style.optics.shape());
+        shader.setFloatUniform("warmth",DayCycle.warmth(style.optics.cycle()));
+        shader.setFloatUniform("finish", (float)style.optics.finish());
+        shader.setFloatUniform("pattern", (float)style.optics.shape());
+        if (style.ramp != null) shader.setFloatUniform("rampStops",RampField.coordinates(style.ramp));
         int[] stops = stops(style);
         for (int i = 0; i < stops.length; i++) {
             int rgb = stops[i];
-            shader.setFloatUniform("tint" + i,
-                    ((rgb >>> 16) & 255) / 255f,
-                    ((rgb >>> 8) & 255) / 255f,
-                    (rgb & 255) / 255f);
+            shader.setFloatUniform("tint" + i, ((rgb >>> 16) & 255) / 255f,
+                    ((rgb >>> 8) & 255) / 255f, (rgb & 255) / 255f);
         }
     }
 
-    /** 每帧预计算光照入射方向，避免片元内重复开方归一化。 */
+    // The keyboard and its floating preview share the same projected light.
+    // Compute direction once per effect snapshot, never once per pixel.
     static void position(RuntimeShader shader, float x, float y) {
-        shader.setFloatUniform("tilt", x, y);
-        float dx = x / .22f;
-        float dy = y / .18f;
-        float length = dx * dx + dy * dy;
-        float scale = length > 1f ? 1f / (float) Math.sqrt(length) : 1f;
-        shader.setFloatUniform("incident", dx * scale, dy * scale);
+        shader.setFloatUniform("tilt",x,y);
+        float dx = x / .22f, dy = y / .18f;
+        float length = dx*dx + dy*dy;
+        float scale = length > 1f ? 1f/(float)Math.sqrt(length) : 1f;
+        shader.setFloatUniform("incident",dx*scale,dy*scale);
     }
+
+    static final String FIELD = ShaderSources.PALETTE_FIELD;
 }

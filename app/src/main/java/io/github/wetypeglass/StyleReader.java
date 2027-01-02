@@ -2,6 +2,7 @@ package io.github.wetypeglass;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.os.Handler;
@@ -26,11 +27,11 @@ final class StyleReader {
         return t;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final String KEPT = "wetypeglass-style-v2";
+    private static final String KEPT = "wetypeglass-style-v2-" + ModuleIdentity.AUTHORITY;
 
     private record Appearance(ThemeSettings theme, boolean backspaceIcon) {}
 
-    private static volatile Appearance cached = new Appearance(ThemeSettings.DEFAULT, false);
+    private static volatile Appearance cached;
 
     private final Context app;
     private final ContentResolver resolver;
@@ -39,10 +40,10 @@ final class StyleReader {
     private volatile boolean closed;
     private boolean reading;
     private boolean refresh;
-    private boolean settled;
+    private boolean persisted;
     private GlassStatus reported;
     private SharedPreferences remotePrefs;
-    private Appearance value = cached;
+    private Appearance value = cached != null ? cached : new Appearance(ThemeSettings.DEFAULT, false);
     private final SharedPreferences.OnSharedPreferenceChangeListener remoteListener =
             (prefs, key) -> MAIN.post(this::load);
 
@@ -68,12 +69,13 @@ final class StyleReader {
             return;
         }
         reading = true;
+        boolean cold = cached == null;
         IO.execute(() -> {
             if (closed) return;
             Appearance read = fetchFromRemotePreferences();
             if (read != null) keep(read);
-            else if (!settled) read = kept();
-            settled = true;
+            // 仅在进程首次未读到远端配置时回退本地缓存；后续单次读取失败保留当前有效外观。
+            else if (cold) read = kept();
             Appearance result = read;
             MAIN.post(() -> {
                 if (closed) return;
@@ -117,12 +119,25 @@ final class StyleReader {
         return null;
     }
 
+    // The fast XPrefs path can read a theme without ever querying the provider.
+    // The status endpoint still needs its read grant after the temporary grant expires.
+    private void keepGrant() {
+        if (persisted) return;
+        try {
+            resolver.takePersistableUriPermission(StyleProvider.URI, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            persisted = true;
+        } catch (RuntimeException ignored) {
+            // A later visit to settings can grant persistable access.
+        }
+    }
+
     void report(GlassStatus status) {
         if (closed) return;
         IO.execute(() -> {
-            if (status.equals(reported)) return;
+            if (status.equals(reported) && persisted) return;
             try (Cursor ignored = resolver.query(
                     StyleProvider.URI, null, GlassStatus.SELECTION, status.encode(), null)) {
+                keepGrant();
                 reported = status;
             } catch (RuntimeException ignored) {
             }

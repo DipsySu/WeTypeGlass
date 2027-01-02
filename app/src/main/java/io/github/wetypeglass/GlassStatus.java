@@ -7,6 +7,7 @@ final class GlassStatus {
     static final int SKIPPED = 3;
     /** 键盘弹出但玻璃渲染初始化失败。 */
     static final int FAILED = 4;
+    static final float MIN_TALL = 960f, MAX_TALL = 1060f;
     static final String SELECTION = "status";
     static final long SETTLED = 1000;
     /** 运行时动态探测命中位掩码。 */
@@ -44,6 +45,15 @@ final class GlassStatus {
 
     boolean hasProbe(int bit) {
         return (probes & bit) != 0;
+    }
+
+    float tall() {
+        return sheet * 1272f / width;
+    }
+
+    boolean fits() {
+        float tall = tall();
+        return tall >= MIN_TALL && tall <= MAX_TALL;
     }
 
     String[] encode() {

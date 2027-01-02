@@ -97,6 +97,29 @@ public final class ThemeFileTest {
                     "named palette file " + preset);
         }
 
+        ColorRamp ramp = new ColorRamp(15, new int[]{0, 40, 100}, new int[]{359, 82, 5});
+        PhotoTone photo = new PhotoTone(0xffb0c5da, 0xffcac7c5, 0xffe2c8ad);
+        ThemeSettings multi = settings.withStyle(true, light.withRamp(ramp));
+        ThemeSettings original = multi.withStyle(false, dark.withPhoto(photo)).withMode(GlassStyle.DARK);
+        for (ThemeSettings extended : new ThemeSettings[]{multi, original}) {
+            byte[] exported = ThemeFile.encode("混色", extended);
+            String expected = extended == multi ? "WeTypeGlass/2\n" : "WeTypeGlass/3\n";
+            check(new String(exported, StandardCharsets.UTF_8).startsWith(expected), "lossless export version");
+            check(Arrays.equals(exported, ThemeFile.encodeRows("混色", extended)), "canonical extension export");
+            check(extended.equals(ThemeFile.decode(new ByteArrayInputStream(exported)).settings()),
+                    "default export preserves gradient and photo colors");
+            check(extended.equals(ThemeSettings.fromStoredPayload(extended.toJson())), "IPC preserves extensions");
+            try {
+                ThemeFile.encodeV1("混色", extended);
+                throw new AssertionError("v1 silently lost gradient data");
+            } catch (ThemeFormatException unsupported) {
+                check(unsupported.reason == ThemeFormatException.Reason.UNSUPPORTED_VERSION, "v1 extension error");
+            }
+        }
+        check(original.light.ramp.equals(ramp) && original.dark.photo.equals(photo), "mode change preserved colors");
+        check(ThemeSettings.tryFromJson(original.toJson().replace("B0C5DA", "0000FF")) == null,
+                "invalid color extension must not replace a cached theme");
+
         rejects(stable.replace("\"version\":2", "\"version\":3"),
                 ThemeFormatException.Reason.UNSUPPORTED_VERSION, "future version detected");
         rejects(stable.replace("\"v\":2", "\"v\":3"),

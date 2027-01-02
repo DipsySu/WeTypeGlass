@@ -27,8 +27,12 @@ function Invoke-BuildTool([string] $Program, [string[]] $Arguments) {
 }
 
 function ConvertTo-JavaStringLiteral([string] $Text) {
-    $escaped = $Text.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", "\n`"`n            + `"")
-    return '"' + $escaped + '"'
+    # Keep each constant below the JVM limit, even for expanded multi-stop shaders.
+    $parts = for ($i = 0; $i -lt $Text.Length; $i += 12000) {
+        $part = $Text.Substring($i, [Math]::Min(12000, $Text.Length - $i))
+        '"' + $part.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", '\n') + '"'
+    }
+    return 'String.join("", ' + ($parts -join ",`n            ") + ')'
 }
 
 function Get-MavenAarClassesJar([string] $Artifact, [string] $Version, [string] $ExpectedSha256,
@@ -68,7 +72,7 @@ function Write-ShaderSources([string] $ShaderDir, [string] $OutFile) {
     $bubble = (Get-Content -LiteralPath (Join-Path $ShaderDir 'key_bubble.agsl') -Raw -Encoding utf8).Replace("`r`n", "`n")
     $plate = (Get-Content -LiteralPath (Join-Path $ShaderDir 'plate_backdrop.agsl') -Raw -Encoding utf8).Replace("`r`n", "`n")
     $marker = '// @include palette_field.agsl'
-    if (!$sheet.Contains($marker) -or !$bubble.Contains($marker) -or !$plate.Contains($marker)) {
+    if (@($sheet, $bubble, $plate).Where({ ([regex]::Matches($_, [regex]::Escape($marker))).Count -ne 1 }).Count) {
         throw 'AGSL shader missing palette_field include marker.'
     }
     $sheetFull = $sheet.Replace($marker, $field)
@@ -80,6 +84,8 @@ package io.github.wetypeglass;
 /** 编译期由 assets/shaders/*.agsl 生成的着色器常量。 */
 final class ShaderSources {
     private ShaderSources() {}
+
+    static final String PALETTE_FIELD = $(ConvertTo-JavaStringLiteral $field);
 
     static final String GLASS_SHEET = $(ConvertTo-JavaStringLiteral $sheetFull);
 
@@ -192,56 +198,13 @@ New-Item -ItemType Directory -Force -Path "$cache\deps", "$work\classes", "$work
 
 try {
     if ($RunTests) {
-        $tests = Join-Path $PSScriptRoot 'tests'
-        & "$tests\ManifestPermissionsTest.ps1"
-        $testClasses = New-Item -ItemType Directory -Path "$work\test-classes"
-        Invoke-BuildTool "$bin\javac.exe" @('--release', '17', '-proc:none', '-encoding', 'UTF-8',
-            '-classpath', $platform, '-d', $testClasses.FullName,
-            "$app\java\io\github\wetypeglass\EditorTone.java", "$tests\EditorToneTest.java",
-            "$app\java\io\github\wetypeglass\Optics.java",
-            "$app\java\io\github\wetypeglass\GlassStyle.java", "$tests\GlassStyleTest.java",
-            "$app\java\io\github\wetypeglass\ThemeFormatException.java",
-            "$app\java\io\github\wetypeglass\ThemeCodec.java",
-            "$app\java\io\github\wetypeglass\ThemeSettings.java", "$tests\ThemeSettingsTest.java",
-            "$app\java\io\github\wetypeglass\ThemeLibrary.java", "$tests\ThemeLibraryTest.java",
-            "$app\java\io\github\wetypeglass\CuratedThemes.java", "$tests\CuratedThemesTest.java",
-            "$app\java\io\github\wetypeglass\ThemeFile.java", "$tests\ThemeFileTest.java", "$tests\GalleryTest.java",
-            "$app\java\io\github\wetypeglass\TiltFilter.java", "$tests\TiltFilterTest.java",
-            "$app\java\io\github\wetypeglass\StudioState.java", "$tests\StudioStateTest.java",
-            "$app\java\io\github\wetypeglass\DayCycle.java", "$tests\DayCycleTest.java",
-            "$app\java\io\github\wetypeglass\StudioHistory.java", "$tests\StudioHistoryTest.java",
-            "$app\java\io\github\wetypeglass\StudioSave.java", "$tests\StudioSaveTest.java",
-            "$app\java\io\github\wetypeglass\PressMotion.java", "$tests\PressMotionTest.java",
-            "$app\java\io\github\wetypeglass\PanelMotion.java", "$tests\PanelMotionTest.java",
-            "$app\java\io\github\wetypeglass\GlassStatus.java", "$tests\GlassStatusTest.java",
-            "$tests\stubs\android\graphics\Rect.java",
-            "$app\java\io\github\wetypeglass\KeySpec.java",
-            "$app\java\io\github\wetypeglass\KeyLayoutMap.java",
-            "$app\java\io\github\wetypeglass\SelfDrawSchema.java", "$tests\DynamicDeHardcodeTest.java",
-            "$app\java\io\github\wetypeglass\ImeSurface.java", "$tests\ImeSurfaceTest.java")
-        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform",
-            'io.github.wetypeglass.EditorToneTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStyleTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeSettingsTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.ThemeLibraryTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.CuratedThemesTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeFileTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GalleryTest', "$PSScriptRoot\gallery")
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.TiltFilterTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioStateTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.DayCycleTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioHistoryTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioSaveTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PressMotionTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PanelMotionTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStatusTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.DynamicDeHardcodeTest')
-        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.ImeSurfaceTest')
+        & (Join-Path $PSScriptRoot 'tests/ManifestPermissionsTest.ps1')
+        $testArgs = @('-B', (Join-Path $PSScriptRoot 'tests/run_tests.py'), '--jdk', $Jdk, '--platform', $platform)
         if ($SkipSkia) {
-            Write-Warning 'Skipped material_test.py (-SkipSkia). Run without -SkipSkia in CI or a Skia environment.'
-        } else {
-            Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
+            Write-Warning 'Skipping Skia checks at user request.'
+            $testArgs += '--skip-skia'
         }
+        Invoke-BuildTool $Python $testArgs
     }
 
     $depsDir = Join-Path $cache 'deps'

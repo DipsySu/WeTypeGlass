@@ -1,0 +1,26 @@
+// Inserted after the normal lamp, refraction and ink passes in a desktop test only.
+// A short reflection falls on the facing side of a same-row letter. It does
+// not carry a key shape, a time source or its own afterglow.
+if (!toolbar && !narrow && panel == 1.0 && rowExtra == 0.0 && box.y < 740.0
+        && press.z > 0.0 && push == 0.0 && glow == 0.0 && shine > 0.0
+        && gradient > 0.0 && strength > 0.0 && box.z == 52.5 && letterPaint(paint.r)
+        && profile.z > 0.0 && profile.z < 14.0 && abs(press.y-box.y) < box.w
+        && abs(abs(press.x-box.x)-126.0) < 54.0 && all(equal(c,paint))) {
+    float4 originKey = keyBox(press.xy,panel,scale,dock);
+    if (originKey.z == 52.5 && originKey.y == box.y && abs(press.x-originKey.x) < originKey.z
+            && abs(abs(originKey.x-box.x)-126.0) < 1.5
+            && letterPaint(swatch(originKey.x,originKey.y-originKey.w+14.0,scale).r)
+            && gap(swatch(originKey.x-61.5,originKey.y,scale))
+            && gap(swatch(originKey.x+61.5,originKey.y,scale))) {
+        float side = max(0.0,sign(originKey.x-box.x)*profile.x);
+        // The normals on rounded corners point partly sideways even near
+        // the top edge. Confine the reflection to the actual side wall.
+        side *= 1.0-smoothstep(8.0,14.0,box.z-abs(u.x-box.x));
+        float band = smoothstep(0.0,2.8,profile.z)*(1.0-smoothstep(2.8,14.0,profile.z));
+        float along = 1.0-smoothstep(0.20,1.0,abs((u.y-box.y)/box.w));
+        float power = side*band*along*press.z*min(1.0,shine)*smoothstep(0.0,0.65,strength);
+        float3 tint = mix(tint1,tint2,0.5+0.45*(u.y-box.y)/box.w);
+        float3 ray = mix(mix(tint,float3(1.0),0.65),tint*0.77,daylight);
+        pixel.rgb = mix(pixel.rgb,ray*pixel.a,0.19*power);
+    }
+}

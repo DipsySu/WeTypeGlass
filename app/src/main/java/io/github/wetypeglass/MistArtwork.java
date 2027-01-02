@@ -31,6 +31,9 @@ final class MistArtwork extends Drawable {
     private final float radius;
     private final int id;
     private final Shader base, glow, hill, bank;
+    private final ColorRamp ramp;
+    private Shader directed;
+    private int veil;
     private int alpha = 255;
 
     static MistArtwork swatch(int preset, GlassStyle style, float radiusPx) {
@@ -48,7 +51,16 @@ final class MistArtwork extends Drawable {
                 : painting ? GradientPalette.COLORS[preset]
                 : preset == GlassStyle.CUSTOM ? style.customStops() : ART[preset];
         id = preset;
-        if (sky) {
+        ramp = preset == GlassStyle.CUSTOM ? style.ramp : null;
+        if (ramp != null) {
+            base = hill = bank = null;
+            if (sky) {
+                int neutral = light ? 0xfff1f3fa : 0xff151e2b;
+                float amount = (light ? .63f : .27f)*style.strength/100f;
+                veil = translucent(neutral,Math.round((1f-amount)*255));
+            }
+            glow = null;
+        } else if (sky) {
             // 将当前渐变柔和溶入页首背景，标题区保留通透浅/深过渡带。
             float amount = preset==0 ? 0 : (light ? .63f : .27f)*style.strength/100f;
             int neutral = light ? 0xfff1f3fa : 0xff151e2b;
@@ -120,6 +132,8 @@ final class MistArtwork extends Drawable {
     }
 
     @Override protected void onBoundsChange(Rect bounds) {
+        if (ramp != null && !bounds.isEmpty())
+            directed = GradientPalette.nodeGradient(ramp,0,0,bounds.width(),bounds.height());
         clip.rewind();
         clip.addRoundRect(bounds.left,bounds.top,bounds.right,bounds.bottom,radius,radius,Path.Direction.CW);
     }
@@ -130,6 +144,19 @@ final class MistArtwork extends Drawable {
         int save = canvas.save();
         canvas.clipPath(clip);
         canvas.translate(b.left,b.top);
+        if (directed != null) {
+            paint.setShader(directed);
+            paint.setAlpha(alpha);
+            canvas.drawRect(0,0,b.width(),b.height(),paint);
+            paint.setShader(null);
+            if (veil != 0) {
+                paint.setColor(veil);
+                paint.setAlpha(Color.alpha(veil)*alpha/255);
+                canvas.drawRect(0,0,b.width(),b.height(),paint);
+            }
+            canvas.restoreToCount(save);
+            return;
+        }
         canvas.scale(b.width()/100f,b.height()/75f);
         paint.setShader(base);
         paint.setAlpha(alpha);

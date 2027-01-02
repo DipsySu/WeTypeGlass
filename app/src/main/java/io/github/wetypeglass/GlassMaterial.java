@@ -7,8 +7,9 @@ import java.util.List;
 
 /** 键盘主玻璃着色器封装：复用编译后的 RuntimeShader，管理双表键帽查找图与静止态快照缓存。 */
 final class GlassMaterial {
-    private final RuntimeShader shader = new RuntimeShader(ShaderSources.GLASS_SHEET);
+    private final GradientPalette.Programs programs = new GradientPalette.Programs(ShaderSources.GLASS_SHEET);
     private final KeyLayoutMap layoutMap = new KeyLayoutMap();
+    private RuntimeShader shader;
 
     private float lastX = Float.NaN;
     private float lastY;
@@ -40,18 +41,20 @@ final class GlassMaterial {
     private RenderEffect rest;
     private RenderEffect unpressed;
 
-    GlassMaterial() {
-        shader.setInputBuffer("keyGrid", KeyLayoutMap.emptyGrid());
-        shader.setInputBuffer("keyTable", KeyLayoutMap.emptyTable());
-        setHasKeyMap(false);
-        setToolClip(0f, 4096f);
-        setToolTransition(0f);
-        setRoundBottom(false);
+    static RenderEffect create(int width, int height, int top, float radius, boolean blur, boolean light) {
+        return create(width, height, top, radius, blur, light, GlassStyle.DEFAULT);
     }
 
-    static RenderEffect create(int width, int height, int top, float radius,
-                               boolean blur, boolean light, GlassStyle style) {
+    static RenderEffect create(int width, int height, int top, float radius, boolean blur,
+                               boolean light, GlassStyle style) {
         return new GlassMaterial().resting(width, height, top, radius, blur, light, style);
+    }
+
+    static GlassMaterial prepare(int width, int height, int top, float radius, boolean blur,
+                                 boolean light, GlassStyle style) {
+        GlassMaterial material = new GlassMaterial();
+        material.configure(width, height, top, radius, blur, light, style);
+        return material;
     }
 
     RenderEffect resting(int width, int height, int top, float radius,
@@ -93,6 +96,19 @@ final class GlassMaterial {
 
     void configure(int width, int height, int top, float radius,
                    boolean blur, boolean light, GlassStyle style, boolean icon) {
+        RuntimeShader selected = programs.select(style);
+        if (selected != shader) {
+            if (shader != null) resetMotion();
+            shader = selected;
+            lastX = lastGlowX = lastTiltX = lastJaw = Float.NaN;
+            lastToolTransition = lastRoundBottom = lastHasKeyMap = lastToolClipL = Float.NaN;
+            shader.setInputBuffer("keyGrid", layoutMap.active() ? layoutMap.gridShader() : KeyLayoutMap.emptyGrid());
+            shader.setInputBuffer("keyTable", layoutMap.active() ? layoutMap.tableShader() : KeyLayoutMap.emptyTable());
+            setHasKeyMap(layoutMap.active());
+            setToolClip(0f, 4096f);
+            setToolTransition(0f);
+            setRoundBottom(false);
+        }
         rest = unpressed = null;
         backspaceIcon = icon;
         setPose(null);
@@ -111,6 +127,7 @@ final class GlassMaterial {
                 ((accent >>> 8) & 255) / 255f,
                 (accent & 255) / 255f);
         GradientPalette.bind(shader, style);
+        GradientPalette.project(shader, style.ramp, width, height - top);
     }
 
     /** 绑定动态采集的键帽几何查找图与工具栏视口边界；仅布局指纹变更时更新纹理。 */
@@ -122,6 +139,7 @@ final class GlassMaterial {
                          int toolClipL, int toolClipR, long hash) {
         boolean mapChanged = layoutMap.update(keys, sheetWidth, sheetHeight, toolClipL, toolClipR, hash);
         boolean active = layoutMap.active();
+        if (shader == null) return mapChanged;
         if (mapChanged) {
             shader.setInputBuffer("keyGrid", layoutMap.gridShader());
             shader.setInputBuffer("keyTable", layoutMap.tableShader());
@@ -136,7 +154,7 @@ final class GlassMaterial {
     }
 
     private boolean setToolClip(float left, float right) {
-        if (lastToolClipL == left && lastToolClipR == right) return false;
+        if (shader == null || (lastToolClipL == left && lastToolClipR == right)) return false;
         shader.setFloatUniform("toolClip", left, right);
         lastToolClipL = left;
         lastToolClipR = right;
@@ -199,6 +217,7 @@ final class GlassMaterial {
     }
 
     void resetMotion() {
+        if (shader == null) return;
         unpressed = null;
         setToolTransition(0f);
         setPose(null);

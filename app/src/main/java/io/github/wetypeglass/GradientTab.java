@@ -22,7 +22,7 @@ import static io.github.wetypeglass.StudioState.Dial;
 
 /** 「渐变」标签页：经典/名画色卡、内联实时自定义双色、形态、强度、重力流动与晨昏。 */
 final class GradientTab {
-    private static final String[] COLLECTIONS = {"经典配色", "名画渐变"};
+    private static final String[] COLLECTIONS = {"经典", "名画", "自定义"};
     private static final String[] SHAPES = {"原样", "柔雾", "极光", "地平线", "弥散", "光带"};
 
     private final StudioHost host;
@@ -30,6 +30,11 @@ final class GradientTab {
     private final StudioUi.SegmentHandle collectionSeg;
     private final LinearLayout classicGrid;
     private final LinearLayout paintingGrid;
+    private final LinearLayout customGrid;
+    private final LinearLayout recent;
+    private RecentColors.Pick currentPalette;
+    private RecentColors.Pick customPalette;
+    private List<RecentColors.Pick> recentPicks = List.of();
     private final List<Tile> tiles = new ArrayList<>();
 
     private final LinearLayout wallpaperRow;
@@ -68,10 +73,9 @@ final class GradientTab {
 
         LinearLayout swatches = ui.column();
         ui.pad(swatches, 0, ui.dense ? 9 : 12, 0, ui.dense ? 8 : 12);
-        collectionSeg = ui.segments(COLLECTIONS, host.state().paintings ? 1 : 0, group -> {
-            boolean wantPaintings = group == 1;
-            if (host.state().paintings == wantPaintings) return;
-            host.state().paintings = wantPaintings;
+        collectionSeg = ui.segments(COLLECTIONS, host.state().collection(), group -> {
+            if (host.state().collection() == group) return;
+            host.state().browse(group);
             bind(host.state(), host.ui());
         });
         swatches.addView(collectionSeg.view, ui.full(WRAP_CONTENT));
@@ -79,6 +83,8 @@ final class GradientTab {
         paintingGrid = buildGrid(GlassStyle.FIRST_PAINTING, GlassStyle.WALLPAPER, 5);
         swatches.addView(classicGrid, ui.full(WRAP_CONTENT));
         swatches.addView(paintingGrid, ui.full(WRAP_CONTENT));
+        customGrid = ui.column();
+        swatches.addView(customGrid, ui.full(WRAP_CONTENT));
         root.addView(swatches, ui.full(WRAP_CONTENT));
         ui.divider(root);
 
@@ -107,7 +113,7 @@ final class GradientTab {
             GlassStyle cur = host.state().current();
             if (cur.gradient != GlassStyle.CUSTOM) {
                 customExpanded = true;
-                host.onGradientSelected(GlassStyle.CUSTOM, cur.hue1, cur.hue2, true);
+                host.onPickRecent(RecentColors.Pick.from(host.customStyle()));
             } else {
                 customExpanded = !customExpanded;
                 bind(host.state(), host.ui());
@@ -121,7 +127,7 @@ final class GradientTab {
         wheel.setBackground(spectrum);
         wheel.setForeground(new InsetDrawable(ui.shape(ui.paper, 6), ui.dp(6)));
         customRow.addView(wheel, ui.size(21, 21));
-        customTitle = ui.text("自定义渐变", 15, ui.ink);
+        customTitle = ui.text("快速调双色", 15, ui.ink);
         ui.pad(customTitle, 10, 0, 0, 0);
         customRow.addView(customTitle, ui.flex(WRAP_CONTENT));
         customMix = new View(host.context());
@@ -151,12 +157,17 @@ final class GradientTab {
             host.onStyleMutated(false, false);
             host.onCommit();
         });
+        TextView previews = ui.action("预览六种形态", 14, ui.sea, this::shapePicker);
+        shapeSection.addView(previews, ui.full(44));
         ui.divider(shapeSection);
-        root.addView(shapeSection, ui.full(WRAP_CONTENT));
+
 
         strengthSlider = ui.slider(root, "渐变强度", 0, 100, init.strength, "%", init.gradient != 0,
-                v -> host.onDialChanged(Dial.STRENGTH, v, true), host::onCommit);
+                new int[]{ui.track, ui.sea}, v -> host.onDialChanged(Dial.STRENGTH, v, true), host::onCommit);
         ui.divider(root);
+        recent = ui.column();
+        root.addView(recent, ui.full(WRAP_CONTENT));
+        root.addView(shapeSection, ui.full(WRAP_CONTENT));
 
         gravityToggle = ui.toggle(root, "重力流动", "", init.gravity, on -> {
             host.state().update(host.state().current().withGravity(on));
@@ -180,6 +191,110 @@ final class GradientTab {
 
         advancedBox = ui.column();
         root.addView(advancedBox, ui.full(WRAP_CONTENT));
+    }
+
+    private void customCard(LinearLayout box,GlassStyle s) {
+        StudioUi ui = host.ui();
+        LinearLayout row = ui.row();
+        LinearLayout card = ui.column();
+        card.setBackground(ui.shape(ui.soft,16));
+        ui.pad(card,12,10,12,8);
+        View colors = new View(host.context());
+        colors.setBackground(MistArtwork.swatch(GlassStyle.CUSTOM,s,ui.dp(10)));
+        card.addView(colors,ui.full(33));
+        TextView label = ui.bold(s.photo!=null ? "编辑原调" : s.ramp==null ? "调配渐变" : "编辑多色",14,ui.ink);
+        label.setGravity(Gravity.CENTER);
+        ui.pad(label,0,6,0,0);
+        card.addView(label,ui.full(WRAP_CONTENT));
+        ui.wire(card,host::onEditGradient);
+        card.setContentDescription(s.photo!=null ? "自定义渐变，编辑原调" : s.ramp==null ? "自定义渐变，调配双色或多色" : "自定义渐变，编辑多色");
+        LinearLayout.LayoutParams left = ui.flex(WRAP_CONTENT);
+        left.setMarginEnd(ui.dp(8));
+        row.addView(card,left);
+
+        LinearLayout pick = ui.column();
+        pick.setBackground(ui.shape(ui.soft,16));
+        ui.pad(pick,12,10,12,8);
+        ImageView picture = new ImageView(host.context());
+        picture.setImageDrawable(ui.icon(Kind.PHOTO,ui.sea,27));
+        pick.addView(picture,ui.full(33));
+        TextView title = ui.bold(ui.largeType ? "图片取色" : "从图片取色",14,ui.ink);
+        title.setGravity(Gravity.CENTER);
+        ui.pad(title,0,6,0,0);
+        pick.addView(title,ui.full(WRAP_CONTENT));
+        pick.setContentDescription("从图片取色");
+        ui.wire(pick,host::onPickImage);
+        row.addView(pick,ui.flex(WRAP_CONTENT));
+        ui.pad(row,0,10,0,0);
+        box.addView(row,ui.full(WRAP_CONTENT));
+    }
+
+    private void recentColors(GlassStyle s, List<RecentColors.Pick> recent) {
+        StudioUi ui = host.ui();
+        StudioState state = host.state();
+        if (recent.isEmpty()) return;
+        LinearLayout row = ui.row();
+        TextView heading = ui.text("最近",13,ui.muted);
+        heading.setSingleLine();
+        heading.setMinWidth(ui.dp(43));
+        ui.pad(heading,0,0,6,0);
+        row.addView(heading,ui.size(WRAP_CONTENT,WRAP_CONTENT));
+        for (RecentColors.Pick pick : recent) {
+            boolean active = pick.equals(RecentColors.Pick.from(s));
+            int id = pick.id();
+            String title = GradientPalette.NAMES[id];
+            StudioState sample = new StudioState(state.theme,state.light);
+            pick.select(sample);
+            LinearLayout item = ui.row();
+            item.setGravity(Gravity.CENTER);
+            item.setSelected(active);
+            item.setContentDescription(pick.photo()!=null ? "最近使用的原调 "+pick.first()+"° 和 "+pick.second()+"°"
+                    : pick.ramp() != null ? "最近使用的"+pick.ramp().description() : id == GlassStyle.CUSTOM ?
+                    "最近使用的双色 "+pick.first()+"° 和 "+pick.second()+"°" : "最近使用的"+title);
+            View swatch = new View(host.context());
+            swatch.setBackground(MistArtwork.swatch(id,sample.current(),ui.dp(7)));
+            item.addView(swatch,ui.size(20,20));
+            TextView name = ui.text(pick.ramp()!=null || pick.photo()!=null ? GradientPalette.label(sample.current())
+                    : id == GlassStyle.CUSTOM ? "双色" : title,
+                    12,active ? ui.sea : ui.ink);
+            name.setMaxLines(1);
+            name.setAutoSizeTextTypeUniformWithConfiguration(10,ui.largeType ? 16 : 13,1,
+                    android.util.TypedValue.COMPLEX_UNIT_DIP);
+            ui.pad(name,3,0,0,0);
+            item.addView(name,ui.flex(32));
+            ui.wire(item,() -> host.onPickRecent(pick));
+            row.addView(item,ui.flex(48));
+        }
+        for (int i=recent.size();i<RecentColors.LIMIT;i++) row.addView(new View(host.context()),ui.flex(48));
+        this.recent.addView(row,ui.full(WRAP_CONTENT));
+        ui.divider(this.recent);
+    }
+
+    private void shapePicker() {
+        StudioUi ui = host.ui();
+        StudioState state = host.state();
+        GlassStyle s = state.current().atHour(host.previewHour());
+        StudioUi.Picker picker = ui.new Picker("渐变形态");
+        for (int start = 0; start < SHAPES.length; start += 3) {
+            LinearLayout row = ui.row();
+            for (int col = 0; col < 3; col++) {
+                int index = start + col;
+                Tile tile = buildTile(row, col, SHAPES[index], StudioPalette.shape(ui, s, index), () -> {
+                    picker.dismiss();
+                    GlassStyle current = state.current();
+                    state.update(current.withOptics(current.optics.withShape(index)));
+                    host.onStyleMutated(false, false);
+                    host.onCommit();
+                });
+                boolean active = s.optics.shape() == index;
+                tile.item.setSelected(active);
+                tile.check.setVisibility(active ? View.VISIBLE : View.GONE);
+                tile.name.setTextColor(active ? ui.sea : ui.muted);
+            }
+            ui.pad(row, 0, 9, 0, 4);
+            picker.body.addView(row, ui.full(WRAP_CONTENT));
+        }
+        picker.show();
     }
 
     private LinearLayout buildGrid(int first, int end, int columns) {
@@ -229,7 +344,7 @@ final class GradientTab {
         pos.rightMargin = pos.bottomMargin = ui.dp(5);
         frame.addView(check, pos);
 
-        item.addView(frame, ui.full(ui.dense ? 55 : 65));
+        item.addView(frame, ui.full(ui.dense ? 46 : 65));
         TextView name = ui.text(label, 13, ui.muted);
         name.setGravity(Gravity.CENTER);
         name.setMaxLines(1);
@@ -264,9 +379,28 @@ final class GradientTab {
 
     void bind(StudioState state, StudioUi ui) {
         GlassStyle s = state.current();
-        collectionSeg.setSelected(state.paintings ? 1 : 0);
-        classicGrid.setVisibility(state.paintings ? View.GONE : View.VISIBLE);
-        paintingGrid.setVisibility(state.paintings ? View.VISIBLE : View.GONE);
+        int collection = state.collection();
+        collectionSeg.setSelected(collection);
+        classicGrid.setVisibility(collection == StudioState.CLASSIC ? View.VISIBLE : View.GONE);
+        paintingGrid.setVisibility(collection == StudioState.PAINTINGS ? View.VISIBLE : View.GONE);
+        boolean custom = collection == StudioState.CUSTOM;
+        customGrid.setVisibility(custom ? View.VISIBLE : View.GONE);
+        GlassStyle draft = host.customStyle();
+        RecentColors.Pick nextCustom = RecentColors.Pick.from(draft);
+        if (custom && !nextCustom.equals(customPalette)) {
+            customPalette = nextCustom;
+            customGrid.removeAllViews();
+            customCard(customGrid, draft);
+        }
+        RecentColors.Pick next = RecentColors.Pick.from(s);
+        List<RecentColors.Pick> picks = StudioPalette.recent(host.context(), state.light);
+        if (!next.equals(currentPalette) || !recentPicks.equals(picks)) {
+            currentPalette = next;
+            recentPicks = picks;
+            recent.removeAllViews();
+            recentColors(s, picks);
+            strengthSlider.tint(StudioPalette.ramp(ui, s), ui.track);
+        }
 
         for (Tile t : tiles) {
             boolean active = s.gradient == t.id;
@@ -299,10 +433,13 @@ final class GradientTab {
         wallpaperCheck.setImageDrawable(isWallpaper ? ui.icon(Kind.CHECK, ui.sea, 18) : null);
 
         boolean isCustom = s.gradient == GlassStyle.CUSTOM;
-        if (!isCustom) customExpanded = false;
+        // Editing extended palettes uses the full editor so a hue drag cannot drop stops or pigments.
+        boolean inline = custom && draft.ramp == null && draft.photo == null && s.ramp == null && s.photo == null;
+        customRow.setVisibility(inline ? View.VISIBLE : View.GONE);
+        if (!isCustom || !inline) customExpanded = false;
         customRow.setSelected(isCustom);
         customTitle.setTextColor(isCustom ? ui.sea : ui.ink);
-        int[] mixed = s.customStops();
+        int[] mixed = (isCustom ? s : draft).customStops();
         GradientDrawable ends = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT, new int[]{mixed[1], mixed[2], mixed[3]});
         ends.setCornerRadius(ui.dp(12));

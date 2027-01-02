@@ -12,9 +12,27 @@ final class StudioState {
 
     ThemeSettings theme;
     boolean light;
-    int tab;
-    int backdrop;
+    int tab, backdrop;
     boolean paintings;
+    private boolean customGroup;
+    static final int CLASSIC = 0, PAINTINGS = 1, CUSTOM = 2;
+
+    int collection() { return paintings ? PAINTINGS : (customGroup ? CUSTOM : CLASSIC); }
+
+    // Browsing never edits a palette or records an undo step.
+    void browse(int group) {
+        paintings = group == PAINTINGS;
+        customGroup = group == CUSTOM;
+    }
+
+    void revealSelection() {
+        int id = current().gradient;
+        browse(id == GlassStyle.CUSTOM ? CUSTOM : isPainting(id) ? PAINTINGS : CLASSIC);
+    }
+
+    private static boolean isPainting(int gradient) {
+        return gradient >= GlassStyle.FIRST_PAINTING && gradient < GlassStyle.WALLPAPER;
+    }
 
     StudioState(ThemeSettings theme, boolean light) {
         this.light = light;
@@ -28,11 +46,7 @@ final class StudioState {
     void apply(ThemeSettings value) {
         theme = value;
         if (theme.mode != GlassStyle.AUTO) light = theme.mode == GlassStyle.LIGHT;
-        paintings = isPainting(current().gradient);
-    }
-
-    private static boolean isPainting(int gradient) {
-        return gradient >= GlassStyle.FIRST_PAINTING && gradient < GlassStyle.WALLPAPER;
+        revealSelection();
     }
 
     /** 应用精选主题的浅深外观与动效，同时保留用户当前的跟随/固定模式。 */
@@ -42,12 +56,12 @@ final class StudioState {
 
     boolean canCompare(ThemeSettings original) {
         if (original.mode != theme.mode) original = original.withMode(theme.mode);
-        return !current().equals(original.forLight(light));
+        return !current().sameAppearance(original.forLight(light));
     }
 
     void select(boolean light) {
         if (theme.mode == GlassStyle.AUTO) this.light = light;
-        paintings = isPainting(current().gradient);
+        revealSelection();
     }
 
     void copyToOther() {
@@ -62,9 +76,7 @@ final class StudioState {
         GlassStyle s = current();
         update(new GlassStyle(s.mode, s.transparency, s.blur, s.roundness, s.shine, s.accent,
                 preset, s.strength, hue1, hue2, s.gravity, s.optics));
-        if (preset != GlassStyle.WALLPAPER && preset != GlassStyle.CUSTOM) {
-            paintings = isPainting(preset);
-        }
+        if (preset != GlassStyle.WALLPAPER) revealSelection();
     }
 
     void adjust(Dial dial, int value) {
@@ -75,13 +87,8 @@ final class StudioState {
                 dial == Dial.BLUR ? value : s.blur,
                 dial == Dial.RADIUS ? value : s.roundness,
                 dial == Dial.SHINE ? value : s.shine,
-                s.accent,
-                s.gradient,
-                dial == Dial.STRENGTH ? value : s.strength,
-                s.hue1,
-                s.hue2,
-                s.gravity,
-                s.optics));
+                s.accent,s.gradient,dial == Dial.STRENGTH ? value : s.strength,
+                s.hue1,s.hue2,s.gravity,s.optics,s.ramp,s.photo));
     }
 
     void resetGlass() {
@@ -90,8 +97,8 @@ final class StudioState {
 
     void accent(int color) {
         GlassStyle s = current();
-        update(new GlassStyle(s.mode, s.transparency, s.blur, s.roundness, s.shine, color,
-                s.gradient, s.strength, s.hue1, s.hue2, s.gravity, s.optics));
+        update(new GlassStyle(s.mode,s.transparency,s.blur,s.roundness,s.shine,color,
+                s.gradient,s.strength,s.hue1,s.hue2,s.gravity,s.optics,s.ramp,s.photo));
     }
 
     /** 对比背景在各标签页保持生效，便于随时检查可读性。 */

@@ -75,7 +75,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private int frameTop;
     private int blurPx;
     private float appliedDensity;
-    private ViewTreeObserver beforeDraw;
+    private boolean beforeDraw;
     private ViewTreeObserver layoutTree;
     private Backdrop backdrop;
     private final GlassPrograms programs;
@@ -106,6 +106,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         frame.addOnLayoutChangeListener(this);
         layoutTree = frame.getViewTreeObserver();
         layoutTree.addOnGlobalLayoutListener(this);
+        layoutTree.addOnPreDrawListener(this);
         try {
             if (wm != null) {
                 wm.addCrossWindowBlurEnabledListener(service.getMainExecutor(), changed);
@@ -163,48 +164,47 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         geometryChanged();
     }
 
-    /** 监听子面板切入/退出与布局切换：富媒体模式比较底板与前景覆盖层，按键模式比较 panelHint。 */
+    /** 子页面就绪、切换或调整高度时，外框和可见区域都可能没有变化。 */
     @Override
     public void onGlobalLayout() {
-        if (closed || !frame.isShown()) return;
+        if (closed || beforeDraw || !frame.isShown()) return;
         ImeSurface.Inspection next = surface.inspect(frame);
         if (next.mode() != appliedMode) {
-            schedule();
-            return;
-        }
-        if (next.mode() == ImeSurface.Mode.RICH_ISOLATED) {
+            geometryChanged();
+        } else if (next.mode() == ImeSurface.Mode.RICH_ISOLATED) {
             if (next.backgroundLayer() != plateTarget || next.richOverlay() != appliedRichOverlay) {
-                schedule();
+                geometryChanged();
+            } else {
+                surface.refreshRichContent(appliedRichOverlay);
             }
         }
     }
 
     private void geometryChanged() {
-        if (!applied || !frame.isShown()) {
+        if (closed || beforeDraw || !frame.isAttachedToWindow()) return;
+        if (!frame.isShown()) {
             schedule();
             return;
         }
-        if (closed || beforeDraw != null || !frame.isAttachedToWindow()) return;
+        // Coalesce changes through this traversal, including the exit from RICH_SKIP.
+        // A plain post would run after the first draw of the new page.
         if (pending) frame.removeCallbacks(this);
-        beforeDraw = frame.getViewTreeObserver();
-        beforeDraw.addOnPreDrawListener(this);
+        beforeDraw = true;
         pending = frame.postDelayed(this, 64);
     }
 
     @Override
     public boolean onPreDraw() {
+        if (closed || (!beforeDraw && !surface.alphaChanged())) return true;
         frame.removeCallbacks(this);
         run();
         return true;
     }
 
-    private void removePreDraw() {
-        if (beforeDraw != null && beforeDraw.isAlive()) beforeDraw.removeOnPreDrawListener(this);
-        beforeDraw = null;
-    }
-
     @Override
     public void onViewAttachedToWindow(View v) {
+        // Android merges the floating observer into the window on attach.
+        layoutTree = frame.getViewTreeObserver();
         schedule();
     }
 
@@ -215,9 +215,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
 
     @Override
     public void run() {
-        removePreDraw();
+        beforeDraw = false;
         pending = false;
         if (closed) return;
+        surface.clearWatch();
         try {
             int w = frame.getWidth();
             int h = frame.getHeight();
@@ -256,7 +257,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 return;
             }
 
-            // 探测当前是否处于表情/贴纸/剪贴板等富媒体面板。
+            // 探测当前是否处于表情/贴纸/剪贴板/跨设备截图预览等富媒体面板。
             ImeSurface.Inspection inspection = surface.inspect(frame);
             if (inspection.mode() == ImeSurface.Mode.RICH_SKIP) {
                 appliedMode = ImeSurface.Mode.RICH_SKIP;
@@ -295,6 +296,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             if (sameSurface && sameBounds && !retryBlur && !monetChanged && daylight == light
                     && style.equals(appliedStyle)
                     && pressEnabled == theme.press && backspaceIcon == icon) {
+                if (richIsolated) surface.refreshRichContent(appliedRichOverlay);
+                else tools.bindTrial(service);
                 if (style.gravityActive() && (material != null || plateMaterial != null)) flow.start();
                 return;
             }
@@ -379,8 +382,12 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 toolTransition = 0f;
                 bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null,
                         style.gravityActive() ? flow : null, tiltX, tiltY);
-                if (!floating) tools.start(frame);
-                else tools.stop();
+                if (!floating) {
+                    tools.start(frame);
+                    tools.bindTrial(service);
+                } else {
+                    tools.stop();
+                }
                 hostBridge.start(root, inset, pressEnabled ? pulse : null,
                         icon && pressEnabled ? bite : null,
                         style.gravityActive() ? flow : null, icon);
@@ -568,8 +575,11 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         }
         styles.stop();
         frame.removeCallbacks(this);
-        removePreDraw();
-        if (layoutTree != null && layoutTree.isAlive()) layoutTree.removeOnGlobalLayoutListener(this);
+        surface.clearWatch();
+        if (layoutTree != null && layoutTree.isAlive()) {
+            layoutTree.removeOnGlobalLayoutListener(this);
+            layoutTree.removeOnPreDrawListener(this);
+        }
         layoutTree = null;
         frame.removeOnAttachStateChangeListener(this);
         frame.removeOnLayoutChangeListener(this);

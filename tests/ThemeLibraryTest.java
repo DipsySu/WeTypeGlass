@@ -39,6 +39,18 @@ public final class ThemeLibraryTest {
                 && futureRaw.equals(afterSwap.get(1).rawJson)
                 && "我的晚霞".equals(afterSwap.get(2).entry.name), "reordered items and preserved future entry");
 
+        // 3. 含多色节点与原调取色的 v2 收藏往返及不兼容扩展原文保留
+        ThemeSettings extended = new ThemeSettings(GlassStyle.LIGHT,
+                first.light.withRamp(new ColorRamp(35, new int[]{0, 50, 100}, new int[]{200, 260, 320})),
+                second.dark.withPhoto(new PhotoTone(0xffb0c5da, 0xffcac7c5, 0xffe2c8ad)), true);
+        String after = ThemeLibrary.encodeStored(Collections.singletonList(
+                new ThemeLibrary.Stored(new ThemeLibrary.Entry("原调", extended), null)));
+        check(extended.equals(ThemeLibrary.parseStored(after).get(0).entry.settings), "extended v2 favorite");
+        String unknownColors = after.replace("2|35,", "99|35,");
+        check(ThemeLibrary.parseStored(unknownColors).get(0).entry == null
+                        && unknownColors.equals(ThemeLibrary.encodeStored(ThemeLibrary.parseStored(unknownColors))),
+                "unsupported color extension survives library edits verbatim");
+
         System.out.println("Passed: ThemeLibrary v2 round trip and unrecognized entry preservation");
     }
 

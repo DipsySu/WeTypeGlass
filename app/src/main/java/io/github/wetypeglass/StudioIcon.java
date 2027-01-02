@@ -12,7 +12,7 @@ import android.graphics.drawable.Drawable;
 /** 设置页使用的轻量线性矢量图标。 */
 final class StudioIcon extends Drawable {
     enum Kind {
-        KEYBOARD, IMPORT, SHARE, BOOK, DOTS, SUN, MOON,
+        KEYBOARD, PHOTO, IMPORT, SHARE, BOOK, DOTS, SUN, MOON,
         UP, DOWN, RIGHT, CHECK, CLOSE, RESET, UNDO, REDO, BACKDROP
     }
 
@@ -53,6 +53,16 @@ final class StudioIcon extends Drawable {
                     for (int i = 0; i < 5; i++) canvas.drawPoint(5.6f + i * 3.2f, y, paint);
                 }
                 line(canvas, 8, 15.5f, 16, 15.5f);
+            }
+            case PHOTO -> {
+                canvas.drawRoundRect(2.5f,3.5f,21.5f,20.5f,4,4,paint);
+                canvas.drawCircle(8,9,1.5f,paint);
+                path.moveTo(3,17);
+                path.lineTo(7.5f,13.25f);
+                path.lineTo(11,16);
+                path.lineTo(16.5f,10.5f);
+                path.lineTo(21,15);
+                canvas.drawPath(path,paint);
             }
             case IMPORT, SHARE -> {
                 line(canvas, 3.5f, 13, 3.5f, 19);
