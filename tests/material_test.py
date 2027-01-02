@@ -158,7 +158,8 @@ def check_custom_stops():
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
            gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0, finish=0, warmth=0.,
-           afterglow=(0., 0., 0.), panel_hint=0.0, backspace_icon=0.0, backspace_pose=(0., 0., 0., 0.)):
+           afterglow=(0., 0., 0.), panel_hint=0.0, backspace_icon=0.0, backspace_pose=(0., 0., 0., 0.),
+           tool_transition=0.0, round_bottom=0.0):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -176,6 +177,8 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("afterglow", list(afterglow))
     builder.setUniform("panelHint", float(panel_hint))
     builder.setUniform("toolOffset", -1.0)
+    builder.setUniform("toolTransition", float(tool_transition))
+    builder.setUniform("roundBottom", float(round_bottom))
     builder.setUniform("shine", shine / 50)
     builder.setUniform("accentRgb", [((accent >> bit) & 255) / 255 for bit in (16, 8, 0)])
     builder.setUniform("gradient", float(gradient))
@@ -1531,7 +1534,7 @@ def check_bubble_tilt():
 
 def render_plate(original, blur, inset=0, density=3.5, daylight=False, *,
                  transparency=44, shine=50, gradient=0, strength=75, hues=DEFAULT_HUES,
-                 tilt=(0., 0.), pattern=0, finish=0, warmth=0.):
+                 tilt=(0., 0.), pattern=0, finish=0, warmth=0., round_bottom=0.0):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(PLATE_EFFECT)
@@ -1543,6 +1546,7 @@ def render_plate(original, blur, inset=0, density=3.5, daylight=False, *,
     builder.setUniform("daylight", float(daylight))
     builder.setUniform("transmission", transparency / 44)
     builder.setUniform("shine", shine / 50)
+    builder.setUniform("roundBottom", float(round_bottom))
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100)
     builder.setUniform("pattern", float(pattern))
@@ -1569,7 +1573,12 @@ def check_plate_backdrop():
     for host_name, pixels, expect_light in (("light host", light_bg, True), ("dark host", dark_bg, False)):
         solid = render_plate(pixels, blur=False, gradient=0)
         assert solid[0, 0, 3] == 0, f"{host_name}: top corner not rounded"
+        assert solid[-1, 0, 3] == 255, f"{host_name}: docked bottom corner unexpectedly clipped"
         assert solid[120, 160, 3] == 255, f"{host_name}: solid fallback not opaque"
+
+        floating = render_plate(pixels, blur=False, gradient=0, round_bottom=1.0)
+        assert floating[0, 0, 3] == 0 and floating[-1, 0, 3] == 0 and floating[-1, -1, 3] == 0, \
+            f"{host_name}: floating 4-corner rounding failed"
 
         frosted = render_plate(pixels, blur=True, gradient=0)
         assert 120 <= frosted[120, 160, 3] <= 210, f"{host_name}: unexpected frosted alpha {frosted[120, 160, 3]}"

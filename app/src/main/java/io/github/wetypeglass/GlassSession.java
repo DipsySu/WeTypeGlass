@@ -14,16 +14,17 @@ import android.view.inputmethod.EditorInfo;
 import java.util.function.Consumer;
 
 /**
- * 单次可见键盘会话：
- * - 按键面板：整板应用键帽玻璃着色器（GlassMaterial）+ 按键气泡 + 按压彩光 + 可选退格反馈；
+ * 单次可见键盘会话（支持贴底竖屏/横屏键盘与悬浮小键盘）：
+ * - 按键面板：整板应用键帽玻璃着色器（GlassMaterial）+ 气泡/自绘按压彩光 + 可选退格反馈 + 功能区双区同步；
  * - 表情/贴纸/剪贴板等富媒体面板：下沉挂载纯底板氛围毛玻璃（PlateMaterial），上层表情包 100% 原色输出；
- * - 无法安全分离背景与内容层时自动降级跳过着色，绝不污染图片。
+ * - 悬浮模式自动启用四边全圆角毛玻璃，随拖动实时跟随。
  */
 final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener,
         ViewTreeObserver.OnGlobalLayoutListener {
     final InputMethodService service;
     final View frame;
+    private final boolean floating;
     private final EditorTone tone;
     private final StyleReader styles;
     private final ImeSurface surface = new ImeSurface();
@@ -42,9 +43,11 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private final PressPulse pulse = new PressPulse(() -> drawFrame(false));
     private final BackspacePulse bite;
     private final BackspaceFeedback backspace;
+    private final SelfDrawPress selfDrawPress;
     private final GravityFlow flow;
     private float tiltX;
     private float tiltY;
+    private float toolTransition;
     private final WindowManager wm;
     private final int[] pos = new int[2];
     private final Consumer<Boolean> changed = enabled -> schedule();
@@ -76,15 +79,22 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private Backdrop backdrop;
     private final GlassPrograms programs;
     private final KeyBubbles bubbles;
-    private final ToolPanel tools = new ToolPanel(this::onPanelSwitch);
+    private final ToolPanel tools = new ToolPanel(this::onPanelSwitch, this::onToolTransition);
     private final boolean insets;
 
     GlassSession(InputMethodService ime, View view, EditorTone hint, boolean measured, GlassPrograms programs) {
+        this(ime, view, hint, measured, programs, false);
+    }
+
+    GlassSession(InputMethodService ime, View view, EditorTone hint, boolean measured,
+                 GlassPrograms programs, boolean floating) {
         service = ime;
         frame = view;
+        this.floating = floating;
         this.programs = programs;
         bite = new BackspacePulse(frame, () -> drawFrame(false));
         backspace = new BackspaceFeedback(frame, bite);
+        selfDrawPress = new SelfDrawPress(frame);
         bubbles = new KeyBubbles(programs);
         flow = new GravityFlow(frame, this::tiltFrame);
         tone = hint;
@@ -133,20 +143,23 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         int mode = frame.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean systemLight = mode == Configuration.UI_MODE_NIGHT_NO;
         EditorInfo editor = service.getCurrentInputEditorInfo();
-        if (editor == null) return systemLight;
+        int hostSurfaceTone = ImeSurface.detectHostSurfaceTone(frame);
+        if (editor == null) {
+            return hostSurfaceTone != 0 ? hostSurfaceTone > 0 : systemLight;
+        }
         if ("com.heytap.quicksearchbox".equals(editor.packageName)) return false;
         if (editor.privateImeOptions != null && ModuleIdentity.AUTHORITY.equals(editor.packageName + ".style")) {
             if ("wetypeglass.test.light".equals(editor.privateImeOptions)) return true;
             if ("wetypeglass.test.dark".equals(editor.privateImeOptions)) return false;
         }
-        return tone.daylight(service, editor, systemLight);
+        return tone.daylight(service, editor, hostSurfaceTone, systemLight);
     }
 
     private float detectPanelHint(View root, int depth) {
         if (depth > 5 || !root.isShown()) return 0f;
         String name = root.getClass().getName();
         if (name.contains("QwertyKeyboard")) return 1f;
-        if (name.contains("NumberKeyboard") || name.contains("NumKeyboard")) return 2f;
+        if (name.contains("T9Keyboard") || name.contains("NumberKeyboard") || name.contains("NumKeyboard")) return 2f;
         if (name.contains("SymbolKeyboard")) return 3f;
         if (root instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -158,7 +171,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     }
 
     void insetsChanged(int value) {
-        if (value == visibleTop) return;
+        if (floating || value == visibleTop) return;
         visibleTop = value;
         geometryChanged();
     }
@@ -236,7 +249,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             }
             View root = frame.getRootView();
             frame.getLocationInWindow(pos);
-            int inset = Math.max(0, visibleTop - pos[1]);
+            int inset = floating ? 0 : Math.max(0, visibleTop - pos[1]);
             int sheet = h - inset;
             seenWidth = w;
             seenSheet = sheet;
@@ -245,12 +258,19 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 releaseMaterial();
                 return;
             }
-            if (service.isFullscreenMode()) {
+            if (!floating && service.isFullscreenMode()) {
                 decline();
                 return;
             }
             float density = frame.getResources().getDisplayMetrics().density;
-            if (w < root.getWidth() * 0.84f || sheet < 95f * density
+            if (floating) {
+                // 悬浮窗口必须包含 ImeRootView 且具备键盘最小尺寸，避免误伤候选胶囊/提示浮窗。
+                if (w < 180f * density || sheet < 120f * density
+                        || ImeSurface.findImeRoot(frame, 0) == null) {
+                    releaseMaterial();
+                    return;
+                }
+            } else if (w < root.getWidth() * 0.84f || sheet < 95f * density
                     || sheet > root.getHeight() * 0.81f
                     || pos[1] + h < root.getHeight() * 0.78f) {
                 if (insets && visibleTop < 0 && h > root.getHeight() * 0.81f) releaseMaterial();
@@ -273,7 +293,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             }
             ThemeSettings theme = styles.value();
             boolean light = useDaylight(theme.mode);
-            boolean icon = styles.backspaceIcon() && KeyBubbles.knownHost(root)
+            boolean icon = !floating && styles.backspaceIcon() && KeyBubbles.knownHost(root)
                     && frame.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
             GlassStyle selected = theme.forLight(light);
             if (selected != sourceStyle) {
@@ -293,7 +313,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                             && appliedRichOverlay == inspection.richOverlay()))
                     && (backdrop == null || backdrop.installedOn(frame));
             boolean sameBounds = height == h && top == inset && left == frame.getLeft() && frameTop == frame.getTop();
-            boolean retryBlur = waitingForBackdrop && Backdrop.available(frame);
+            boolean retryBlur = waitingForBackdrop && Backdrop.available(frame, floating);
             if (sameSurface && sameBounds && !retryBlur && daylight == light
                     && appliedPanelHint == panelHint && style.equals(appliedStyle)
                     && pressEnabled == theme.press && backspaceIcon == icon) {
@@ -341,11 +361,13 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             pressEnabled = theme.press;
             backspaceIcon = icon;
 
-            float radius = Math.min(10f * density, Math.min(w * 0.0275f, sheet * 0.11f));
+            float radius = floating
+                    ? Math.min(18f * density, Math.min(w * 0.055f, sheet * 0.11f))
+                    : Math.min(10f * density, Math.min(w * 0.0275f, sheet * 0.11f));
             if ((!reflow || retryBlur) && blur > 0) {
-                waitingForBackdrop = !Backdrop.available(frame);
+                waitingForBackdrop = !Backdrop.available(frame, floating);
                 if (!waitingForBackdrop) {
-                    backdrop = Backdrop.attach(frame, inset, radius, blur, this::onBlurFailure);
+                    backdrop = Backdrop.attach(frame, inset, radius, blur, floating, this::onBlurFailure);
                 }
             }
             boolean transmit = enabled && (style.blur == 0 || style.transparency == 0 || backdrop != null);
@@ -358,6 +380,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 }
                 tools.stop();
                 backspace.stop();
+                selfDrawPress.stop();
                 bubbles.stop();
                 material = null;
                 surface.restore();
@@ -367,7 +390,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 plateMaterial = programs.plate();
                 int bgW = plateTarget.getWidth();
                 int bgH = plateTarget.getHeight();
-                resting = plateMaterial.resting(bgW, bgH, 0, radius, transmit, daylight, style);
+                resting = plateMaterial.resting(bgW, bgH, 0, radius, transmit, daylight, style, floating);
                 plateTarget.setRenderEffect(tiltX == baseX && tiltY == baseY
                         ? resting : plateMaterial.effect(tiltX, tiltY));
             } else {
@@ -377,15 +400,23 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 surface.restore();
                 plateMaterial = null;
                 material = programs.sheet();
-                resting = material.resting(w, h, inset, radius, transmit, daylight, style, icon, panelHint, -1f);
+                toolTransition = 0f;
+                resting = material.resting(w, h, inset, radius, transmit, daylight, style, icon,
+                        panelHint, -1f, floating);
                 frame.setRenderEffect(tiltX == baseX && tiltY == baseY
                         ? resting : material.effect(null, tiltX, tiltY));
                 bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null,
                         style.gravityActive() ? flow : null, tiltX, tiltY);
                 float tall = sheet * 1272f / w;
-                if (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) tools.start(frame);
+                boolean standardPortrait = !floating && tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL;
+                if (standardPortrait) tools.start(frame);
                 else tools.stop();
-                if (icon && pressEnabled && tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) {
+                if (standardPortrait && pressEnabled) {
+                    selfDrawPress.start(root, inset, pulse, style.gravityActive() ? flow : null);
+                } else {
+                    selfDrawPress.stop();
+                }
+                if (icon && pressEnabled && standardPortrait) {
                     backspace.start(inset);
                 } else {
                     backspace.stop();
@@ -397,11 +428,13 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             declined = false;
             failed = false;
             if (style.gravityActive()) flow.start();
-            styles.report(new GlassStatus(
-                    w, sheet,
-                    backdrop != null ? GlassStatus.BLURRED : transmit ? GlassStatus.CLEAR : GlassStatus.SOLID,
-                    ModuleIdentity.VERSION_CODE));
-            Log.i(GlassHook.TAG, "glass " + w + "x" + sheet + " mode=" + appliedMode
+            if (!floating) {
+                styles.report(new GlassStatus(
+                        w, sheet,
+                        backdrop != null ? GlassStatus.BLURRED : transmit ? GlassStatus.CLEAR : GlassStatus.SOLID,
+                        ModuleIdentity.VERSION_CODE));
+            }
+            Log.i(GlassHook.TAG, (floating ? "floating " : "glass ") + w + "x" + sheet + " mode=" + appliedMode
                     + (backdrop != null ? " blur" : transmit ? " clear" : " solid"));
         } catch (Throwable e) {
             GlassHook.warn("render disabled", e);
@@ -431,7 +464,18 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private void onPanelSwitch() {
         flow.typing();
         backspace.cancel();
+        selfDrawPress.cancel();
         if (pulse.motion.active()) pulse.cancel();
+    }
+
+    private void onToolTransition(int state) {
+        float next = state;
+        if (toolTransition == next) return;
+        toolTransition = next;
+        if (material != null && !closed && appliedMode == ImeSurface.Mode.KEYS) {
+            material.setToolTransition(next);
+            drawFrame(false);
+        }
     }
 
     private void tiltFrame(float x, float y) {
@@ -454,7 +498,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 return;
             }
             if (material == null) return;
-            if (!pulse.motion.active() && !bite.motion.visible()
+            if (!pulse.motion.active() && !bite.motion.visible() && toolTransition == 0f
                     && tiltX == appliedStyle.optics.horizontal(0)
                     && tiltY == appliedStyle.optics.vertical(0)) {
                 material.setPress(null);
@@ -471,6 +515,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             material = null;
             plateMaterial = null;
             backspace.stop();
+            selfDrawPress.stop();
             programs.clear();
             bubbles.cancelPress();
             try {
@@ -487,7 +532,9 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private void resetPress() {
         material = null;
         plateMaterial = null;
+        toolTransition = 0f;
         backspace.stop();
+        selfDrawPress.stop();
         try {
             bubbles.stop();
         } finally {
@@ -521,9 +568,11 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     void stop() {
         if (closed) return;
         closed = true;
-        int left = GlassStatus.atEnd(failed, declined, drew, SystemClock.elapsedRealtime() - declinedAt);
-        if (left >= 0) {
-            styles.report(new GlassStatus(seenWidth, seenSheet, left, ModuleIdentity.VERSION_CODE));
+        if (!floating) {
+            int left = GlassStatus.atEnd(failed, declined, drew, SystemClock.elapsedRealtime() - declinedAt);
+            if (left >= 0) {
+                styles.report(new GlassStatus(seenWidth, seenSheet, left, ModuleIdentity.VERSION_CODE));
+            }
         }
         styles.stop();
         frame.removeCallbacks(this);

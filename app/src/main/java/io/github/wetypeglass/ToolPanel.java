@@ -5,23 +5,30 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
+import java.util.function.IntConsumer;
+
 /**
- * 抑制微信输入法展开/收起功能区时字母与功能图标重叠引发的明暗闪动。
- * 按容器结构特征定位三层过渡视图，不锁定单一宿主版本号。
+ * 抑制微信输入法展开/收起功能区时字母与功能图标重叠引发的明暗闪动，
+ * 并同步向着色器报告功能区双区过渡态（1 = 展开/功能区，-1 = 收起回键盘，0 = 常规），
+ * 消除顶栏与下方键区分帧切换带来的短暂割裂感。
  */
 final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
     private static final String KEYBOARD_PREFIX = "com.tencent.wetype.plugin.hld.keyboard.";
+    private static final String SETTINGS_KEYBOARD = KEYBOARD_PREFIX + "S10SettingsKeyboard";
     private final PanelMotion motion = new PanelMotion();
     private final Runnable onSwitch;
+    private final IntConsumer onTransitionState;
     private View frame;
     private View lastGrid;
     private View lastScrim;
     private View lastKeys;
     private FrameLayout pages;
     private ViewTreeObserver observer;
+    private int lastState;
 
-    ToolPanel(Runnable onSwitch) {
+    ToolPanel(Runnable onSwitch, IntConsumer onTransitionState) {
         this.onSwitch = onSwitch;
+        this.onTransitionState = onTransitionState;
     }
 
     void start(View frame) {
@@ -72,6 +79,27 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
                 && !gridName.equals(keysName);
     }
 
+    private boolean isSettingsVisible() {
+        if (pages == null || !pages.isShown()) return false;
+        for (int i = pages.getChildCount() - 1; i >= 0; i--) {
+            View child = pages.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE || child.getAlpha() < 0.5f) continue;
+            if (SETTINGS_KEYBOARD.equals(child.getClass().getName())) return true;
+            if (child instanceof ViewGroup g && g.getChildCount() == 1
+                    && SETTINGS_KEYBOARD.equals(g.getChildAt(0).getClass().getName())
+                    && g.getChildAt(0).getVisibility() == View.VISIBLE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void publishState(int next) {
+        if (lastState == next) return;
+        lastState = next;
+        if (onTransitionState != null) onTransitionState.accept(next);
+    }
+
     @Override
     public boolean onPreDraw() {
         try {
@@ -90,6 +118,7 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
                     || grid.getVisibility() != View.VISIBLE || keys.getVisibility() != View.VISIBLE
                     || !matches(grid, keys)) {
                 clear();
+                publishState(isSettingsVisible() ? 1 : 0);
                 return true;
             }
             View scrim = pages.getChildAt(1);
@@ -111,6 +140,9 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
                 grid.setAlpha(opening ? 1f : 0f);
                 scrim.setAlpha(opening ? 0f : 1f);
                 keys.setAlpha(opening ? 0f : 1f);
+                publishState(opening ? 1 : -1);
+            } else if (motion.direction() != 0) {
+                publishState(motion.direction() > 0 ? 1 : -1);
             }
         } catch (Throwable e) {
             GlassHook.warn("tool transition disabled", e);
@@ -146,5 +178,6 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
         frame = null;
         pages = null;
         clear();
+        publishState(0);
     }
 }

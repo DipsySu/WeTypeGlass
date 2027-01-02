@@ -1,5 +1,6 @@
 package io.github.wetypeglass;
 
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.util.ArrayMap;
 import android.view.View;
@@ -109,7 +110,31 @@ final class ImeSurface {
         hiddenSiblings.clear();
     }
 
-    private static ViewGroup findImeRoot(View view, int depth) {
+    /** 从宿主背景层 ColorDrawable 读取微信输入法自身的浅/深皮肤线索（+1 浅色，-1 深色，0 未知）。 */
+    static int detectHostSurfaceTone(View inputArea) {
+        if (!(inputArea instanceof ViewGroup root)) return 0;
+        ViewGroup imeRoot = findImeRoot(root, 0);
+        View bgLayer = findBackgroundLayer(imeRoot);
+        if (bgLayer == null) return 0;
+        int tone = drawableTone(bgLayer.getBackground());
+        if (tone != 0) return tone;
+        if (bgLayer instanceof ViewGroup bgGroup) {
+            for (int i = bgGroup.getChildCount() - 1; i >= 0; i--) {
+                tone = drawableTone(bgGroup.getChildAt(i).getBackground());
+                if (tone != 0) return tone;
+            }
+        }
+        return 0;
+    }
+
+    private static int drawableTone(Drawable drawable) {
+        if (drawable instanceof ColorDrawable color) {
+            return EditorTone.classifySurface(color.getColor());
+        }
+        return 0;
+    }
+
+    static ViewGroup findImeRoot(View view, int depth) {
         if (depth > 4 || !(view instanceof ViewGroup group)) return null;
         String name = view.getClass().getName();
         if (name.endsWith(".ImeRootView")) return group;

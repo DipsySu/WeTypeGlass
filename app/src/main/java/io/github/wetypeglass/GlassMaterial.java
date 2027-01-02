@@ -21,6 +21,8 @@ final class GlassMaterial {
     private float lastGone;
     private float lastPanelHint = Float.NaN;
     private float lastToolOffset = Float.NaN;
+    private float lastToolTransition = Float.NaN;
+    private float lastRoundBottom = Float.NaN;
 
     private int width;
     private int height;
@@ -35,6 +37,8 @@ final class GlassMaterial {
 
     GlassMaterial() {
         setHints(0f, -1f);
+        setToolTransition(0f);
+        setRoundBottom(false);
     }
 
     static RenderEffect create(int width, int height, int top, float radius,
@@ -44,25 +48,35 @@ final class GlassMaterial {
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style) {
-        return resting(width, height, top, radius, blur, light, style, false, 0f, -1f);
+        return resting(width, height, top, radius, blur, light, style, false, 0f, -1f, false);
     }
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style, boolean icon) {
-        return resting(width, height, top, radius, blur, light, style, icon, 0f, -1f);
+        return resting(width, height, top, radius, blur, light, style, icon, 0f, -1f, false);
     }
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style,
                          boolean icon, float panelHint, float toolOffset) {
+        return resting(width, height, top, radius, blur, light, style, icon, panelHint, toolOffset, false);
+    }
+
+    RenderEffect resting(int width, int height, int top, float radius,
+                         boolean blur, boolean light, GlassStyle style,
+                         boolean icon, float panelHint, float toolOffset, boolean roundBottom) {
+        float rb = roundBottom ? 1f : 0f;
         if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light
                 && backspaceIcon == icon && style.equals(this.style)
-                && lastPanelHint == panelHint && lastToolOffset == toolOffset) {
+                && lastPanelHint == panelHint && lastToolOffset == toolOffset
+                && lastRoundBottom == rb && lastToolTransition == 0f) {
             return rest;
         }
         configure(width, height, top, radius, blur, light, style, icon);
         setHints(panelHint, toolOffset);
+        setRoundBottom(roundBottom);
+        setToolTransition(0f);
         this.width = width;
         this.height = height;
         this.top = top;
@@ -114,6 +128,25 @@ final class GlassMaterial {
         }
     }
 
+    /** 功能区展开/收起双区过渡锁：1 = 展开/功能区态，-1 = 收起回键盘态，0 = 常规。 */
+    void setToolTransition(float state) {
+        if (lastToolTransition != state) {
+            unpressed = null;
+            shader.setFloatUniform("toolTransition", state);
+            lastToolTransition = state;
+        }
+    }
+
+    /** 是否启用底部双圆角（悬浮键盘为 true，贴底键盘为 false）。 */
+    void setRoundBottom(boolean enabled) {
+        float val = enabled ? 1f : 0f;
+        if (lastRoundBottom != val) {
+            rest = unpressed = null;
+            shader.setFloatUniform("roundBottom", val);
+            lastRoundBottom = val;
+        }
+    }
+
     RenderEffect effect(PressMotion motion, float tiltX, float tiltY) {
         return effect(motion, tiltX, tiltY, null);
     }
@@ -121,7 +154,7 @@ final class GlassMaterial {
     RenderEffect effect(PressMotion motion, float tiltX, float tiltY, BackspaceMotion pose) {
         boolean pressed = motion != null && motion.active();
         boolean moving = backspaceIcon && pose != null && pose.visible();
-        boolean active = pressed || moving;
+        boolean active = pressed || moving || lastToolTransition != 0f;
         setPress(pressed ? motion : null);
         setPose(moving ? pose : null);
         position(tiltX, tiltY);
@@ -133,6 +166,7 @@ final class GlassMaterial {
 
     void resetMotion() {
         unpressed = null;
+        setToolTransition(0f);
         setPose(null);
         setPress(null);
         position(0f, 0f);

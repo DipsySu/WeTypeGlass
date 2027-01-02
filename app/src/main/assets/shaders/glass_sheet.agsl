@@ -15,6 +15,10 @@ uniform float3 afterglow;
 // 宿主侧前置的帧级提示，仅用于调整检测顺序，保留完整跨行校验；<= 0 / < 0 时按默认顺序自检。
 uniform float panelHint;
 uniform float toolOffset;
+// 功能区双区过渡锁：1 = 展开/功能区态，-1 = 收起回键盘态，0 = 常规自检。
+uniform float toolTransition;
+// 底部双圆角开关：0 = 贴底键盘仅顶部圆角，1 = 悬浮键盘四边全圆角。
+uniform float roundBottom;
 
 const float TOOL_CHORD = 30.56;
 const float MIN_FACE = 0.465;
@@ -280,15 +284,25 @@ float4 keyBox(float2 u, float panel, float s, float dock) {
         float y = u.y < 373.0 ? 284.0 : (u.y < 554.0 ? 463.0 : (u.y < 736.0 ? 645.0 : 827.0));
         if (x < 236.0 && u.y < 736.0)
             return float4(narrow ? 96.0 : 120.5, 464.5, narrow ? 83.5 : 104.5, 259.0);
+        // 九宫格右下角「换行/发送」跨 3、4 两行，不存在 y=736 水平缝隙，合并为单块双行镜片。
+        if (x > 1034.0 && u.y >= 554.0 && !gap(column(1150.5, 736.0, dock, s))) {
+            return float4(narrow ? 917.0 : 1150.5, 736.0, narrow ? 83.5 : 104.5, 169.5);
+        }
         if (x < 236.0 || x > 1034.0) {
             if (narrow) return float4(x < 236.0 ? 96.0 : 917.0, y, 83.5, 78.0);
             return float4(x < 236.0 ? 120.5 : 1150.5, y, 104.5, 78.0);
         }
-        if (narrow && u.y >= 736.0 && gap(column(420.5, 780.0, dock, s)) && gap(column(851.5, 780.0, dock, s))
+        // 全宽与单手九宫格底排均由宽空格键横跨数字键盘底排的两个间隙，按实测键宽对齐。
+        if (u.y >= 736.0 && gap(column(420.5, 780.0, dock, s)) && gap(column(851.5, 780.0, dock, s))
                 && letterPaint(column(502.5, 780.0, dock, s).r) && letterPaint(column(768.5, 780.0, dock, s).r)) {
-            if (x < 420.5) return float4(262.0, y, 64.5, 78.0);
-            if (x < 851.5) return float4(505.5, y, 161.0, 78.0);
-            return float4(750.0, y, 65.5, 78.0);
+            if (narrow) {
+                if (x < 420.5) return float4(262.0, y, 64.5, 78.0);
+                if (x < 851.5) return float4(505.5, y, 161.0, 78.0);
+                return float4(750.0, y, 65.5, 78.0);
+            }
+            if (x < 420.5) return float4(328.0, y, 80.0, 78.0);
+            if (x < 851.5) return float4(635.5, y, 203.5, 78.0);
+            return float4(943.0, y, 80.0, 78.0);
         }
         float col = floor((x - 502.5) / 266.0);
         if (narrow) return float4(506.5 + 212.0 * col, y, 97.0, 78.0);
@@ -540,19 +554,22 @@ half4 main(float2 p) {
     float3 c = float3(inputColor.rgb) / max(float(inputColor.a), 0.001);
     float tall = size.y / scale;
     bool standard = tall >= 960.0 && tall <= 1060.0;
+    bool wideLandscape = size.x > size.y * 1.45;
     bool header = u.y < 188.0 && standard;
     float dock = -1.0;
     float panel = 0.0;
-    if (!header) panel = portrait(scale, dock);
+    if (!header && toolTransition < 0.5 && roundBottom < 0.5) panel = portrait(scale, dock);
     bool narrow = dock >= 0.0;
     if (narrow && (u.x < dock || u.x >= dock + 1013.0)) panel = 0.0;
     float day = daylight;
-    bool toolbar = header && gap(swatch(169.0, 101.0, scale))
+    bool toolbar = header && toolTransition < 0.5 && gap(swatch(169.0, 101.0, scale))
             && toolPaint(swatch(1177.5, 58.0, scale).r) && toolPaint(swatch(96.0, 58.0, scale).r)
             && !toolChip(scale);
 
     float radius = corner;
-    float2 edge = float2(min(q.x, size.x - q.x), q.y);
+    float2 edge = roundBottom > 0.5
+            ? min(q, size - q)
+            : float2(min(q.x, size.x - q.x), q.y);
     float2 a = float2(radius) - edge;
     float dist = length(max(a, float2(0.0))) + min(max(a.x, a.y), 0.0) - radius;
     float cover = (1.0 - smoothstep(-0.75, 0.75, dist)) * float(inputColor.a);
@@ -587,7 +604,9 @@ half4 main(float2 p) {
                 float pen = luma(paint) < 0.48 ? 0.937 : 0.072;
                 c = mix(paint, float3(pen), singleDotInk(u - box.xy, scale, backspacePose));
             }
-            if (!narrow && panel == 1.0 && letterPaint(paint.r)) {
+            bool pressable = !narrow && box.w < 120.0 && ((panel == 1.0 && letterPaint(paint.r))
+                    || (panel == 2.0 && (letterPaint(paint.r) || modifierPaint(paint.r))));
+            if (pressable) {
                 if (press.z != 0.0 && all(lessThan(abs(press.xy - box.xy), box.zw))) {
                     push = press.z;
                     c = float3(content.eval(p - float2(0.0, floor(7.0 * scale * push + 0.5))).rgb);
@@ -652,7 +671,7 @@ half4 main(float2 p) {
                           plate, push, glow, profile) * cover);
     }
 
-    if (header && !toolbar && (editingTools(scale) || narrowTools(scale))) {
+    if (header && !toolbar && toolTransition < 0.5 && (editingTools(scale) || narrowTools(scale))) {
         float3 margin = swatch(4.0, u.y, scale);
         if (u.x < 169.0 && greenLevel(swatch(95.0, 59.0, scale)) > 0.35)
             return half4(greenControl(u - float2(95.0, 101.0), c, swatch(95.0, 59.0, scale), margin, plate) * cover);
@@ -692,7 +711,7 @@ half4 main(float2 p) {
     float face = max(cap(lum, base, night), neutral * (1.0 - night) * step(0.19, uv.y));
     float lightInk = mix(1.0 - smoothstep(0.25, 0.705, lum), clamp((0.985 - lum) * 1.145, 0.0, 1.0), neutral);
     lightInk += 0.20 * lightInk * (1.0 - lightInk);
-    if (uv.y < 0.19 && chroma < 0.068 && night < 0.1) {
+    if (roundBottom < 0.5 && uv.y < 0.19 && chroma < 0.068 && night < 0.1) {
         float strip = luma(float3(content.eval(float2(0.003 * size.x, p.y)).rgb));
         lightInk = clamp((strip - lum) / max(0.35, strip - 0.095), 0.0, 1.0);
         face *= smoothstep(strip, strip + 0.062, lum);
@@ -702,7 +721,7 @@ half4 main(float2 p) {
         ink = clamp((lum - base) / max(0.35, 0.91 - base), 0.0, 1.0);
         face = 0.0;
     }
-    bool headerButton = toolPage && night < 0.1 && chroma < 0.065 && toolHeaderInk(u, scale);
+    bool headerButton = toolPage && toolTransition > -0.5 && night < 0.1 && chroma < 0.065 && toolHeaderInk(u, scale);
     if (headerButton) {
         face = 1.0;
         ink = clamp((1.0 - lum) / 0.66, 0.0, 1.0);
@@ -735,8 +754,15 @@ half4 main(float2 p) {
         rgb = mix(rgb, float3(alpha), min(1.0, shine * rim * (0.09 + 0.13 * max(edgeLight, 0.0))));
         ink += 0.52 * ink * (1.0 - ink) * neutral;
         float lift = night > 0.9 ? 0.86 : (night < 0.1 ? 0.90 * (1.0 - day) : 0.0);
-        if (lift > 0.0 && neutral > 0.0 && ink > 0.0 && ink < 1.0 && toolsOpen(scale))
+        if (lift > 0.0 && neutral > 0.0 && ink > 0.0 && ink < 1.0 && (toolTransition > 0.5 || toolsOpen(scale)))
             ink += lift * ink * (1.0 - ink) * neutral;
+    } else if ((wideLandscape || roundBottom > 0.5) && face > 0.0) {
+        // 横屏宽布局、分体键盘与悬浮键盘自适应玻璃材质与定向高光轮廓，不依赖固定列坐标。
+        float edgeLight = (lower - upper) * (0.55 * incident.x + 0.83 * incident.y);
+        float rim = face * clamp(abs(lower - upper), 0.0, 1.0);
+        float3 coatedKey = coated(rgb, alpha, rim, uv.y);
+        rgb = mix(rgb, coatedKey, face * 0.85);
+        rgb = mix(rgb, float3(alpha), min(1.0, shine * rim * (0.08 + 0.14 * max(edgeLight, 0.0))));
     }
     float printLevel = mix(0.942, 0.098, day);
     if (day > 0.5 && night < 0.1 && gradient > 0.5 && modifierInk() > 0.0
@@ -769,6 +795,8 @@ half4 main(float2 p) {
     float mark = max(colorWeight, max(greenFace, whiteLabel));
     rgb = mix(rgb, artwork, mark);
     alpha = mix(alpha, 1.0, mark);
-    float4 painted = suggestion(q, c, lum, night, float4(rgb, alpha), plate);
+    float4 painted = roundBottom > 0.5
+            ? float4(rgb, alpha)
+            : suggestion(q, c, lum, night, float4(rgb, alpha), plate);
     return half4(painted * cover);
 }

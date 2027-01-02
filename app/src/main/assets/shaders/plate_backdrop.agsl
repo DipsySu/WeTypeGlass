@@ -6,6 +6,7 @@ uniform float frost;
 uniform float daylight;
 uniform float transmission;
 uniform float shine;
+uniform float roundBottom;
 
 float luma(float3 c) {
     return dot(c, float3(0.25, 0.65, 0.10));
@@ -22,7 +23,9 @@ half4 main(float2 p) {
     float scale = clamp(size.x / 1272.0, 0.5, 2.0);
 
     float radius = corner;
-    float2 edge = float2(min(q.x, size.x - q.x), q.y);
+    float2 edge = roundBottom > 0.5
+            ? min(q, size - q)
+            : float2(min(q.x, size.x - q.x), q.y);
     float2 a = float2(radius) - edge;
     float dist = length(max(a, float2(0.0))) + min(max(a.x, a.y), 0.0) - radius;
     float cover = (1.0 - smoothstep(-0.75, 0.75, dist)) * float(src.a);

@@ -14,30 +14,37 @@ final class PlateMaterial {
     private float radius;
     private boolean blur;
     private boolean light;
+    private boolean roundBottom;
     private GlassStyle style;
     private RenderEffect rest;
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style) {
+        return resting(width, height, top, radius, blur, light, style, false);
+    }
+
+    RenderEffect resting(int width, int height, int top, float radius,
+                         boolean blur, boolean light, GlassStyle style, boolean roundBottom) {
         if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light
-                && style.equals(this.style)) {
+                && this.roundBottom == roundBottom && style.equals(this.style)) {
             return rest;
         }
-        configure(width, height, top, radius, blur, light, style);
+        configure(width, height, top, radius, blur, light, style, roundBottom);
         this.width = width;
         this.height = height;
         this.top = top;
         this.radius = radius;
         this.blur = blur;
         this.light = light;
+        this.roundBottom = roundBottom;
         this.style = style;
         rest = effect(style.optics.horizontal(0), style.optics.vertical(0));
         return rest;
     }
 
     void configure(int width, int height, int top, float radius,
-                   boolean blur, boolean light, GlassStyle style) {
+                   boolean blur, boolean light, GlassStyle style, boolean roundBottom) {
         rest = null;
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
@@ -46,6 +53,7 @@ final class PlateMaterial {
         shader.setFloatUniform("daylight", light ? 1f : 0f);
         shader.setFloatUniform("transmission", style.transmission());
         shader.setFloatUniform("shine", style.edgeLight());
+        shader.setFloatUniform("roundBottom", roundBottom ? 1f : 0f);
         GradientPalette.bind(shader, style);
     }
 
