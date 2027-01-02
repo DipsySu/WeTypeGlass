@@ -50,9 +50,13 @@ def inputs(path):
 def verify(work, reference):
     effects = {p.stem: skia.RuntimeEffect.MakeForShader(p.read_text(encoding="utf-8"))
                for p in work.glob("*.agsl")}
-    keyboard = mat.portrait_fixture()
-    popup = mat.bubble_fixture(192, [251, 251, 251])
+    keyboard = np.full((1008, 1272, 4), [228, 232, 238, 255], np.uint8)
+    mat.draw_rect(keyboard, 40, 220, 200, 360, [252, 252, 252, 255])
+    mat.draw_rect(keyboard, 96, 265, 140, 315, [28, 28, 28, 255])
+    popup = np.zeros((344, 192, 4), np.uint8)
+    popup[20:324, 20:172] = [251, 251, 251, 255]
     popup[90:129, 92:104, :3] = 25
+    empty_grid, empty_table, _ = mat.build_key_maps(None)
 
     def paint(kind, name, original=None):
         values = inputs(work / f"{kind}-{name}.txt")
@@ -64,6 +68,9 @@ def verify(work, reference):
             height, width = original.shape[:2]
         else:
             width, height = map(int, values["extent"])
+        if kind == "sheet":
+            builder.setChild("keyGrid", empty_grid)
+            builder.setChild("keyTable", empty_table)
         for key, value in values.items():
             builder.setUniform(key, value)
         surface = skia.Surface(width, height)
@@ -72,12 +79,38 @@ def verify(work, reference):
         canvas.drawPaint(skia.Paint(Shader=builder.makeShader()))
         return surface.makeImageSnapshot().toarray(**mat.RGBA)
 
+    def render_bubble_ref(img, *, at, daylight, gradient):
+        h, w = img.shape[:2]
+        builder = skia.RuntimeShaderBuilder(mat.BUBBLE_EFFECT)
+        builder.setChild("content", skia.Image.fromarray(img, **mat.RGBA).makeShader())
+        builder.setUniform("size", [float(w), float(h)])
+        builder.setUniform("sheet", [float(at[0]), float(at[1]), 1272.0, 1008.0])
+        builder.setUniform("daylight", float(daylight))
+        builder.setUniform("transmission", 1.0)
+        builder.setUniform("shine", 1.0)
+        builder.setUniform("push", 0.0)
+        builder.setUniform("accentRgb", [7 / 255.0, 193 / 255.0, 96 / 255.0])
+        builder.setUniform("gradient", float(gradient))
+        builder.setUniform("strength", 0.75)
+        builder.setUniform("pattern", 0.0)
+        builder.setUniform("finish", 0.0)
+        builder.setUniform("warmth", 0.0)
+        builder.setUniform("tilt", [0.0, 0.0])
+        builder.setUniform("incident", [0.0, 0.0])
+        for i, col in enumerate(mat.gradient_stops(gradient, mat.DEFAULT_HUES)):
+            builder.setUniform(f"tint{i}", [((col >> bit) & 255) / 255.0 for bit in (16, 8, 0)])
+        surf = skia.Surface(w, h)
+        c = surf.getCanvas()
+        c.clear(skia.ColorTRANSPARENT)
+        c.drawPaint(skia.Paint(Shader=builder.makeShader()))
+        return surf.makeImageSnapshot().toarray(**mat.RGBA)
+
     for day in (False, True):
         for preset in range(19):
             name = f"legacy-{preset}-{int(day)}"
-            expected = reference.render(keyboard, True, 0, 3.5, daylight=day, gradient=preset)
+            expected = reference.render(keyboard, True, 0, density=3.5, daylight=day, gradient=preset)
             assert np.array_equal(expected, paint("sheet", name, keyboard)), ("legacy keyboard", name)
-            expected = reference.render_bubble(popup, at=(480., 430.), daylight=day, gradient=preset)
+            expected = render_bubble_ref(popup, at=(480., 430.), daylight=day, gradient=preset)
             assert np.array_equal(expected, paint("bubble", name, popup)), ("legacy bubble", name)
     print("Passed: 76 full-size legacy keyboard/bubble images exactly match", flush=True)
 

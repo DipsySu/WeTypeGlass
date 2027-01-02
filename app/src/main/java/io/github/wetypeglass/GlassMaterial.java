@@ -3,9 +3,12 @@ package io.github.wetypeglass;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 
-/** 键盘主玻璃着色器封装，复用编译后的 RuntimeShader 并缓存静止态快照。 */
+import java.util.List;
+
+/** 键盘主玻璃着色器封装：复用编译后的 RuntimeShader，管理双表键帽查找图与静止态快照缓存。 */
 final class GlassMaterial {
     private final GradientPalette.Programs programs = new GradientPalette.Programs(ShaderSources.GLASS_SHEET);
+    private final KeyLayoutMap layoutMap = new KeyLayoutMap();
     private RuntimeShader shader;
 
     private float lastX = Float.NaN;
@@ -20,14 +23,17 @@ final class GlassMaterial {
     private float lastTurn;
     private float lastTravel;
     private float lastGone;
-    private float lastPanelHint = Float.NaN;
-    private float lastToolOffset = Float.NaN;
+    private float lastToolTransition = Float.NaN;
+    private float lastRoundBottom = Float.NaN;
+    private float lastHasKeyMap = Float.NaN;
+    private float lastToolClipL = Float.NaN;
+    private float lastToolClipR;
 
     private int width;
     private int height;
     private int top;
+    private int monetRev;
     private float radius;
-    private float rowExtra;
     private boolean blur;
     private boolean light;
     private boolean backspaceIcon;
@@ -53,38 +59,28 @@ final class GlassMaterial {
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style) {
-        return resting(width, height, top, radius, blur, light, style, false, 0f, -1f);
-    }
-
-    RenderEffect resting(int width, int height, int top, float radius,
-                         boolean blur, boolean light, GlassStyle style, boolean icon) {
-        return resting(width, height, top, radius, blur, light, style, icon, 0f, -1f);
+        return resting(width, height, top, radius, blur, light, style, false, false);
     }
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style,
-                         boolean icon, float panelHint, float toolOffset) {
-        return resting(width, height, top, radius, blur, light, style, icon, 0f, panelHint, toolOffset);
-    }
-
-    RenderEffect resting(int width, int height, int top, float radius,
-                         boolean blur, boolean light, GlassStyle style, boolean icon, float extra) {
-        return resting(width, height, top, radius, blur, light, style, icon, extra, 0f, -1f);
-    }
-
-    RenderEffect resting(int width, int height, int top, float radius,
-                         boolean blur, boolean light, GlassStyle style, boolean icon,
-                         float extra, float panelHint, float toolOffset) {
-        if (rest != null && rowExtra == extra && this.width == width && this.height == height && this.top == top
+                         boolean icon, boolean roundBottom) {
+        float rb = roundBottom ? 1f : 0f;
+        int rev = style.gradient == GlassStyle.WALLPAPER ? GradientPalette.monetRevision() : 0;
+        if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light
                 && backspaceIcon == icon && style.equals(this.style)
-                && lastPanelHint == panelHint && lastToolOffset == toolOffset) {
+                && monetRev == rev
+                && lastRoundBottom == rb && lastToolTransition == 0f) {
             return rest;
         }
-        configure(width, height, top, radius, blur, light, style, icon, extra, panelHint, toolOffset);
+        configure(width, height, top, radius, blur, light, style, icon);
+        setRoundBottom(roundBottom);
+        setToolTransition(0f);
         this.width = width;
         this.height = height;
         this.top = top;
+        this.monetRev = rev;
         this.radius = radius;
         this.blur = blur;
         this.light = light;
@@ -100,22 +96,21 @@ final class GlassMaterial {
 
     void configure(int width, int height, int top, float radius,
                    boolean blur, boolean light, GlassStyle style, boolean icon) {
-        configure(width, height, top, radius, blur, light, style, icon, 0f, 0f, -1f);
-    }
-
-    private void configure(int width, int height, int top, float radius, boolean blur, boolean light,
-                           GlassStyle style, boolean icon, float extra, float panelHint, float toolOffset) {
         RuntimeShader selected = programs.select(style);
         if (selected != shader) {
-            resetMotion();
+            if (shader != null) resetMotion();
             shader = selected;
-            lastX = lastGlowX = lastTiltX = lastJaw = lastPanelHint = lastToolOffset = Float.NaN;
+            lastX = lastGlowX = lastTiltX = lastJaw = Float.NaN;
+            lastToolTransition = lastRoundBottom = lastHasKeyMap = lastToolClipL = Float.NaN;
+            shader.setInputBuffer("keyGrid", layoutMap.active() ? layoutMap.gridShader() : KeyLayoutMap.emptyGrid());
+            shader.setInputBuffer("keyTable", layoutMap.active() ? layoutMap.tableShader() : KeyLayoutMap.emptyTable());
+            setHasKeyMap(layoutMap.active());
+            setToolClip(0f, 4096f);
+            setToolTransition(0f);
+            setRoundBottom(false);
         }
         rest = unpressed = null;
         backspaceIcon = icon;
-        rowExtra = extra;
-        shader.setFloatUniform("rowExtra", extra);
-        setHints(panelHint, toolOffset);
         setPose(null);
         shader.setFloatUniform("backspaceIcon", icon ? 1f : 0f);
         shader.setFloatUniform("size", (float) width, (float) (height - top));
@@ -126,25 +121,81 @@ final class GlassMaterial {
         shader.setFloatUniform("transmission", style.transmission());
         shader.setFloatUniform("shine", style.edgeLight());
         shader.setFloatUniform("keyRadius", style.roundness * 3.5f);
+        int accent = GradientPalette.effectiveAccent(style, light);
         shader.setFloatUniform("accentRgb",
-                ((style.accent >>> 16) & 255) / 255f,
-                ((style.accent >>> 8) & 255) / 255f,
-                (style.accent & 255) / 255f);
+                ((accent >>> 16) & 255) / 255f,
+                ((accent >>> 8) & 255) / 255f,
+                (accent & 255) / 255f);
         GradientPalette.bind(shader, style);
         GradientPalette.project(shader, style.ramp, width, height - top);
     }
 
-    /** 传入宿主侧探测的面板类型提示与工具栏水平偏移。 */
-    void setHints(float panelHint, float toolOffset) {
-        if (lastPanelHint != panelHint) {
+    /** 绑定动态采集的键帽几何查找图与工具栏视口边界；仅布局指纹变更时更新纹理。 */
+    boolean setKeyLayout(List<KeySpec> keys, int sheetWidth, int sheetHeight, long hash) {
+        return setKeyLayout(keys, sheetWidth, sheetHeight, 0, sheetWidth, hash);
+    }
+
+    boolean setKeyLayout(List<KeySpec> keys, int sheetWidth, int sheetHeight,
+                         int toolClipL, int toolClipR, long hash) {
+        boolean mapChanged = layoutMap.update(keys, sheetWidth, sheetHeight, toolClipL, toolClipR, hash);
+        boolean active = layoutMap.active();
+        if (shader == null) return mapChanged;
+        if (mapChanged) {
+            shader.setInputBuffer("keyGrid", layoutMap.gridShader());
+            shader.setInputBuffer("keyTable", layoutMap.tableShader());
             rest = unpressed = null;
-            shader.setFloatUniform("panelHint", panelHint);
-            lastPanelHint = panelHint;
         }
-        if (lastToolOffset != toolOffset) {
+        boolean flagChanged = setHasKeyMap(active);
+        boolean clipChanged = setToolClip(toolClipL, toolClipR);
+        if (flagChanged || clipChanged) {
             rest = unpressed = null;
-            shader.setFloatUniform("toolOffset", toolOffset);
-            lastToolOffset = toolOffset;
+        }
+        return mapChanged || flagChanged || clipChanged;
+    }
+
+    private boolean setToolClip(float left, float right) {
+        if (shader == null || (lastToolClipL == left && lastToolClipR == right)) return false;
+        shader.setFloatUniform("toolClip", left, right);
+        lastToolClipL = left;
+        lastToolClipR = right;
+        return true;
+    }
+
+    /** 在样式与尺寸未变、仅键帽查找图更新后轻量重建静止态 RenderEffect（强制 toolTransition=0 避免污染缓存）。 */
+    RenderEffect refreshResting() {
+        if (style == null) return null;
+        if (rest != null) return rest;
+        float savedTransition = lastToolTransition;
+        if (savedTransition != 0f) setToolTransition(0f);
+        rest = effect(null, style.optics.horizontal(0), style.optics.vertical(0));
+        if (savedTransition != 0f) setToolTransition(savedTransition);
+        return rest;
+    }
+
+    private boolean setHasKeyMap(boolean enabled) {
+        float val = enabled ? 1f : 0f;
+        if (lastHasKeyMap == val) return false;
+        shader.setFloatUniform("hasKeyMap", val);
+        lastHasKeyMap = val;
+        return true;
+    }
+
+    /** 功能区展开/收起双区过渡锁：1 = 展开/功能区态，-1 = 收起回键盘态，0 = 常规。 */
+    void setToolTransition(float state) {
+        if (lastToolTransition != state) {
+            unpressed = null;
+            shader.setFloatUniform("toolTransition", state);
+            lastToolTransition = state;
+        }
+    }
+
+    /** 是否启用底部双圆角（悬浮键盘为 true，贴底键盘为 false）。 */
+    void setRoundBottom(boolean enabled) {
+        float val = enabled ? 1f : 0f;
+        if (lastRoundBottom != val) {
+            rest = unpressed = null;
+            shader.setFloatUniform("roundBottom", val);
+            lastRoundBottom = val;
         }
     }
 
@@ -155,7 +206,7 @@ final class GlassMaterial {
     RenderEffect effect(PressMotion motion, float tiltX, float tiltY, BackspaceMotion pose) {
         boolean pressed = motion != null && motion.active();
         boolean moving = backspaceIcon && pose != null && pose.visible();
-        boolean active = pressed || moving;
+        boolean active = pressed || moving || lastToolTransition != 0f;
         setPress(pressed ? motion : null);
         setPose(moving ? pose : null);
         position(tiltX, tiltY);
@@ -168,6 +219,7 @@ final class GlassMaterial {
     void resetMotion() {
         if (shader == null) return;
         unpressed = null;
+        setToolTransition(0f);
         setPose(null);
         setPress(null);
         position(0f, 0f);

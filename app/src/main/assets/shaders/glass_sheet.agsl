@@ -1,7 +1,8 @@
 uniform shader content;
+uniform shader keyGrid;
+uniform shader keyTable;
 uniform float2 size;
 uniform float origin;
-uniform float rowExtra;
 uniform float corner;
 uniform float frost;
 uniform float daylight;
@@ -13,1166 +14,599 @@ uniform float keyRadius;
 uniform float3 accentRgb;
 uniform float3 press;
 uniform float3 afterglow;
-uniform float panelHint;
-uniform float toolOffset;
+// 1.0 = 动态双表键帽查找图就绪；0.0 = 通用无硬编码自适应轮廓路径。
+uniform float hasKeyMap;
+// 功能区双区过渡锁：1 = 展开/功能区态，-1 = 收起回键盘态，0 = 常规。
+uniform float toolTransition;
+// 底部双圆角开关：0 = 贴底键盘仅顶部圆角，1 = 悬浮键盘四边全圆角。
+uniform float roundBottom;
+// 顶栏横向滚动视口左右边界 [clipLeft, clipRight]，用于滑出半截按钮无缝磨砂裁切。
+uniform float2 toolClip;
 
-// Half the width of a toolbar button where toolCentre crosses it.
-const float TOOL_CHORD = 30.56;
+const float GRID_W = 320.0;
+const float GRID_H = 160.0;
+const float CELL_PX = 10.0;
+const float MIN_FACE = 0.465;
+const float MIN_SHEET = MIN_FACE + 0.055;
 
 float luma(float3 c) {
     return dot(c, float3(0.25, 0.65, 0.10));
 }
 
+float chromaOf(float3 c) {
+    return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+}
+
+float greenLevel(float3 c) {
+    return min(c.g - c.r, (c.g - c.b) * 2.4);
+}
+
 // @include palette_field.agsl
 
-// A light modifier key over a gradient takes the colour of the sheet
-// under it, a step deeper.
 float3 tinted(float3 pearl, float4 plate, float amount) {
-    float3 under = plate.rgb/max(plate.a,0.01);
-    return mix(pearl,mix(under*0.84,float3(1.0),0.10),amount);
+    float3 under = plate.rgb / max(plate.a, 0.01);
+    return mix(pearl, mix(under * 0.84, float3(1.0), 0.10), amount);
 }
 
-// Premultiplied RGB is what will be visible over pure black. Keep
-// enough light for black ink, with room for a step up to the sheet.
-const float MIN_FACE = 0.465;
-const float MIN_SHEET = MIN_FACE + 0.055;
-
-// Match the sheet's alpha so the step survives a change of page.
-// Remove the white that the old opacity hid, down to the ink limit.
 float4 seeThrough(float4 key, float4 plate, float amount) {
-    float extra = max(key.a-plate.a,0.0)*amount*smoothstep(0.0,0.10,strength);
-    float hidden = min(extra,max(luma(key.rgb)-MIN_FACE,0.0));
-    return float4(clamp(key.rgb-hidden,0.0,key.a-extra),key.a-extra);
+    float extra = max(key.a - plate.a, 0.0) * amount * smoothstep(0.0, 0.10, strength);
+    float hidden = min(extra, max(luma(key.rgb) - MIN_FACE, 0.0));
+    return float4(clamp(key.rgb - hidden, 0.0, key.a - extra), key.a - extra);
 }
 
-// Leave the default slider position alone. Darken the print before
-// the cap reaches its minimum, including at low gradient strengths.
 float modifierInk() {
-    return frost*smoothstep(1.0,1.36,transmission)*smoothstep(0.0,0.08,strength);
+    return frost * smoothstep(1.0, 1.36, transmission) * smoothstep(0.0, 0.08, strength);
 }
-bool gap(float3 c) {
-    if (abs(c.r-0.1255) < 0.021 && abs(c.b-c.r) < 0.012) return true;
-    return c.r > 0.808 && c.r < 0.922 && c.b-c.r > 0.012 && c.b-c.r < 0.045;
+
+// 从非颜色管理的 ARGB_8888 缓冲区解包两个 12-bit 精确像素坐标 [0, 4095]。
+float2 unpackPair12Px(half4 tex) {
+    float r = floor(float(tex.r) * 255.0 + 0.5);
+    float g = floor(float(tex.g) * 255.0 + 0.5);
+    float b = floor(float(tex.b) * 255.0 + 0.5);
+    float gHi = floor(g / 16.0);
+    float gLo = g - gHi * 16.0;
+    return float2(r * 16.0 + gHi, gLo * 256.0 + b);
 }
-float hostBase(bool toolPage) {
-    float2 offset = float2(0.0,origin);
-    // The grid can cover several row gaps in the same frame. Its
-    // top margin stays outside the moving cards. Trust it only if
-    // both ends show the same opaque paint from a known host skin.
-    if (toolPage) {
-        half4 first = content.eval(offset+size*float2(0.08,0.02));
-        half4 last = content.eval(offset+size*float2(0.92,0.02));
-        float3 paint = float3(first.rgb);
-        if (min(first.a,last.a) > 0.995 && gap(paint)
-                && abs(paint.g-paint.r) < 0.012
-                && all(lessThan(abs(paint-float3(last.rgb)),float3(0.006))))
-            return luma(paint);
+
+float3 sampleContent(float2 sheetPos) {
+    float2 clamped = clamp(sheetPos, float2(1.0), max(float2(1.0), size - float2(1.0)));
+    half4 v = content.eval(clamped + float2(0.0, origin));
+    return float3(v.rgb) / max(float(v.a), 0.001);
+}
+
+// 自适应采集单键内部四角真实纸面底色（免疫单角角标），同时输出背景纹理方差用于照片壁纸保护。
+void probeKeyPaper(float4 box, bool isTool, out float3 paper, out float thirdDist) {
+    float ix = isTool ? box.z * 0.62 : max(box.z - max(6.0, box.z * 0.22), box.z * 0.52);
+    float iy = isTool ? box.w * 0.56 : max(box.w - max(6.0, box.w * 0.24), box.w * 0.52);
+    float3 c0 = sampleContent(box.xy + float2(-ix, -iy));
+    float3 c1 = sampleContent(box.xy + float2( ix, -iy));
+    float3 c2 = sampleContent(box.xy + float2(-ix,  iy));
+    float3 c3 = sampleContent(box.xy + float2( ix,  iy));
+
+    float d01 = length(c0 - c1);
+    float d02 = length(c0 - c2);
+    float d03 = length(c0 - c3);
+    float d12 = length(c1 - c2);
+    float d13 = length(c1 - c3);
+    float d23 = length(c2 - c3);
+
+    // 选出 4 角中色差最小的一对作为纯净纸面基准色，并求剩余两角中较近者的偏离度。
+    float bestD = d23;
+    paper = 0.5 * (c2 + c3);
+    float3 o1 = c0;
+    float3 o2 = c1;
+
+    if (d01 < bestD) { bestD = d01; paper = 0.5 * (c0 + c1); o1 = c2; o2 = c3; }
+    if (d02 < bestD) { bestD = d02; paper = 0.5 * (c0 + c2); o1 = c1; o2 = c3; }
+    if (d03 < bestD) { bestD = d03; paper = 0.5 * (c0 + c3); o1 = c1; o2 = c2; }
+    if (d12 < bestD) { bestD = d12; paper = 0.5 * (c1 + c2); o1 = c0; o2 = c3; }
+    if (d13 < bestD) { bestD = d13; paper = 0.5 * (c1 + c3); o1 = c0; o2 = c2; }
+
+    thirdDist = max(bestD, min(length(o1 - paper), length(o2 - paper)));
+    // 工具按钮防图标压角反黑保护：若浅色模式下四角中最亮角为浅底而配对角恰好压到深色图标笔画，自动取最亮角为纸面色。
+    if (isTool) {
+        float l0 = luma(c0), l1 = luma(c1), l2 = luma(c2), l3 = luma(c3);
+        float3 brightest = c0;
+        float maxL = l0;
+        if (l1 > maxL) { maxL = l1; brightest = c1; }
+        if (l2 > maxL) { maxL = l2; brightest = c2; }
+        if (l3 > maxL) { maxL = l3; brightest = c3; }
+        if (luma(paper) < 0.52 && maxL > 0.76) {
+            paper = brightest;
+            thirdDist = 0.0;
+        }
     }
-    // Other layouts and obscured margins keep the three-gap median.
-    half4 top = content.eval(offset+size*float2(0.50,0.215));
-    half4 left = content.eval(offset+size*float2(0.004,0.505));
-    half4 right = content.eval(offset+size*float2(0.996,0.815));
-    float a = luma(float3(top.rgb))/max(float(top.a),0.001);
-    float b = left.a < 0.5 ? a : luma(float3(left.rgb))/float(left.a);
-    float c = right.a < 0.5 ? a : luma(float3(right.rgb))/float(right.a);
-    return clamp(a,min(b,c),max(b,c));
 }
-float cap(float lum, float base, float night) {
-    float normal = smoothstep(0.918, 0.969, lum);
-    float special = smoothstep(0.60, 0.698, lum)
-                  * (1.0 - smoothstep(0.758, 0.818, lum));
-    float deep = smoothstep(base + 0.028, base + 0.13, lum);
-    return mix(max(normal, special), deep, night);
+
+float edgeLuma(float2 pt) {
+    // 垂直三点中值（间隔 4px），在浅色/深色下均 100% 滤除 1~3px 水平行分割线，彻底避免展开页快滑偶发单帧闪白。
+    half4 p0 = content.eval(pt - float2(0.0, 4.0));
+    half4 p1 = content.eval(pt);
+    half4 p2 = content.eval(pt + float2(0.0, 4.0));
+    float l1 = luma(float3(p1.rgb)) / max(float(p1.a), 0.001);
+    float l0 = p0.a < 0.5 ? l1 : luma(float3(p0.rgb)) / float(p0.a);
+    float l2 = p2.a < 0.5 ? l1 : luma(float3(p2.rgb)) / float(p2.a);
+    return clamp(l1, min(l0, l2), max(l0, l2));
 }
+
+float hostBase() {
+    float2 offset = float2(0.0, origin);
+    // 锚定在主区上沿左右安全空走廊 (0.23) 与右中走廊 (0.55) 并做垂直抗分割线中值：
+    // - 菜单页左右翻页时两排白卡片位于 0.26..0.52 / 0.58..0.83，三点全部避开，彻底消除翻页闪烁；
+    // - 展开多行候选页上下快滑时右侧两留白点 (0.996) 稳守面板底色且抗 1px 分割线，消除整屏闪白。
+    float a = edgeLuma(offset + size * float2(0.996, 0.233));
+    float b = edgeLuma(offset + size * float2(0.004, 0.233));
+    float c = edgeLuma(offset + size * float2(0.996, 0.548));
+    return clamp(a, min(b, c), max(b, c));
+}
+
 float neutralInk(float3 c) {
-    float spread = max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
-    // Neutral ink on a white cap never counts as a gap in the surface.
-    return 1.0-smoothstep(0.006,0.019,spread);
+    return 1.0 - smoothstep(0.008, 0.028, chromaOf(c));
 }
+
+// 通用兜底路径使用的自适应相对亮度键帽判定（不依赖固定灰阶常量）。
+float adaptiveCap(float lum, float base, float night) {
+    if (night > 0.5) {
+        return smoothstep(base + 0.032, base + 0.135, lum);
+    }
+    float brighter = smoothstep(base + 0.035, base + 0.115, lum);
+    float darker = smoothstep(base - 0.055, base - 0.145, lum) * smoothstep(0.42, 0.58, lum);
+    return max(brighter, darker);
+}
+
 float nearby(float2 p, float base, float night) {
     half4 v = content.eval(p);
     if (v.a < 0.1) return 0.0;
     float l = luma(float3(v.rgb));
-    // Dark printing within a light key should not cast a specular rim.
-    float printMask = (1.0-night) * max(neutralInk(float3(v.rgb)),
-                                       1.0-smoothstep(0.56,0.69,l));
-    return max(cap(l,base,night), printMask);
-}
-float greenLevel(float3 c) {
-    return min(c.g - c.r, (c.g - c.b) * 2.4);
-}
-float greenAt(float2 p) {
-    return greenLevel(float3(content.eval(p).rgb));
+    float printMask = (1.0 - night) * max(neutralInk(float3(v.rgb)), 1.0 - smoothstep(0.54, 0.68, l));
+    return max(adaptiveCap(l, base, night), printMask);
 }
 
-// Sample only the paint of caps and gaps. Coordinates below are in
-// the default portrait skin's design space, 1272 wide and measured
-// from the top, not screen coordinates. A changed row pitch or a
-// different skin opts out.
-float3 swatch(float x, float y, float scale) {
-    return float3(content.eval(float2(x,y)*scale+float2(0.0,origin)).rgb);
-}
-// These are paint values from the two source skins, independent of
-// the target palette selected by the application.
-bool letterPaint(float r) {
-    return r > 0.96 || abs(r-0.373) < 0.024;
-}
-bool modifierPaint(float r) {
-    return abs(r-0.718) < 0.030 || abs(r-0.255) < 0.020;
-}
-bool toolPaint(float r) {
-    return r > 0.96 || abs(r-0.239) < 0.018 || abs(r-0.302) < 0.018;
-}
-// The middle of the toolbar scrolls freely between x = 200 and 1077.
-// Return the centre of one of its buttons, or a negative value.
-// Every pixel walks the same samples, so all lenses agree on it.
-float toolCentre(float s) {
-    if (toolOffset >= 0.0) return toolOffset;
-    // WeType inserts Undo at the leading edge and springs its size
-    // from 30% to 110%. Measure one pitch further along when that
-    // neighbouring button is present. Short rows can still use slot 1.
-    float x = toolPaint(swatch(405.5,59.0,s).r) ? 359.0 : 206.0;
-    float stop = x+168.0;
-    bool inside = toolPaint(swatch(x,59.0,s).r);
-    for (int i = 0; i < 28; i++) {
-        bool next = toolPaint(swatch(x+6.0,59.0,s).r);
-        if (next && !inside) break;
-        inside = next;
-        x += 6.0;
-    }
-    if (x >= stop) return -1.0;
-    // Refine just the first rising edge. Keep the four probes out
-    // of the 28-step loop so unrolling cannot duplicate them.
-    float low = x, high = x+6.0;
-    for (int j = 0; j < 4; j++) {
-        float mid = 0.5*(low+high);
-        if (toolPaint(swatch(mid,59.0,s).r)) high = mid; else low = mid;
-    }
-    return 0.5*(low+high)+TOOL_CHORD;
-}
-// The source scales the first button around the row midpoint (94).
-// Its top is 46 above the pivot at rest. Probe the cap above the
-// arrow only during the scale change. No state survives a draw.
-float leadingScale(float x, float s) {
-    if (toolPaint(swatch(x,49.5,s).r) && gap(swatch(x,46.5,s))) return 1.0;
-    float low = 39.0, high = 83.0;
-    for (int i = 0; i < 6; i++) {
-        float mid = (low+high)*0.5;
-        if (toolPaint(swatch(x,mid,s).r)) high = mid; else low = mid;
-    }
-    return clamp((94.0-0.5*(low+high))/46.0,0.26,1.16);
-}
-// Full-screen writing moves the canvas above a compact IME window.
-// Both footers have the same geometry relative to the bottom.
-float writingRow(float s) {
-    if (abs(size.y/s-1311.0) <= 3.0) return 1138.5;
-    if (abs(size.y/s-622.0) <= 3.0) return 449.5;
-    return 0.0;
-}
-// The host keeps its full IME window in one-handed mode. Only
-// columns contract. Detect a blank rail on exactly one side, then
-// require the same row and gutter evidence as the full keyboard.
-const float NARROW = 1013.0/1272.0;
-float3 column(float x, float y, float dock, float s) {
-    return swatch(dock < 0.0 ? x : dock+x*NARROW,y,s);
-}
-
-bool matchQwerty(bool ten, float dock, float s) {
-    return ten
-            && gap(column(56.0,410.0+rowExtra,dock,s)) && letterPaint(column(120.0,409.0+rowExtra,dock,s).r)
-            && gap(column(635.0,555.0+2.0*rowExtra,dock,s)) && letterPaint(column(635.0,600.0+2.0*rowExtra,dock,s).r);
-}
-
-// Symbol pages repeat the ten-column pitch but change the punctuation row.
-bool matchSymbol(bool ten, float dock, float s) {
-    return ten
-            && letterPaint(column(66.0,408.0+rowExtra,dock,s).r) && gap(column(132.0,408.0+rowExtra,dock,s))
-            && letterPaint(column(267.0,596.0+2.0*rowExtra,dock,s).r) && gap(column(340.0,606.0+2.0*rowExtra,dock,s));
-}
-
-bool matchNumber(bool five, float dock, float s) {
-    return five
-            && gap(column(767.0,428.0+rowExtra,dock,s)) && letterPaint(column(632.0,399.0+rowExtra,dock,s).r)
-            && gap(column(635.0,734.0+3.0*rowExtra,dock,s));
-}
-
-float portrait(float s, out float dock) {
-    dock = -1.0;
-    // The handwriting canvas has no grid. Recognise only its
-    // seven-key footer using the blank paint above each legend.
-    float sample = writingRow(s)-50.5;
-    if (sample > 0.0 && modifierPaint(swatch(78.0,sample,s).r)
-            && gap(swatch(452.0,sample,s)) && letterPaint(swatch(512.0,sample,s).r)
-            && gap(swatch(600.0,sample,s)) && letterPaint(swatch(743.0,sample,s).r)
-            && gap(swatch(886.0,sample,s)) && letterPaint(swatch(961.0,sample,s).r)
-            && gap(swatch(1036.0,sample,s))) return 4.0;
-    // The measured page, not the bottom margin, determines the
-    // pitch. Still validate the source paint and the actual gutters.
-    float tall = size.y/s-4.0*rowExtra;
-    if (tall < 960.0 || tall > 1060.0) return 0.0;
-    float3 first = swatch(66.0,220.0,s);
-    bool ten = letterPaint(first.r) && gap(swatch(132.0,230.0,s));
-    bool five = modifierPaint(first.r) && gap(swatch(236.0,250.0,s));
-    if (!ten && !five) {
-        if (rowExtra != 0.0) return 0.0;
-        bool left = gap(first);
-        bool right = gap(swatch(1240.0,228.0,s));
-        if (left == right || !gap(swatch(left ? 30.0 : 1242.0,646.0,s))) return 0.0;
-        dock = left ? 259.0 : 0.0;
-        first = column(66.0,220.0,dock,s);
-        ten = letterPaint(first.r) && gap(column(132.0,230.0,dock,s));
-        five = modifierPaint(first.r) && gap(column(236.0,250.0,dock,s));
-    }
-    // panelHint 仅用于优先检测预期布局，保留完整跨行校验，绝不跳过任何行探针。
-    if (panelHint > 2.5) {
-        if (matchSymbol(ten, dock, s)) return 3.0;
-        if (matchQwerty(ten, dock, s)) return 1.0;
-        if (matchNumber(five, dock, s)) return 2.0;
-        return 0.0;
-    }
-    if (panelHint > 1.5) {
-        if (matchNumber(five, dock, s)) return 2.0;
-        if (matchQwerty(ten, dock, s)) return 1.0;
-        if (matchSymbol(ten, dock, s)) return 3.0;
-        return 0.0;
-    }
-    if (matchQwerty(ten, dock, s)) return 1.0;
-    if (matchSymbol(ten, dock, s)) return 3.0;
-    if (matchNumber(five, dock, s)) return 2.0;
-    return 0.0;
-}
-
-// The two category bars have different return keys. Their side
-// swatches stay clear of the arrow when the categories scroll.
-bool returnPaint(float2 centre, float s) {
-    float3 left = swatch(centre.x-51.5,centre.y,s);
-    float3 right = swatch(centre.x+51.5,centre.y,s);
-    if (greenLevel(left) > 0.25 && greenLevel(right) > 0.25) return true;
-    // A held return key is white on the light skin and charcoal
-    // on the dark one. Both have a contrasting arrow and a gap above.
-    float ink = luma(swatch(centre.x,centre.y,s));
-    bool light = min(left.r,right.r) > 0.96 && ink < 0.3;
-    bool dark = abs(left.r-0.373) < 0.018 && abs(right.r-0.373) < 0.018 && ink > 0.80;
-    return (light || dark) && gap(swatch(centre.x,centre.y-56.0,s));
-}
-float2 categoryKey(float2 u, float s) {
-    float tall = size.y/s-4.0*rowExtra;
-    if (u.y < 744.0+3.0*rowExtra || u.y >= 924.0+4.0*rowExtra
-            || tall < 960.0 || tall > 1060.0) return float2(0.0);
-    float symbolsY = 835.0+3.5*rowExtra;
-    float emojiY = 853.0+3.667*rowExtra;
-    // Emoji artwork above the bar can look like a blank side rail.
-    // Locate the footer from the button's own paint and gutters.
-    float start = gap(swatch(46.5,symbolsY,s)) ? 259.0 : 0.0;
-    bool emoji = gap(swatch(start+23.0,emojiY,s));
-    bool small = start > 0.0 || gap(swatch(156.0,emojiY,s));
-    if ((emoji && u.y < 786.0+3.0*rowExtra) || u.x < start || (small && u.x >= start+1013.0))
-        return float2(0.0);
-    float x = emoji ? (small ? 89.5 : 115.5) : (small ? 74.5 : 91.5);
-    float edge = emoji ? (small ? 158.0 : 201.0) : (small ? 145.0 : 177.0);
-    float2 button = float2(start+x,emoji ? emojiY : symbolsY);
-    if (gap(swatch(start+edge,button.y,s)) && returnPaint(button,s)) return button;
-    return float2(0.0);
-}
-
-// Handwriting lookup (S28) leaves faint inactive keys under the pen.
-// Its return key is taller than both category buttons. Require the
-// full height, the gap above and the separate delete key at right.
-bool handwritingLookup(float s) {
-    float3 top = swatch(44.0,774.0,s);
-    bool back = greenLevel(top) > 0.25 && greenLevel(swatch(154.0,835.0,s)) > 0.25;
-    bool held = top.r > 0.96 && swatch(154.0,835.0,s).r > 0.96
-            && luma(swatch(100.0,835.0,s)) < 0.30;
-    return (back || held) && gap(swatch(98.0,746.0,s)) && gap(swatch(194.0,835.0,s))
-            && gap(swatch(1094.0,648.0,s)) && modifierPaint(swatch(1163.0,587.0,s).r);
-}
-
-float4 categoryReturn(float2 d, float3 c, float3 fill, float3 margin, float4 plate) {
-    bool arrow = abs(d.x) < 42.0 && abs(d.y) < 29.0;
-    if (greenLevel(fill) > 0.25) {
-        if (arrow) return float4(c,1.0);
-        // Isolate the native green coverage, including antialiased
-        // corners. The neutral baked shadow must not become a bevel.
-        float base = margin.g-margin.r;
-        float amount = clamp((c.g-c.r-base)/(fill.g-fill.r-base),0.0,1.0);
-        return mix(plate,float4(fill,1.0),amount);
-    }
-    float paper = luma(margin);
-    float4 down = mix(plate,float4(1.0),mix(0.16,0.86,daylight));
-    if (arrow) {
-        float ink = fill.r < 0.5 ? clamp((luma(c)-luma(fill))/0.51,0.0,1.0)
-                               : clamp((luma(fill)-luma(c))/0.80,0.0,1.0);
-        return mix(down,float4(float3(mix(0.942,0.098,daylight)),1.0),ink);
-    }
-    float amount = clamp((luma(c)-paper)/max(0.03,luma(fill)-paper),0.0,1.0);
-    return mix(plate,down,amount);
-}
-
-// Locate the square delete cell by its edges. Only Pinyin has a
-// grey rail. Return a blank sample column for the results area, or
-// a negative value for other pages. Never sample the words.
-float candidateMargin(float s) {
-    // The list uses five rows, the keyboard below it uses four.
-    // Follow the top and bottom of the last list cell separately.
-    float dy = 3.2*rowExtra;
-    if (!modifierPaint(swatch(1080.0,805.0+dy,s).r)
-            || !modifierPaint(swatch(1264.0,915.0+4.0*rowExtra,s).r)
-            || !gap(swatch(1052.0,805.0+dy,s)) || !gap(swatch(1264.0,765.0+dy,s))) return -1.0;
-    float3 top = swatch(4.0,222.0,s);
-    float3 bottom = swatch(4.0,705.0,s);
-    if (gap(top) && gap(bottom)) return 4.0;
-    float3 rail = float3(0.776,0.788,0.816);
-    if (all(lessThan(abs(top-rail),float3(0.012)))
-            && all(lessThan(abs(bottom-rail),float3(0.012)))
-            && gap(swatch(218.0,225.0,s)) && gap(swatch(218.0,705.0,s))) return 218.0;
-    return -1.0;
-}
-
-// At y=59 a round button spans about 61 units on a 153 unit pitch.
-// Only the wide tool-page control can cover two points 77 apart,
-// even while the ordinary buttons are scrolling.
-bool toolChip(float s) {
-    return toolPaint(swatch(906.0,59.0,s).r) && toolPaint(swatch(829.0,59.0,s).r);
-}
-bool toolsOpen(float s) {
-    return toolPaint(swatch(95.0,59.0,s).r) && toolPaint(swatch(1177.5,59.0,s).r)
-            && toolChip(s) && gap(swatch(560.0,101.0,s));
-}
-// Only the light host skin has these neutral badges on a cool grey
-// sheet. The ordinary green logo doesn't reach both tick samples.
-bool editingTools(float s) {
-    if (greenLevel(swatch(95.0,59.0,s)) < 0.35
-            || greenLevel(swatch(59.0,101.0,s)) < 0.35) return false;
-    float3 margin = swatch(169.0,101.0,s);
-    return margin.r > 0.8 && gap(margin);
-}
-// The one-handed row is 1013 units wide in the full-width window.
-// Check the two stationary ends and the empty gutter on the other
-// side. Its middle buttons have a different pitch and still scroll.
-bool narrowTools(float s) {
-    float3 left = swatch(95.0,59.0,s), right = swatch(1177.0,59.0,s);
-    return (toolPaint(left.r) && gap(right) && toolPaint(swatch(918.0,59.0,s).r)
-                && gap(swatch(169.0,101.0,s)))
-        || (toolPaint(right.r) && gap(left) && toolPaint(swatch(354.0,59.0,s).r)
-                && gap(swatch(428.0,101.0,s)));
-}
-// The adjustment icon and the ellipsis share the upper sample.
-// Their lower strokes meet at an antialiased edge. Probe inside
-// each stroke and leave both margins of the rail clear.
-bool sideControls(float x, float s) {
-    float3 base = swatch(x+20.0,535.0,s);
-    float grey = base.r < 0.5 ? 0.388 : 0.602;
-    return gap(base) && gap(swatch(x+224.0,535.0,s))
-            && abs(swatch(x+129.5,535.5,s).r-grey) < 0.018
-            && (abs(swatch(x+129.5,562.5,s).r-grey) < 0.018
-                || abs(swatch(x+129.5,556.5,s).r-grey) < 0.018);
-}
-float4 flatTool(float3 c, float3 margin, float4 plate, float darkFace) {
-    // Recover the moving silhouette from its loss of background
-    // tint, then the grey print on white. This follows the host's
-    // rotating remove badges without assuming a fixed position.
-    float face = clamp(1.0-(c.b-c.r)/max(0.015,margin.b-margin.r),0.0,1.0);
-    float ink = clamp((1.0-luma(c)-(1.0-face)*(1.0-luma(margin)))/0.46,0.0,face);
-    if (margin.r < 0.5) {
-        face = clamp((c.r-margin.r)/(darkFace-margin.r),0.0,1.0);
-        ink = clamp((luma(c)-darkFace)/(0.620-darkFace),0.0,1.0);
-    }
-    float4 paper = mix(plate,float4(1.0),mix(0.15,0.86,daylight));
-    float4 print = float4(float3(mix(0.942,0.098,daylight)),1.0);
-    return mix(plate,paper,face)+(print-paper)*ink;
-}
-
-// On the tool page only these three controls have ink on white,
-// not directly on the header strip. Stay inside their flat fills.
-bool toolHeaderInk(float2 u, float s) {
-    if (abs(u.y-101.0) >= 34.0 || !((u.x > 762.0 && u.x < 1054.0)
-            || abs(u.x-95.0) < 34.0 || abs(u.x-1177.5) < 34.0)) return false;
-    return toolsOpen(s);
-}
-// The font samples scroll inside a single pale capsule. Check the
-// empty top edge and end caps, never the position of a sample.
-bool fontStrip(float2 u, float s) {
-    return abs(u.y-101.0) < 42.0 && abs(u.x-636.0) < 554.0
-            && abs(swatch(636.0,47.0,s).r-0.973) < 0.009
-            && abs(swatch(55.0,101.0,s).r-0.973) < 0.009
-            && abs(swatch(1217.0,101.0,s).r-0.973) < 0.009
-            && gap(swatch(36.0,101.0,s));
-}
-// A white selection sits on a pale continuous sheet. Only inspect
-// the empty band above the icon and the outside margins of the sheet.
-bool selectedLayout(float2 u, float s, float shift) {
-    float x = 210.5+283.5*floor((u.x-69.0)/283.5);
-    float y = (u.y < 542.0+shift ? 279.0 : 559.0)+shift;
-    return x > 100.0 && x < 1170.0 && abs(x-u.x) < 117.0
-            && u.y > y+38.0 && u.y < y+220.0
-            && swatch(x,y+20.0,s).r > 0.992
-            && abs(swatch(54.0,y+20.0,s).r-0.965) < 0.012
-            && abs(swatch(1218.0,y+20.0,s).r-0.965) < 0.012
-            && gap(swatch(14.0,y+20.0,s));
-}
-
-// Return the centre and half extents of the nearest cap. The small
-// inset discards WeType's baked 3 px drop shadow and gives the rim
-// its own single, antialiased edge.
-float4 keyBox(float2 u, float panel, float s, float dock) {
-    // Use the common column boundaries to select a slot. The host
-    // distributes its rounding remainder per row, and its bottom
-    // keys have different proportions. Preserve physical radii.
-    bool narrow = dock >= 0.0;
-    float x = narrow ? (u.x-dock)/NARROW : u.x;
-    if (panel == 4.0) {
-        float y = writingRow(s);
-        if (x < 600.0)
-            return float4(79.0+149.0*clamp(floor((x-4.0)/149.0),0.0,3.0),y,64.0,75.5);
-        if (x < 886.0) return float4(743.5,y,132.5,75.5);
-        if (x < 1036.0) return float4(961.5,y,64.5,75.5);
-        return float4(1152.0,y,105.0,75.5);
-    }
-    if (panel == 3.0) {
-        if (u.y < 557.0) {
-            float col = clamp(floor((x-6.0)/126.0),0.0,9.0);
-            float y = u.y < 371.0 ? 280.0 : 465.0;
-            if (narrow) return float4(57.0+100.0*col,y,41.5,74.0);
-            return float4(69.0+126.0*col,y,52.5,74.0);
-        }
-        if (x < 185.0 || x > 1086.0) {
-            if (narrow) return float4(x < 185.0 ? 74.5 : 939.5,651.0,59.0,74.0);
-            return float4(x < 185.0 ? 91.5 : 1181.5,651.0,74.5,74.0);
-        }
-        float col = clamp(floor((x-193.0)/147.3),0.0,5.0);
-        if (narrow) return float4(214.5+117.2*col,651.0,49.0,74.0);
-        return float4(267.5+147.3*col,651.0,63.0,74.0);
-    }
-    if (panel == 2.0) {
-        float y = u.y < 373.0 ? 284.0 : (u.y < 554.0 ? 463.0 :
-                  (u.y < 736.0 ? 645.0 : 827.0));
-        if (x < 236.0 && u.y < 736.0)
-            return float4(narrow ? 96.0 : 120.5,464.5,narrow ? 83.5 : 104.5,259.0);
-        if (x < 236.0 || x > 1034.0) {
-            if (narrow) return float4(x < 236.0 ? 96.0 : 917.0,y,83.5,78.0);
-            return float4(x < 236.0 ? 120.5 : 1150.5,y,104.5,78.0);
-        }
-        // T9 and numbers share three rows. Only T9 has a wide
-        // space bar bridging both gaps of the numeric bottom row.
-        float testY = 780.0+3.0*rowExtra;
-        if (u.y >= 736.0 && gap(column(420.5,testY,dock,s)) && gap(column(851.5,testY,dock,s))
-                && letterPaint(column(502.5,testY,dock,s).r) && letterPaint(column(768.5,testY,dock,s).r)) {
-            if (narrow) {
-                if (x < 420.5) return float4(262.0,y,64.5,78.0);
-                if (x < 851.5) return float4(505.5,y,161.0,78.0);
-                return float4(750.0,y,65.5,78.0);
-            }
-            if (x < 420.5) return float4(328.5,y,80.5,78.0);
-            if (x < 851.5) return float4(636.0,y,203.5,78.0);
-            return float4(943.0,y,80.0,78.0);
-        }
-        float col = floor((x-502.5)/266.0);
-        if (narrow) return float4(506.5+212.0*col,y,97.0,78.0);
-        return float4(635.5+266.0*col,y,121.5,78.0);
-    }
-    if (u.y < 371.0) {
-        float col = clamp(floor((x-6.0)/126.0),0.0,9.0);
-        if (narrow) return float4(56.0+100.0*col+min(col,2.0),280.0,41.5,74.0);
-        return float4(69.0+126.0*col+min(col,1.0),280.0,52.5,74.0);
-    }
-    if (u.y < 557.0) {
-        float col = clamp(floor((x-68.0)/126.0),0.0,8.0);
-        if (narrow) return float4(106.0+100.0*col,465.0,41.5,74.0);
-        return float4(131.0+126.0*col,465.0,52.5,74.0);
-    }
-    if (u.y < 744.0) {
-        if (x < 185.0 || x > 1086.0) {
-            if (narrow) return float4(x < 185.0 ? 73.5 : 940.5,651.0,59.0,74.0);
-            return float4(x < 185.0 ? 91.5 : 1181.5,651.0,74.5,74.0);
-        }
-        float col = clamp(floor((x-193.0)/126.0),0.0,6.0);
-        if (narrow) return float4(204.0+100.0*col+min(col,3.0),651.0,41.5,74.0);
-        return float4(256.0+126.0*col+min(col,2.0),651.0,52.5,74.0);
-    }
-    if (narrow) {
-        if (x < 194.0) return float4(80.0,837.0,65.5,74.0);
-        if (x < 318.0) return float4(204.0,837.0,41.5,74.0);
-        if (x < 444.0) return float4(303.0,837.0,41.5,74.0);
-        if (x < 858.0) return float4(521.0,837.0,159.5,74.0);
-        if (x < 999.0) return float4(744.0,837.0,48.5,74.0);
-        return float4(903.5,837.0,96.0,74.0);
-    }
-    if (x < 194.0) return float4(100.5,837.0,83.5,74.0);
-    if (x < 318.0) return float4(256.0,837.0,52.5,74.0);
-    if (x < 444.0) return float4(381.0,837.0,52.5,74.0);
-    if (x < 858.0) return float4(651.5,837.0,196.5,74.0);
-    if (x < 999.0) return float4(928.5,837.0,60.5,74.0);
-    return float4(1132.5,837.0,123.5,74.0);
-}
-
-// fusion.svg in 1272-wide design coordinates. Rotate in the legend's
-// own space. The cap, its shadow and the native press never move.
-float singleDotInk(float2 d, float s, float4 pose) {
-    float angle = 1.57079633*pose.y;
-    float2 axis = float2(cos(angle),sin(angle));
-    float2 p = float2(dot(d,axis),dot(d,float2(-axis.y,axis.x)));
-    float centre = 5.75-5.2*pose.x;
-    float2 q = float2(centre-p.x,abs(p.y));
-    float halfMouth = 0.66322512*(1.0-pose.x);
-    float2 ray = float2(cos(halfMouth),sin(halfMouth));
-    float line = length(q-ray*clamp(dot(q,ray),8.0*smoothstep(0.84,1.0,pose.x),26.5));
-    if (q.y*ray.x >= q.x*ray.y) line = min(line,abs(length(q)-26.5));
-    float dotEdge = length(p+float2(28.85-pose.z-0.8*pose.y,0.0))-6.35*(1.0-pose.w);
+float singleDotInk(float2 d, float unitScale, float4 pose) {
+    float2 u = d / max(unitScale, 0.25);
+    float angle = 1.57079633 * pose.y;
+    float2 axis = float2(cos(angle), sin(angle));
+    float2 p = float2(dot(u, axis), dot(u, float2(-axis.y, axis.x)));
+    float centre = 5.75 - 5.2 * pose.x;
+    float2 q = float2(centre - p.x, abs(p.y));
+    float halfMouth = 0.66322512 * (1.0 - pose.x);
+    float2 ray = float2(cos(halfMouth), sin(halfMouth));
+    float line = length(q - ray * clamp(dot(q, ray), 8.0 * smoothstep(0.84, 1.0, pose.x), 26.5));
+    if (q.y * ray.x >= q.x * ray.y) line = min(line, abs(length(q) - 26.5));
+    float dotEdge = length(p + float2(28.85 - pose.z - 0.8 * pose.y, 0.0)) - 6.35 * (1.0 - pose.w);
     if (pose.w >= 0.999) dotEdge = 100.0;
-    float eye = length((p-float2(centre+1.10,-13.65))*float2(1.0,0.91954))-4.0;
-    return clamp(0.5-s*min(line-2.7,min(dotEdge,eye)),0.0,1.0);
+    float eye = length((p - float2(centre + 1.10, -13.65)) * float2(1.0, 0.91954)) - 4.0;
+    return clamp(0.5 - unitScale * min(line - 2.7, min(dotEdge, eye)), 0.0, 1.0);
 }
 
-// Check the top and right strokes of the stock backspace before
-// changing any ink. This also excludes a blank or remapped cap.
-bool stockBackspace(float3 paint, float s) {
-    float paper = luma(paint);
-    float shift = 2.5*rowExtra;
-    // The native legend shrinks with compact rows but stops growing
-    // at the standard size. Follow the same two strokes at that size.
-    float inkScale = min(1.0,1.0+rowExtra/185.0);
-    return abs(luma(swatch(1181.5+28.0*inkScale,649.5+shift,s))-paper) > 0.29
-        && abs(luma(swatch(1180.5,651.0-24.5*inkScale+shift,s))-paper) > 0.29
-        && abs(luma(swatch(1180.5,683.5+shift,s))-paper) < 0.06;
-}
-
-// Outward normal and signed depth in design pixels. The bevel,
-// refraction and contact shadow all follow the same pressed outline.
 float3 contour(float2 d, float2 halfSize, float radius) {
-    float2 a = abs(d)-halfSize+radius;
-    float2 arc = max(a,float2(0.0));
+    float2 a = abs(d) - halfSize + radius;
+    float2 arc = max(a, float2(0.0));
     float len = length(arc);
-    return float3(sign(d)*arc/max(len,0.01),radius-len-min(max(a.x,a.y),0.0));
+    return float3(sign(d) * arc / max(len, 0.01), radius - len - min(max(a.x, a.y), 0.0));
 }
 
 float4 lens(float2 d, float2 halfSize, float radius, float s,
-            float3 c, float3 paint, bool tool, bool language, bool voice, bool back, float4 plate,
+            float3 c, float3 paint, float photoBlend,
+            int kind, float4 plate,
             float push, float glow, float3 edge) {
-    float depth = edge.z;
+    float depth = edge.z / s;
     float2 n = edge.xy;
-    if (depth < 0.85/s) {
-        // Tight occlusion at contact, softer falloff below the cap.
-        // Stay within the half-gap even with the keys fully raised.
-        float down = max(0.0,n.y);
-        float lift = 1.0-0.60*max(push,0.0);
-        float contact = smoothstep(-4.5,0.5,depth);
-        float soft = smoothstep(-lift*(8.0+5.0*down),0.5,depth);
-        float shadow = (0.040*contact+0.067*soft)*(0.38+0.62*down)*lift;
-        // The top of a toolbar button can touch the sheet corner.
+    bool tool = (kind == 4);
+    bool isAction = (kind == 3);
+    bool isModifier = (kind == 2 || kind == 5);
+    bool isSpace = (kind == 6);
+
+    if (depth < 0.85 / s) {
+        float down = max(0.0, n.y);
+        float lift = 1.0 - 0.60 * max(push, 0.0);
+        float contact = smoothstep(-4.5, 0.5, depth);
+        float soft = smoothstep(-lift * (8.0 + 5.0 * down), 0.5, depth);
+        float shadow = (0.040 * contact + 0.067 * soft) * (0.38 + 0.62 * down) * lift;
         if (tool) shadow *= down;
-        plate = mix(plate,float4(0.038,0.046,0.062,1.0),shadow*mix(1.85,1.0,daylight));
+        plate = mix(plate, float4(0.038, 0.046, 0.062, 1.0), shadow * mix(1.85, 1.0, daylight));
     }
-    if (depth*s < -0.85) return plate;
-    float shape = smoothstep(-0.82,0.82,depth*s);
-    float2 pos = d/halfSize;
+    if (edge.z < -0.85) return plate;
+    float shape = smoothstep(-0.82, 0.82, edge.z);
+
+    float2 pos = d / max(halfSize, float2(1.0));
     float height = pos.y;
-    float lower = smoothstep(0.52,1.0,height);
-    float rim = 1.0-smoothstep(1.25,3.25,depth);
-    float shoulder = 1.0-smoothstep(0.0,14.0,depth);
-    float window = windowLight(n,pos);
-    float sky = smoothstep(0.18,1.0,dot(pos,float2(-0.28,-0.72)));
-    float reflectance = 0.142 + 0.006*(1.0-height*height)
-                      + shine*(0.012*lower + 0.024*shoulder*window + 0.025*sky);
-    float4 glass = mix(plate,float4(1.0),reflectance);
+    float lower = smoothstep(0.52, 1.0, height);
+    float rim = 1.0 - smoothstep(1.25, 3.25, depth);
+    float shoulder = 1.0 - smoothstep(0.0, 14.0, depth);
+    float window = windowLight(n, pos);
+    float sky = smoothstep(0.18, 1.0, dot(pos, float2(-0.28, -0.72)));
+    float reflectance = 0.142 + 0.006 * (1.0 - height * height)
+                      + shine * (0.012 * lower + 0.024 * shoulder * window + 0.025 * sky);
+    float4 glass = mix(plate, float4(1.0), reflectance);
     float paper = luma(paint);
+    float paperChroma = chromaOf(paint);
     float boost = 0.0;
+
     if (daylight > 0.5) {
-        // Cool pearl modifiers against warmer, translucent white caps.
-        bool white = tool || letterPaint(paint.r);
-        float4 surface = white ? float4(1.0)
-                            : float4(0.744,0.766,0.786,1.0);
-        // Over a gradient the fixed pearl reads as a grey patch.
+        bool white = tool || (!isModifier && !isAction);
+        float4 surface = white ? float4(1.0) : float4(0.744, 0.766, 0.786, 1.0);
         bool follows = !white && gradient > 0.5;
-        if (follows) surface.rgb = tinted(surface.rgb,plate,strength);
-        // Ease uncoloured modifiers into the sheet. Keep the
-        // existing ink floor at high transparency and full tint.
-        float pearl = mix(0.65,0.805,smoothstep(0.0,0.10,strength)*step(0.5,gradient));
-        glass = mix(plate,surface,white ? 0.725+0.085*sky : pearl-0.09*sky);
-        // White key faces have little headroom. Add contrast just
-        // inside the bevel for reflections above the default level.
-        float shade = 0.052*max(shine-1.0,0.0)*shoulder*(1.0-rim);
-        glass.rgb *= 1.0-shade;
+        if (follows) surface.rgb = tinted(surface.rgb, plate, strength);
+        float pearl = mix(0.65, 0.805, smoothstep(0.0, 0.10, strength) * step(0.5, gradient));
+        glass = mix(plate, surface, white ? 0.725 + 0.085 * sky : pearl - 0.09 * sky);
+        float shade = 0.052 * max(shine - 1.0, 0.0) * shoulder * (1.0 - rim);
+        glass.rgb *= 1.0 - shade;
         if (follows) {
-            glass = seeThrough(glass,plate,1.0);
+            glass = seeThrough(glass, plate, 1.0);
             boost = modifierInk();
         }
     }
-    // The curved shoulder transmits more of the sheet than the face.
-    // Keep the centre and the printed legends out of this band.
-    float band = shoulder*(1.0-rim);
-    float clear = finish > 1.5 && finish < 3.5 ? mix(0.32,0.46,daylight)
-                                                : mix(0.15,0.32,daylight);
-    glass.rgb = mix(glass.rgb,plate.rgb*glass.a/max(plate.a,0.1),band*clear);
-    float reflection = rim*(0.065+0.935*window);
+
+    float band = shoulder * (1.0 - rim);
+    float clear = finish > 1.5 && finish < 3.5 ? mix(0.32, 0.46, daylight) : mix(0.15, 0.32, daylight);
+    glass.rgb = mix(glass.rgb, plate.rgb * glass.a / max(plate.a, 0.1), band * clear);
+    float reflection = rim * (0.065 + 0.935 * window);
     if (finish > 0.5) {
-        glass.rgb = coated(glass.rgb,glass.a,reflection,clamp(0.5+height*0.5,0.0,1.0));
+        glass.rgb = coated(glass.rgb, glass.a, reflection, clamp(0.5 + height * 0.5, 0.0, 1.0));
         if (daylight < 0.5) {
-            // A bright wallpaper can wash out the white print on ice
-            // and crystal. Bound the face over white without reading
-            // the editor. Keep the bevel clear and the alpha independent
-            // of the moving colour field.
-            float face = smoothstep(3.5,11.0,depth);
-            float alpha = max(glass.a,0.94-0.045*min(1.8,transmission));
-            float peak = max(glass.r,max(glass.g,glass.b));
-            float scale = min(1.0,(alpha-0.59)/max(peak,0.01));
-            glass = mix(glass,float4(glass.rgb*scale,alpha),face);
+            float face = smoothstep(3.5, 11.0, depth);
+            float alpha = max(glass.a, 0.94 - 0.045 * min(1.8, transmission));
+            float peak = max(glass.r, max(glass.g, glass.b));
+            float scaleF = min(1.0, (alpha - 0.59) / max(peak, 0.01));
+            glass = mix(glass, float4(glass.rgb * scaleF, alpha), face);
         }
     }
-    // Narrow highlights sit above a softer band of side light.
-    // Respect premultiplied alpha, even at maximum gloss.
+
+    // 彩色实心动作键（如微信绿发送/搜索键、或自定义彩色皮肤动作键）：先着主题强调底色，保留高光折射。
+    bool solidColoredAction = isAction && (greenLevel(paint) > 0.14 || paperChroma > 0.14);
+    if (solidColoredAction) {
+        float3 actionTint = greenLevel(paint) > 0.14
+                ? mix(float3(0.262, 0.540, 0.970), float3(0.0, 0.516, 1.0), daylight)
+                : mix(paint, accentRgb, 0.45);
+        float4 actionGlass = float4(actionTint, 1.0);
+        glass = mix(actionGlass, float4(1.0), shine * 0.055 * rim);
+    }
+
     if (depth < 10.0 && shine > 0.0) {
-        float light = dot(n,incident);
-        float side = min(1.25,shine)*(0.62*rim+0.38*(1.0-smoothstep(1.0,10.0,depth)));
-        float fade = 1.0-0.36*max(push,0.0);
-        float glint = shine*reflection*mix(0.31,0.77,daylight);
-        // A faint return on the shadow side gives pale glass a clear lip.
-        float returnLight = smoothstep(0.0,1.0,dot(n,float2(0.36,0.93)));
-        glass.rgb *= 1.0-daylight*shine*band*returnLight*0.035;
-        glint += max(light,0.0)*side*0.42;
-        glass.rgb *= 1.0+min(light,0.0)*side*0.20;
-        glass.rgb = mix(glass.rgb,float3(glass.a),min(1.0,glint*fade));
+        float light = dot(n, incident);
+        float side = min(1.25, shine) * (0.62 * rim + 0.38 * (1.0 - smoothstep(1.0, 10.0, depth)));
+        float fade = 1.0 - 0.36 * max(push, 0.0);
+        float glint = shine * reflection * mix(0.31, 0.77, daylight);
+        float returnLight = smoothstep(0.0, 1.0, dot(n, float2(0.36, 0.93)));
+        glass.rgb *= 1.0 - daylight * shine * band * returnLight * 0.035;
+        glint += max(light, 0.0) * side * 0.42;
+        glass.rgb *= 1.0 + min(light, 0.0) * side * 0.20;
+        glass.rgb = mix(glass.rgb, float3(glass.a), min(1.0, glint * fade));
     }
-    // As the lens sinks, a slim reflection rolls onto the lower lip.
-    // Shade the face before laying the original ink back on top.
     if (push != 0.0) {
-        float lip = 1.0-smoothstep(1.0,9.0,abs(depth-3.0));
-        float sweep = 1.0-smoothstep(0.0,0.46,abs(height-(1.6*push-0.68)));
-        float gleam = lip*(0.09+0.34*lower+0.20*sweep);
-        glass.rgb *= 1.0-max(push,0.0)*mix(0.32,0.175,daylight);
-        glass = mix(glass,float4(1.0),min(0.85,abs(push)*gleam*shine));
+        float lip = 1.0 - smoothstep(1.0, 9.0, abs(depth - 3.0));
+        float sweep = 1.0 - smoothstep(0.0, 0.46, abs(height - (1.6 * push - 0.68)));
+        float gleam = lip * (0.09 + 0.34 * lower + 0.20 * sweep);
+        glass.rgb *= 1.0 - max(push, 0.0) * mix(0.32, 0.175, daylight);
+        glass = mix(glass, float4(1.0), min(0.85, abs(push) * gleam * shine));
     }
-    // Only the current letter sinks. The previous one catches a
-    // final streak at its resting outline while the new bubble rises.
     if ((push > 0.0 || glow > 0.0) && depth > 0.0 && depth < 5.0 && shine > 0.0) {
-        float bevel = 1.0-smoothstep(1.8,5.0,depth);
+        float bevel = 1.0 - smoothstep(1.8, 5.0, depth);
         if (glow > 0.0) {
-            float white = bevel*glow*window*min(1.0,shine);
-            glass.rgb = mix(glass.rgb,float3(glass.a),white*0.52);
+            float white = bevel * glow * window * min(1.0, shine);
+            glass.rgb = mix(glass.rgb, float3(glass.a), white * 0.52);
         }
-        glass.rgb = pressLight(glass.rgb,glass.a,n,pos,max(push,glow)*bevel);
+        glass.rgb = pressLight(glass.rgb, glass.a, n, pos, max(push, glow) * bevel);
     }
-    // The antialias fringe can overlap the host's baked shadow.
+
     if (!tool && depth < 0.0) c = paint;
-    // A tighter radius reveals the host key's old corner. It holds
-    // gutter/shadow paint, not ink, so extend the key surface there.
-    if (!tool && radius < 20.0 && min(halfSize.x-abs(d.x),halfSize.y-abs(d.y)) < 10.0
-            && max(halfSize.x-abs(d.x),halfSize.y-abs(d.y)) < 19.0) c = paint;
-    float ink;
-    if (tool && greenLevel(c) > 0.002) {
-        // Recover the logo's edge independently of the toolbar fill.
-        ink = clamp((c.g-c.r)/0.647,0.0,1.0);
-        glass = mix(glass,float4(0.137,0.784,0.569,1.0),ink);
-    } else if (greenLevel(paint) > 0.25) {
-        // The numeric return is navigation, like the symbols and
-        // emoji arrows. Only a submit action uses the blue fill.
-        ink = 1.0-clamp((c.g-c.r)/max(paint.g-paint.r,0.01),0.0,1.0);
-        float3 blue = mix(float3(0.262,0.540,0.970),float3(0.0,0.516,1.0),daylight);
-        glass = mix(float4(back ? paint : blue,1.0),float4(1.0),back ? ink : max(ink,shine*0.044*rim));
+    if (!tool && radius < 20.0 * s
+            && min(halfSize.x - abs(d.x), halfSize.y - abs(d.y)) < 9.0 * s
+            && max(halfSize.x - abs(d.x), halfSize.y - abs(d.y)) < 18.0 * s) {
+        c = paint;
+    }
+
+    // 自适应纸色文字/图标提取（完全兼容默认灰阶、官方改版灰阶与任意纯色/渐变微信皮肤）。
+    float4 inked = glass;
+    if (tool && greenLevel(c) > 0.06 && greenLevel(paint) < 0.05) {
+        float gInk = clamp((c.g - c.r) / 0.60, 0.0, 1.0);
+        inked = mix(glass, float4(0.137, 0.784, 0.569, 1.0), gInk);
+    } else if (solidColoredAction) {
+        float colorDist = length(c - paint);
+        float lumDist = max(0.0, luma(c) - paper);
+        float denom = max(0.28, 1.0 - paper);
+        float aInk = clamp(max(lumDist / denom, (colorDist - 0.06) / 0.55), 0.0, 1.0);
+        inked = mix(glass, float4(1.0), aInk);
     } else {
         float lum = luma(c);
+        float inkLum;
         if (paper < 0.48) {
-            // The night skin paints light strokes on two different
-            // greys. Measure coverage relative to the actual cap.
-            float bright = tool ? 0.620 : 0.937;
-            if (voice) bright = 0.561;
-            ink = clamp((lum-paper)/(bright-paper),0.0,1.0);
-            // Muted Send must still look disabled. Keep full white
-            // legends unchanged when the action becomes available.
-            if (halfSize.x > 120.0 && halfSize.x < 125.0 && paper < 0.30)
-                ink = min(1.0,min(ink*2.4,0.44)+max(0.0,ink-0.22)*0.72);
+            float bright = tool ? max(paper + 0.28, 0.62) : (isSpace ? max(paper + 0.22, 0.56) : max(paper + 0.32, 0.90));
+            inkLum = clamp((lum - paper) / max(0.22, bright - paper), 0.0, 1.0);
         } else {
-            float dark = tool ? 0.495 : (paper < 0.84 ? 0.072 : 0.098);
-            ink = clamp((paper-lum)/max(paper-dark,0.1),0.0,1.0);
+            float dark = tool ? min(paper - 0.26, 0.49) : (isSpace ? min(paper - 0.26, 0.65) : 0.10);
+            inkLum = clamp((paper - lum) / max(0.22, paper - dark), 0.0, 1.0);
         }
-        if (!tool && paper > 0.92) {
-            if (voice)
-                ink = clamp((paper-lum)/0.304,0.0,1.0);
-            else if (!language) ink += 0.10*ink*(1.0-ink);
-        }
-        // Keep the globe secondary to the language label, with
-        // enough light to separate it from brighter dark gradients.
-        if (language) ink = min(1.0,ink*mix(3.05,2.40,daylight));
-        // Retain saturated accents such as a highlighted Shift icon.
-        float colour = max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
-        float accent = smoothstep(0.073,0.22,colour);
-        // Restore full coverage in the centre of neutral strokes,
-        // keeping antialiased edges and the host's coloured icons.
-        ink = mix(ink,min(1.0,ink*1.07),boost*(1.0-accent));
-        float3 label = mix(float3(mix(0.929,0.098,daylight)*(1.0-boost)),c,accent);
-        glass = mix(glass,float4(label,1.0),ink);
+        float diffRgb = length(c - paint);
+        float inkCol = clamp((diffRgb - 0.045) / 0.44, 0.0, 1.0);
+        float ink = max(inkLum, inkCol * 0.85);
+        if (!tool && !isSpace) ink += 0.10 * ink * (1.0 - ink);
+        float pixChroma = chromaOf(c);
+        float keepColor = (1.0 - smoothstep(0.05, 0.13, paperChroma)) * smoothstep(0.09, 0.22, pixChroma);
+        ink = mix(ink, min(1.0, ink * 1.07), boost * (1.0 - keepColor));
+        float3 label = mix(float3(mix(0.935, 0.098, daylight) * (1.0 - boost)), c, keepColor);
+        inked = mix(glass, float4(label, 1.0), ink);
     }
-    return mix(plate,glass,shape);
+
+    // 照片/高纹理壁纸皮肤保护：当键帽四角背景方差较大时平滑混回原像素并保留玻璃棱光，避免误抠脏字。
+    if (photoBlend > 0.001) {
+        float4 preserved = float4(mix(c, glass.rgb, 0.24 + 0.38 * rim), 1.0);
+        inked = mix(inked, preserved, photoBlend);
+    }
+    return mix(plate, inked, shape);
 }
-// Detect an outside edge by its gutter paint, never by the
-// width of the first word or by the shape of its strokes.
+
 float marginAt(float2 p, float bg) {
     float3 v = float3(content.eval(p).rgb);
-    return (1.0-smoothstep(0.008,0.032,abs(luma(v)-bg)))
-            * (1.0-smoothstep(0.035,0.070,max(v.r,max(v.g,v.b))-min(v.r,min(v.g,v.b))));
+    return (1.0 - smoothstep(0.008, 0.032, abs(luma(v) - bg)))
+            * (1.0 - smoothstep(0.035, 0.070, chromaOf(v)));
 }
-// The first suggestion has a selected tile, unlike the toolbar.
-// Use two samples of its outside margin, never the characters. The
-// paint coverage can then be reconstructed from the green channel
-// excess instead of putting a bright edge around each glyph.
-float4 suggestion(float2 q, float3 c, float lum, float night, float4 sheet,
-                  float4 plate, bool compactWriting) {
-    float row = compactWriting ? size.x*0.159 : clamp(size.x*0.159,size.y*0.16,size.y*0.27);
-    if (q.y >= row || q.y < row*0.29) return sheet;
-    float sampleY = origin + row*0.61;
-    float bg = luma(float3(content.eval(float2(size.x*0.003, sampleY)).rgb));
-    float tile = luma(float3(content.eval(float2(size.x*0.023, sampleY)).rgb));
-    if (abs(tile-bg) < 0.036) return sheet;
 
-    float excess = min(c.g-c.r,(c.g-c.b)*2.40);
-    float teal = c.b-c.r;
-    float color = max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
-    bool tint = excess > 0.004 && teal > 0.0 && teal < 1.25*(c.g-c.r);
-    if (!tint && color > 0.05) return sheet;
-    float chip = clamp((lum-bg)/(tile-bg),0.0,1.0);
-    // Leave unselected legends alone, including dark-theme white text.
-    if (!tint && ((night < 0.5 && lum < 0.76) ||
-                  (night > 0.5 && lum > tile+0.06))) return sheet;
-
-    // One continuous compositing pass for the fill and all edges of
-    // the glyph. Premultiplication keeps antialiasing on glass clean.
-    float t = clamp((q.y/row-0.33)/0.60,0.0,1.0);
-    if (!tint && chip < 0.001) return sheet;
-    float2 p = q+float2(0.0,origin);
-    float2 dx = float2(max(1.0,size.x*0.0021),0.0);
-    float2 n = float2(marginAt(p+dx,bg)-marginAt(p-dx,bg),
-                      marginAt(p+dx.yx,bg)-marginAt(p-dx.yx,bg));
-    float rim = min(1.0,length(n));
-    n /= max(1.0,length(n));
-    float2 pos = float2(smoothstep(0.01,0.20,q.x/size.x),t)*2.0-1.0;
-    float reflection = 0.10*rim+0.90*windowLight(n,pos);
-    float4 backing = mix(plate,float4(1.0),mix(0.17-0.05*t,0.81-0.13*t,daylight));
-    // Keep the chosen accent on a readable field even on bright
-    // wallpaper. Apply the moving highlight before compositing ink.
-    backing.a = max(backing.a,mix(0.89,0.91,daylight));
-    backing.rgb = coated(backing.rgb,backing.a,reflection,t);
-    if (daylight < 0.5 && finish > 0.5) {
-        // Pale coatings can make a coloured word fade on a white
-        // page. Retain hue while bounding the transmitted light.
-        backing.a = max(backing.a,0.96);
-        backing.rgb *= min(1.0,0.245/max(luma(backing.rgb),0.01));
+float4 suggestion(float2 q, float3 c, float lum, float base, float night, float4 sheet, float4 plate) {
+    float row = clamp(size.x * 0.159, size.y * 0.16, size.y * 0.27);
+    if (q.y >= row || q.y < row * 0.29 || q.x > size.x * 0.48) return sheet;
+    // 用非滚动区稳定底板亮度 base 作背景参照，避免横滑黑字经过左边缘 x=3px 时拉低 bg 触发整条闪白。
+    float bg = base;
+    float x0 = size.x * 0.023;
+    float yTop = origin + row * 0.38;
+    float yBot = origin + row * 0.80;
+    float tile = max(luma(float3(content.eval(float2(x0, yTop)).rgb)),
+                     luma(float3(content.eval(float2(x0, yBot)).rgb)));
+    // 首选词底块始终亮于背景底板；若被黑字压暗或对比不足则跳过，彻底消除横滑闪白。
+    if (tile <= bg + 0.036) return sheet;
+    // 校验当前列 q.x 及其与最左锚点之间均位于首选词胶囊内（沿上下无字留白带抽检），
+    // 既防止手指按压右侧候选词起滑闪白，又防止胶囊左右/上缘的拼音栏微亮带溢出一截白条。
+    float span = tile - bg;
+    float colThresh = bg + span * 0.60;
+    float curL = max(luma(float3(content.eval(float2(q.x, yTop)).rgb)),
+                     luma(float3(content.eval(float2(q.x, yBot)).rgb)));
+    if (curL <= colThresh) return sheet;
+    if (q.x > x0 + 8.0) {
+        float xm = 0.5 * (x0 + q.x);
+        float xq = mix(x0, q.x, 0.75);
+        float midL = max(luma(float3(content.eval(float2(xm, yTop)).rgb)),
+                         luma(float3(content.eval(float2(xm, yBot)).rgb)));
+        float qtrL = max(luma(float3(content.eval(float2(xq, yTop)).rgb)),
+                         luma(float3(content.eval(float2(xq, yBot)).rgb)));
+        if (min(midL, qtrL) <= colThresh) return sheet;
     }
-    float side = dot(n,incident);
-    float glint = shine*(0.34*reflection+0.20*max(side,0.0));
-    backing.rgb *= 1.0+min(side,0.0)*0.11*shine;
-    backing.rgb = mix(backing.rgb,float3(backing.a),min(1.0,glint));
-    float coverage = tint ? clamp((excess-0.005)/mix(0.485,0.46,night),0.0,1.0) : 0.0;
-    float4 accent = float4(accentRgb,1.0);
-    return mix(sheet,mix(backing,accent,coverage),tint ? 1.0 : chip);
+
+    float excess = min(c.g - c.r, (c.g - c.b) * 2.40);
+    float teal = c.b - c.r;
+    float color = chromaOf(c);
+    bool tint = excess > 0.004 && teal > 0.0 && teal < 1.25 * (c.g - c.r);
+    if (!tint && color > 0.05) return sheet;
+    float rawChip = (lum - bg) / span;
+    if (!tint && rawChip <= 0.52) return sheet;
+    float chip = smoothstep(0.52, 0.90, rawChip);
+    if (!tint && ((night < 0.5 && lum < 0.76) || (night > 0.5 && lum > tile + 0.06))) return sheet;
+
+    float t = clamp((q.y / row - 0.33) / 0.60, 0.0, 1.0);
+    if (!tint && chip < 0.001) return sheet;
+    float2 p = q + float2(0.0, origin);
+    float2 dx = float2(max(1.0, size.x * 0.0021), 0.0);
+    float2 n = float2(marginAt(p + dx, bg) - marginAt(p - dx, bg),
+                      marginAt(p + dx.yx, bg) - marginAt(p - dx.yx, bg));
+    float rim = min(1.0, length(n));
+    n /= max(1.0, length(n));
+    float2 pos = float2(smoothstep(0.01, 0.20, q.x / size.x), t) * 2.0 - 1.0;
+    float reflection = 0.10 * rim + 0.90 * windowLight(n, pos);
+    float4 backing = mix(plate, float4(1.0), mix(0.17 - 0.05 * t, 0.81 - 0.13 * t, daylight));
+    backing.a = max(backing.a, mix(0.89, 0.91, daylight));
+    backing.rgb = coated(backing.rgb, backing.a, reflection, t);
+    if (daylight < 0.5 && finish > 0.5) {
+        backing.a = max(backing.a, 0.96);
+        backing.rgb *= min(1.0, 0.245 / max(luma(backing.rgb), 0.01));
+    }
+    float side = dot(n, incident);
+    float glint = shine * (0.34 * reflection + 0.20 * max(side, 0.0));
+    backing.rgb *= 1.0 + min(side, 0.0) * 0.11 * shine;
+    backing.rgb = mix(backing.rgb, float3(backing.a), min(1.0, glint));
+    float coverage = tint ? clamp((excess - 0.005) / mix(0.485, 0.46, night), 0.0, 1.0) : 0.0;
+    float4 accent = float4(accentRgb, 1.0);
+    return mix(sheet, mix(backing, accent, coverage), tint ? 1.0 : chip);
 }
+
 half4 main(float2 p) {
     half4 inputColor = content.eval(p);
     float2 q = p - float2(0.0, origin);
     if (q.y < 0.0 || inputColor.a < 0.012) return inputColor;
-    float2 uv = q / size;
-    float scale = clamp(size.x / 1272.0, 0.5, 2.0);
-    float2 u = q/scale;
+    float2 uv = q / max(size, float2(1.0));
+    // 光学缩放因子，随键盘实际尺寸自适应。
+    float scale = clamp(min(size.x, size.y * 1.25) / 1272.0, 0.48, 1.90);
     float3 c = float3(inputColor.rgb) / max(float(inputColor.a), 0.001);
-    // WeType replaces the 188-unit header and the page below it on
-    // separate draws. A stationary row must never borrow the incoming
-    // page's lenses, even for the first frame of a fast reversal.
-    float tall = size.y/scale-4.0*rowExtra;
-    bool standard = tall >= 960.0 && tall <= 1060.0;
-    bool header = u.y < 188.0 && (standard || writingRow(scale) > 0.0);
-    float dock = -1.0;
-    float panel = 0.0;
-    if (!header) panel = portrait(scale,dock);
-    bool narrow = dock >= 0.0;
-    if (narrow && (u.x < dock || u.x >= dock+1013.0)) panel = 0.0;
     float day = daylight;
-    // Identify the toolbar by its two fixed ends, because the buttons
-    // between them scroll.
-    bool toolbar = header && gap(swatch(169.0,101.0,scale))
-            && toolPaint(swatch(1177.5,58.0,scale).r) && toolPaint(swatch(96.0,58.0,scale).r)
-            && !toolChip(scale);
-    // Every row shares one top corner, so the silhouette holds still
-    // when the toolbar gives way to candidates. Java sizes it to clear
-    // the first glyph of a composition.
+
     float radius = corner;
-    float2 edge = float2(min(q.x, size.x-q.x), q.y);
-    float2 a = float2(radius)-edge;
-    float dist = length(max(a,float2(0.0))) + min(max(a.x,a.y),0.0) - radius;
-    float cover = (1.0-smoothstep(-0.75,0.75,dist))*float(inputColor.a);
+    float2 edge = roundBottom > 0.5
+            ? min(q, size - q)
+            : float2(min(q.x, size.x - q.x), q.y);
+    float2 a = float2(radius) - edge;
+    float dist = length(max(a, float2(0.0))) + min(max(a.x, a.y), 0.0) - radius;
+    float cover = (1.0 - smoothstep(-0.75, 0.75, dist)) * float(inputColor.a);
     if (cover < 0.001) return half4(0.0);
-    // Use the real compositor backdrop. The low-saturation tint keeps
-    // a warm wallpaper warm and a blue wallpaper blue.
-    float3 fallback = mix(float3(0.165,0.223,0.280),float3(0.226,0.174,0.154),
-                          smoothstep(0.02,0.93,uv.x));
-    fallback += float3(0.035,0.036,0.005)*uv.y*(1.0-uv.x);
-    float3 sheet = mix(fallback,float3(0.060,0.062,0.064),frost);
-    float3 pearl = mix(float3(0.886,0.895,0.908),float3(0.849,0.860,0.877),frost);
-    sheet = mix(sheet,pearl,day);
-    float alpha = 1.0 - mix(0.435,0.26,day)*frost*transmission;
-    float ring = smoothstep(-4.0*scale,-1.0*scale,dist);
+
+    float3 fallback = mix(float3(0.165, 0.223, 0.280), float3(0.226, 0.174, 0.154), smoothstep(0.02, 0.93, uv.x));
+    fallback += float3(0.035, 0.036, 0.005) * uv.y * (1.0 - uv.x);
+    float3 sheet = mix(fallback, float3(0.060, 0.062, 0.064), frost);
+    float3 pearl = mix(float3(0.886, 0.895, 0.908), float3(0.849, 0.860, 0.877), frost);
+    sheet = mix(sheet, pearl, day);
+    float alpha = 1.0 - mix(0.435, 0.26, day) * frost * transmission;
+    float ring = smoothstep(-4.0 * scale, -1.0 * scale, dist);
+
+    // 第 2 层：O(1) 动态键帽双表查找（涵盖主键盘任意布局/尺寸/横屏/悬浮与顶栏工具按钮）。
     float4 box = float4(0.0);
     float3 paint = float3(0.0);
+    float photoBlend = 0.0;
     float push = 0.0;
     float glow = 0.0;
+    float toolMask = 1.0;
+    int keyKind = 0;
     bool hasLens = false;
-    bool rightKey = u.x > (u.y < 744.0 ? 1086.0 : 999.0);
-    bool lookup = standard && rowExtra == 0.0 && panel == 0.0 && u.y >= 557.0 && u.y < 928.0
-            && (rightKey || (u.x < 318.0 && u.y >= 744.0))
-            && handwritingLookup(scale);
-    if ((panel > 0.5 && u.y >= 196.0 && (panel != 3.0 || u.y < 744.0+3.0*rowExtra)
-            && (panel != 4.0 || abs(u.y-writingRow(scale)) < 90.0)) || (lookup && rightKey)) {
-        // Select the row in the template. Only move and extend the
-        // cap. Ink, corner radii, key presses and strokes stay native.
-        float2 slot = u;
-        if (rowExtra != 0.0)
-            slot.y = 188.0+(u.y-188.0)*740.0/(740.0+4.0*rowExtra);
-        box = keyBox(slot,panel,scale,dock);
-        box.x += max(dock,0.0);
-        if (rowExtra != 0.0) {
-            float row = floor((box.y-188.0)/185.0);
-            float stepY = rowExtra;
-            if (panel == 2.0) {
-                // T9 and numbers have tighter gutters. At both limits
-                // of the measured adjustment the pitch gains 1.5
-                // units, with a 3-unit upward shift on compact rows.
-                float trim = clamp(rowExtra/16.0,-1.0,1.0);
-                stepY += 1.5*abs(trim);
-                box.y += 3.0*min(trim,0.0);
+
+    if (hasKeyMap > 0.5 && toolTransition < 0.5) {
+        half4 cell = keyGrid.eval(clamp(q / CELL_PX, float2(0.5), float2(GRID_W - 0.5, GRID_H - 0.5)));
+        float idx = floor(float(cell.r) * 255.0 + 0.5);
+        if (idx >= 1.0) {
+            keyKind = int(floor(float(cell.g) * 255.0 + 0.5));
+            float flags = floor(float(cell.b) * 255.0 + 0.5);
+            bool pressable = mod(flags, 2.0) >= 0.5;
+            bool scrolledTool = mod(floor(flags / 2.0), 2.0) >= 0.5;
+
+            float2 lt = unpackPair12Px(keyTable.eval(float2(idx + 0.5, 0.5)));
+            float2 rb = unpackPair12Px(keyTable.eval(float2(idx + 0.5, 1.5)));
+            // 顶栏真实位图缩略图（如跨设备同步截图小图）100% 原色直通，绝不被玻璃渐变染色。
+            if (keyKind == 7) {
+                if (q.x >= lt.x && q.x <= rb.x && q.y >= lt.y && q.y <= rb.y) {
+                    return half4(inputColor * cover);
+                }
+            } else {
+            float2 center = 0.5 * (lt + rb);
+            float2 halfSz = max(float2(1.0), 0.5 * (rb - lt));
+            box = float4(center, halfSz);
+
+            float thirdDist = 0.0;
+            bool isTool = (keyKind == 4);
+            float4 probeBox = box;
+            if (isTool && scrolledTool && toolClip.y > toolClip.x) {
+                float visL = max(lt.x, toolClip.x);
+                float visR = min(rb.x, toolClip.y);
+                probeBox = float4(0.5 * (visL + visR), center.y, max(2.0, 0.5 * (visR - visL)), halfSz.y);
+                toolMask = smoothstep(toolClip.x - 0.75, toolClip.x + 0.75, q.x)
+                        * (1.0 - smoothstep(toolClip.y - 0.75, toolClip.y + 0.75, q.x));
             }
-            box.y += (row+0.5)*stepY;
-            box.w += (box.w > 200.0 ? 1.5 : 0.5)*stepY;
-        }
-        float sampleY = box.y-box.w+14.0;
-        paint = swatch(box.x,sampleY,scale);
-        // Check both gutters of this specific cap before using it.
-        // A different bottom row, popup or pressed skin falls back.
-        bool plain = letterPaint(paint.r) || modifierPaint(paint.r)
-                  || greenLevel(paint) > 0.25;
-        float gutter = box.z+(narrow ? 7.0 : 9.0);
-        if (plain && gap(swatch(box.x-gutter,box.y,scale))
-                  && gap(swatch(box.x+gutter,box.y,scale))) {
-            hasLens = true;
-            // Symbol layouts share this key's geometry. Require the
-            // QWERTY probes as well as both gutters and the stock ink.
-            if (!narrow && backspaceIcon > 0.5 && panel == 1.0 && box.x == 1181.5 && box.y == 651.0+2.5*rowExtra
-                    && all(lessThan(abs(u-box.xy),float2(43.0,35.0))) && stockBackspace(paint,scale)) {
-                float pen = luma(paint) < 0.48 ? 0.937 : 0.072;
-                c = mix(paint,float3(pen),singleDotInk(u-box.xy,scale,backspacePose));
-            }
-            if (!narrow && panel == 1.0 && letterPaint(paint.r)) {
-                if (press.z != 0.0 && all(lessThan(abs(press.xy-box.xy),box.zw))) {
-                    push = press.z;
-                    c = float3(content.eval(p-float2(0.0,floor(7.0*scale*push+0.5))).rgb);
-                } else if (afterglow.z > 0.0 && all(lessThan(abs(afterglow.xy-box.xy),box.zw))) {
-                    glow = afterglow.z;
+            probeKeyPaper(probeBox, isTool, paint, thirdDist);
+            photoBlend = smoothstep(0.085, 0.21, thirdDist);
+
+            bool validKey = !(isTool && scrolledTool && toolMask < 0.001);
+            if (validKey && isTool) {
+                // 顶栏按钮防鬼影校验：若按钮纸面色与外侧缝隙几乎一致且非彩色 Logo，说明当前处于候选词态而非按钮。
+                float3 outer = sampleContent(float2(probeBox.x, min(size.y - 2.0, box.y + box.w + 4.0 * scale)));
+                if (length(paint - outer) < 0.025 && chromaOf(paint) < 0.08) {
+                    validKey = false;
                 }
             }
-        }
-    }
-    if (toolbar) {
-        float x = u.x < 176.0 ? 95.0 : 1177.5;
-        float2 probe = float2(x,59.0);
-        float zoom = 1.0;
-        bool found = u.x < 176.0 || u.x > 1094.0;
-        if (!found && u.x >= 190.0 && u.x < 1077.0 && abs(u.y-101.0) < 62.0) {
-            float first = toolCentre(scale);
-            x = first+153.0*floor((u.x-first)/153.0+0.5);
-            // The host clips a button at either end of the strip. Probe
-            // the visible part, above the icon where that is possible.
-            float inside = clamp(x,203.0,1074.0);
-            probe = float2(inside,abs(inside-x) < 28.0 ? 59.0 : 101.0);
-            // A wider chip is not a button. Its middle has no gap.
-            float between = x+76.5;
-            found = first > 0.0 && abs(inside-x) < 49.0
-                    && (between > 1074.0 || gap(swatch(between,101.0,scale)));
-            if (found && abs(x-252.5) < 3.0) {
-                zoom = leadingScale(x,scale);
-                probe.y = 94.0-35.0*zoom;
+            if (validKey) {
+                hasLens = true;
+                // 浅色主题下的工具按钮即使遇到极端压角也禁止走深黑面反色保护。
+                if (isTool && day > 0.5 && luma(paint) < 0.45 && photoBlend > 0.35) {
+                    hasLens = false;
+                }
+                // 退格键吃豆人图标：按真实退格键尺寸等比绘制。
+                if (backspaceIcon > 0.5 && keyKind == 5 && box.z > 4.0) {
+                    float iconScale = min(box.z, box.w) / 74.0;
+                    if (all(lessThan(abs(q - box.xy), float2(44.0, 36.0) * iconScale))) {
+                        float pen = luma(paint) < 0.48 ? 0.937 : 0.072;
+                        c = mix(paint, float3(pen), singleDotInk(q - box.xy, iconScale, backspacePose));
+                    }
+                }
+                if (pressable) {
+                    if (press.z != 0.0 && all(lessThan(abs(press.xy - box.xy), box.zw))) {
+                        push = press.z;
+                        c = sampleContent(q - float2(0.0, floor(7.0 * scale * push + 0.5)));
+                    } else if (afterglow.z > 0.0 && all(lessThan(abs(afterglow.xy - box.xy), box.zw))) {
+                        glow = afterglow.z;
+                    }
+                }
             }
-            // The spring briefly overhangs the scrolling viewport.
-            // Complete only its blank rim, never a scrolled button.
-            if (u.x < 200.0) found = found && zoom > 1.0 && gap(c);
+            }
         }
-        paint = swatch(probe.x,probe.y,scale);
-        box = float4(x,94.0+7.0*zoom,52.0*zoom,52.0*zoom);
-        hasLens = found && toolPaint(paint.r);
-        if (hasLens && zoom > 1.0 && u.x < 200.0) c = paint;
     }
 
     float3 profile = float3(0.0);
-    float capRadius = toolbar ? box.z : keyRadius;
+    float capRadius = (keyKind == 4) ? min(box.z, box.w) : keyRadius * scale;
     if (hasLens) {
-        box.zw -= float2(7.0*push);
-        box.y += 7.0*push;
-        capRadius = min(capRadius,min(box.z,box.w));
-        profile = contour(u-box.xy,box.zw,capRadius);
+        box.zw -= float2(7.0 * scale * push);
+        box.y += 7.0 * scale * push;
+        capRadius = min(capRadius, min(box.z, box.w));
+        profile = contour(q - box.xy, box.zw, capRadius);
     }
-    float4 plate = float4(sheet*alpha,alpha);
+
+    float4 plate = float4(sheet * alpha, alpha);
     if (gradient > 0.5 && strength > 0.0) {
         float2 fieldUV = uv;
-        if (hasLens && profile.z > 0.0 && profile.z < 15.0) {
-            float curve = smoothstep(0.0,2.8,profile.z)*(1.0-smoothstep(2.8,15.0,profile.z));
-            fieldUV = bentUV(uv,profile.xy,curve*(1.0-0.35*push),size/scale);
+        if (hasLens && profile.z > 0.0 && profile.z < 15.0 * scale) {
+            float dScaled = profile.z / scale;
+            float curve = smoothstep(0.0, 2.8, dScaled) * (1.0 - smoothstep(2.8, 15.0, dScaled));
+            fieldUV = bentUV(uv, profile.xy, curve * (1.0 - 0.35 * push), size / scale);
         }
-        // Blend the tint below the lenses. Keep some of the actual app
-        // visible at full strength and preserve an opaque fallback.
-        float opacity = mix(alpha,1.0,0.70);
-        plate = mix(plate,float4(backdropTint(fieldUV)*opacity,opacity),strength);
-        // Only the clearest parts need help separating the key from
-        // the sheet. Adding equal RGB and alpha leaves white unchanged.
-        plate += float4(day*smoothstep(0.0,0.10,strength)*max(MIN_SHEET-luma(plate.rgb),0.0));
+        float opacity = mix(alpha, 1.0, 0.70);
+        plate = mix(plate, float4(backdropTint(fieldUV) * opacity, opacity), strength);
+        plate += float4(day * smoothstep(0.0, 0.10, strength) * max(MIN_SHEET - luma(plate.rgb), 0.0));
     }
-    plate = mix(plate,float4(1.0),0.085*ring*shine);
+    plate = mix(plate, float4(1.0), 0.085 * ring * shine);
+
     if (hasLens) {
-        float keyX = box.x-max(dock,0.0);
-        bool language = (panel == 1.0 && keyX == (narrow ? 744.0 : 928.5))
-                || (panel == 2.0 && keyX == (narrow ? 750.0 : 943.0))
-                || (panel == 4.0 && keyX == 961.5);
-        bool voice = box.z > (narrow ? 145.0 : 180.0) || (panel == 4.0 && keyX == 743.5);
-        bool numericFooter = panel == 2.0 && box.y > 736.0+3.0*rowExtra;
-        bool numericBack = numericFooter && keyX < 150.0;
-        // At fractional scales WeType's baked edge can be two pixels
-        // inside the lens. No legend reaches the rim of these caps.
-        if (!toolbar && (voice || numericFooter) && profile.z < 4.0) c = paint;
-        return half4(lens(u-box.xy,box.zw,capRadius,scale,c,paint,toolbar,language,voice,numericBack,
-                          plate,push,glow,profile)*cover);
+        float4 lensOut = lens(q - box.xy, box.zw, capRadius, scale, c, paint, photoBlend,
+                              keyKind, plate, push, glow, profile);
+        return half4(mix(plate, lensOut, toolMask) * cover);
     }
 
-    if (header && !toolbar && (editingTools(scale) || narrowTools(scale))) {
-        float3 margin = swatch(4.0,u.y,scale);
-        if (u.x < 169.0 && greenLevel(swatch(95.0,59.0,scale)) > 0.35)
-            return half4(categoryReturn(u-float2(95.0,101.0),c,swatch(95.0,59.0,scale),margin,plate)*cover);
-        // The night skin puts its green logo on 77 grey and the
-        // remaining icons on 61. Neither grey is part of the ink.
-        float logoX = gap(swatch(95.0,59.0,scale)) ? 354.0 : 95.0;
-        float darkFace = abs(u.x-logoX) <= 53.0 ? 0.302 : 0.239;
-        if (greenLevel(c) > 0.002 && abs(u.x-logoX) < 43.0) {
-            float amount = clamp((c.g-c.r)/0.647,0.0,1.0);
-            return half4(mix(flatTool(float3(margin.r < 0.5 ? darkFace : 1.0),margin,plate,darkFace),
-                    float4(0.137,0.784,0.569,1.0),amount)*cover);
-        }
-        if (gap(margin) && max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b)) < 0.065)
-            return half4(flatTool(c,margin,plate,darkFace)*cover);
-    }
-    if (standard && panel == 0.0 && u.y >= 188.0 && u.y < 928.0
-            && (u.x < 259.0 || u.x >= 1013.0) && c.r < 0.90) {
-        float rail = u.x < 259.0 ? 0.0 : 1013.0;
-        if (sideControls(rail,scale)) {
-            float paper = luma(swatch(rail+4.0,u.y,scale));
-            float ink = clamp((luma(c)-paper)/(paper < 0.5 ? 0.263 : -0.30*paper),0.0,1.0);
-            return half4(mix(plate,float4(float3(mix(0.942,0.098,day)),1.0),ink*0.86)*cover);
-        }
-    }
-
-    // Category strokes are printed directly on the sheet. Recover
-    // their coverage against the unprinted margin on this scanline.
-    // Treating grey edge pixels as caps gives each stroke a white rim.
-    if (lookup && !rightKey) {
-        float3 margin = swatch(4.0,u.y,scale);
-        if (u.x < 194.0)
-            return half4(categoryReturn(u-float2(100.5,835.0),c,swatch(49.0,835.0,scale),margin,plate)*cover);
-        // Follow the rounded shadow of the dimmed modifier. Strip
-        // only cool grey pixels near the margin, preserving pen ink.
-        if (abs(c.r-margin.r) < 0.065 && c.b-c.r > 0.012 && c.b-c.r < 0.045)
-            return half4(plate*cover);
-    }
-    float2 back = (panel == 3.0 || panel == 0.0) ? categoryKey(u,scale) : float2(0.0);
-    if (back.x > 0.0) {
-        float start = back.x > 259.0 ? 259.0 : 0.0;
-        bool small = back.x < 91.5 || start > 0.0;
-        float3 margin = swatch(start+4.0,u.y,scale);
-        if (u.x < back.x+(small ? 70.5 : 92.5) && gap(margin)) {
-            float3 fill = swatch(back.x-51.5,back.y,scale);
-            return half4(categoryReturn(u-back,c,fill,margin,plate)*cover);
-        }
-        float spread = max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
-        if (gap(margin) && spread < 0.065) {
-            float paper = luma(margin);
-            float source = paper > 0.5 ? 0.0 : 1.0;
-            float amount = clamp((luma(c)-paper)/(source-paper),0.0,1.0);
-            // Emoji artwork has a wider transition than the adjacent
-            // delete icon. Steepen only the midtones between the 5%
-            // selection disc and the 50% ink, preserving both fills.
-            if (back.y == 853.0+3.667*rowExtra && u.x < start+(small ? 887.0 : 1140.0)) {
-                float edge = clamp((amount-0.05)/0.45,0.0,1.0);
-                amount += 0.40*(smoothstep(0.05,0.85,edge)-edge);
-            }
-            // The host uses half-opacity for inactive categories and
-            // full opacity for the selection. Keep both distinguishable.
-            amount += 0.70*min(amount,1.0-amount);
-            float level = mix(0.966,0.078,day);
-            return half4(mix(plate,float4(float3(level),1.0),amount)*cover);
-        }
-    }
-
-    // Only the suggestion strip and unrecognised panels need to
-    // sample the host background. Lenses already have their paint.
-    bool toolPage = panel < 0.5 && (standard
-            || (writingRow(scale) > 1000.0 && toolsOpen(scale)));
-    float base = hostBase(toolPage);
+    // 通用无硬编码自适应轮廓路径（功能区九宫格、工具栏非按钮区、未映射面板或反射降级时使用）。
+    float base = hostBase();
     float night = 1.0 - smoothstep(0.43, 0.60, base);
     float lum = luma(c);
-    float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-    // The handwriting page prints its full-screen control directly
-    // on the sheet at 40% opacity. Keep it secondary, without
-    // treating the grey antialiasing as little glass surfaces.
-    if (panel == 4.0 && writingRow(scale) > 1000.0 && night < 0.1 && chroma < 0.065
-            && abs(u.x-86.0) < 64.0 && abs(u.y-296.0) < 39.0) {
-        float3 margin = swatch(4.0,u.y,scale);
-        if (gap(margin)) {
-            float paper = luma(margin);
-            float amount = clamp((paper-lum)/max(0.35,paper*0.60),0.0,1.0);
-            return half4(mix(plate,float4(float3(mix(0.942,0.098,day)),1.0),amount)*cover);
-        }
-    }
-    // Antialiased text on a flat surface must not acquire a bevel.
-    // Restrict this to the measured light source skin. Either output
-    // palette can be applied to that skin.
-    float marginX = -1.0;
-    if (toolPage && night < 0.1 && chroma < 0.065 && u.y >= 188.0 && u.y < 928.0+4.0*rowExtra)
-        marginX = candidateMargin(scale);
-    if (marginX > 0.0) {
-        bool rail = marginX > 212.0 && u.x < 212.0;
-        bool erase = u.x >= 1060.0 && u.y >= 780.0+3.2*rowExtra;
-        float paper = rail ? 0.788 : (erase ? 0.736 : luma(swatch(marginX,u.y,scale)));
-        // A horizontal divider also crosses the blank margin.
-        if (!rail && !erase && paper < 0.81) paper = luma(swatch(marginX,u.y-2.0,scale));
-        float amount = clamp((paper-lum)/max(0.35,paper*0.90),0.0,1.0);
-        float4 surface = mix(plate,float4(float3(1.0-day),1.0),erase ? 0.15 : (rail ? 0.055 : 0.0));
-        return half4(mix(surface,float4(float3(mix(0.942,0.098,day)),1.0),amount)*cover);
-    }
+    float chroma = chromaOf(c);
     float neutral = neutralInk(c);
-    // Only the compact sheet truncates the chip at 27% of height.
-    // Preserve the original canvas treatment on the tall sheet.
-    bool compactWriting = (header || panel == 4.0) && writingRow(scale) == 449.5;
-    bool inStrip = compactWriting || rowExtra != 0.0 ? u.y < 188.0 : uv.y < 0.19;
-    float face = max(cap(lum,base,night),inStrip ? 0.0 : neutral*(1.0-night));
-    // Secondary legends (e.g. the space-bar mic) are neutral grey.
-    // Modifier key fills have a similar brightness but a cool tint.
-    float lightInk = mix(1.0 - smoothstep(0.25,0.705,lum),
-                         clamp((0.985-lum)*1.145,0.0,1.0),neutral);
-    lightInk += 0.20*lightInk*(1.0-lightInk);
-    if (inStrip && chroma < 0.068 && night < 0.1) {
-        // Text on the suggestion strip has no keycap and casts no rim.
-        float strip = luma(float3(content.eval(float2(0.003*size.x,p.y)).rgb));
-        lightInk = clamp((strip-lum)/max(0.35,strip-0.095),0.0,1.0);
-        face *= smoothstep(strip,strip+0.062,lum);
+    float headerUv = clamp(size.x * 0.159 / max(size.y, 1.0), 0.16, 0.24);
+    float face = max(adaptiveCap(lum, base, night), neutral * (1.0 - night) * step(headerUv, uv.y));
+    float lightInk = mix(1.0 - smoothstep(0.25, 0.705, lum), clamp((0.985 - lum) * 1.145, 0.0, 1.0), neutral);
+    lightInk += 0.20 * lightInk * (1.0 - lightInk);
+    if (roundBottom < 0.5 && uv.y < headerUv && chroma < 0.068 && night < 0.1) {
+        // 严格使用非滚动底板基准 base，避免首选词白底或黑字滑过左边缘 x=3px 时整行闪暗/闪白。
+        lightInk = clamp((base - lum) / max(0.35, base - 0.095), 0.0, 1.0);
+        face *= smoothstep(base, base + 0.062, lum);
+        // 已有动态键帽映射时，柔化顶栏兜底亮块强度，避免起滑瞬间按压候选词白底闪出刺眼纯白方块。
+        if (hasKeyMap > 0.5 && toolTransition < 0.5) face *= 0.26;
     }
-    float ink = mix(lightInk,
-                    smoothstep(max(0.37, base + 0.20), 0.79, lum), night);
-    if (night > 0.9 && inStrip && chroma < 0.068) {
-        // The dark header has light lettering directly on the plate.
-        ink = clamp((lum-base)/max(0.35,0.91-base),0.0,1.0);
+    float ink = mix(lightInk, smoothstep(max(0.37, base + 0.20), 0.79, lum), night);
+    if (night > 0.9 && uv.y < headerUv && chroma < 0.068) {
+        ink = clamp((lum - base) / max(0.35, 0.91 - base), 0.0, 1.0);
         face = 0.0;
     }
-    bool headerButton = toolPage && night < 0.1 && chroma < 0.065 && toolHeaderInk(u,scale);
-    if (headerButton) {
-        face = 1.0;
-        ink = clamp((1.0-lum)/0.66,0.0,1.0);
-    }
-    bool font = header && !toolbar && night < 0.1 && fontStrip(u,scale);
-    bool choice = !header && panel == 0.0 && night < 0.1
-            && (standard || writingRow(scale) > 1000.0)
-            && selectedLayout(u,scale,standard ? 2.0*rowExtra : 128.0);
-    bool flatLabel = font || choice;
-    if (flatLabel) {
-        face = 1.0;
-        chroma = 0.0;
-    }
+
     float2 d = float2(1.65, 2.3) * scale;
     float upper = 0.0, lower = 0.0;
     if (face > 0.0) {
-        upper = headerButton || flatLabel ? 1.0 : nearby(p - d, base, night);
-        lower = headerButton || flatLabel ? 1.0 : nearby(p + d, base, night);
+        upper = nearby(p - d, base, night);
+        lower = nearby(p + d, base, night);
     }
-    float edgeGlow = 0.072*(1.0-upper) + 0.082*(1.0-lower);
-    float glass = face*(0.148 + shine*edgeGlow);
-    float3 rgb = mix(plate.rgb,float3(1.0),glass);
-    alpha = mix(plate.a,1.0,glass);
+    float edgeGlow = 0.072 * (1.0 - upper) + 0.082 * (1.0 - lower);
+    float glass = face * (0.148 + shine * edgeGlow);
+    float3 rgb = mix(plate.rgb, float3(1.0), glass);
+    alpha = mix(plate.a, 1.0, glass);
     if (day > 0.0) {
-        float modifier = smoothstep(0.025,0.048,chroma)*(1.0-smoothstep(0.75,0.84,lum));
-        float3 pearlKey = mix(float3(1.0),float3(0.744,0.766,0.786),modifier);
-        // The same tint as on recognised layouts, see lens().
-        if (gradient > 0.5) pearlKey = tinted(pearlKey,plate,modifier*strength);
-        pearlKey = clamp(pearlKey+(shine-1.0)*edgeGlow,0.0,1.0);
-        float4 key = float4(mix(plate.rgb,pearlKey,0.87*face),mix(plate.a,1.0,0.87*face));
-        if (gradient > 0.5) key = seeThrough(key,plate,modifier);
-        rgb = mix(rgb,key.rgb,day);
-        alpha = mix(alpha,key.a,day);
+        float modifier = smoothstep(0.025, 0.048, chroma) * (1.0 - smoothstep(0.75, 0.84, lum));
+        float3 pearlKey = mix(float3(1.0), float3(0.744, 0.766, 0.786), modifier);
+        if (gradient > 0.5) pearlKey = tinted(pearlKey, plate, modifier * strength);
+        pearlKey = clamp(pearlKey + (shine - 1.0) * edgeGlow, 0.0, 1.0);
+        float4 key = float4(mix(plate.rgb, pearlKey, 0.87 * face), mix(plate.a, 1.0, 0.87 * face));
+        if (gradient > 0.5) key = seeThrough(key, plate, modifier);
+        rgb = mix(rgb, key.rgb, day);
+        alpha = mix(alpha, key.a, day);
     }
-    // Tool grids and clipboard tiles slide freely. Use their
-    // own silhouettes to carry the finish rather than imposing
-    // fixed key boxes on moving icons or user text.
-    if (toolPage && u.y >= 196.0) {
-        float edgeLight = (lower-upper)*(0.55*incident.x+0.83*incident.y);
-        float rim = face*clamp(abs(lower-upper),0.0,1.0);
-        float3 coatedTile = coated(rgb,alpha,rim,uv.y);
-        rgb = mix(rgb,coatedTile,face);
-        rgb = mix(rgb,float3(alpha),min(1.0,shine*rim*(0.09+0.13*max(edgeLight,0.0))));
-        // Raise the contrast of quiet captions, leaving artwork
-        // and the underlying plate intact.
-        ink += 0.52*ink*(1.0-ink)*neutral;
-        // Dark-source captions are only 65 grey levels above the
-        // tile. Recover midtones on both palettes, leaving white
-        // icons and the unprinted face unchanged.
-        float lift = night > 0.9 ? 0.86 : (night < 0.1 ? 0.90*(1.0-day) : 0.0);
-        if (lift > 0.0 && neutral > 0.0 && ink > 0.0 && ink < 1.0 && toolsOpen(scale))
-            ink += lift*ink*(1.0-ink)*neutral;
+    if ((toolTransition > 0.5 || hasKeyMap < 0.5) && face > 0.0 && uv.y >= 0.16) {
+        float edgeLight = (lower - upper) * (0.55 * incident.x + 0.83 * incident.y);
+        float rim = face * clamp(abs(lower - upper), 0.0, 1.0);
+        float3 coatedTile = coated(rgb, alpha, rim, uv.y);
+        rgb = mix(rgb, coatedTile, face * 0.90);
+        rgb = mix(rgb, float3(alpha), min(1.0, shine * rim * (0.09 + 0.13 * max(edgeLight, 0.0))));
+        if (toolTransition > 0.5 && neutral > 0.0 && ink > 0.0 && ink < 1.0) {
+            float lift = night > 0.9 ? 0.86 : (night < 0.1 ? 0.90 * (1.0 - day) : 0.0);
+            ink += lift * ink * (1.0 - ink) * neutral;
+        }
     }
-    float printLevel = mix(0.942,0.098,day);
-    if (flatLabel) {
-        // Recover coverage from the original ink, leaving its pale
-        // background out of antialiased edges on the darker glass.
-        bool selected = greenLevel(c) > 0.002;
-        float paper = font ? 0.973 : 1.0;
-        float amount = selected ? (c.g-c.r)/(font ? 0.588 : 0.647) : (paper-lum)/paper;
-        float3 jade = mix(float3(0.24,0.93,0.71),float3(0.0,0.49,0.34),day);
-        float3 label = selected ? jade : float3(mix(1.0,0.098,day));
-        return half4(mix(float4(rgb,alpha),float4(label,1.0),clamp(amount,0.0,1.0))*cover);
-    }
-    // On an unrecognised layout the stroke itself is neutral. Check
-    // for the host's cool grey paint beside it, away from the strip.
-    if (day > 0.5 && night < 0.1 && gradient > 0.5 && modifierInk() > 0.0
-            && !inStrip && neutral > 0.5 && ink > 0.0) {
-        float2 dx = float2(10.0*scale,0.0);
-        float3 left = float3(content.eval(p-dx).rgb);
-        float3 right = float3(content.eval(p+dx).rgb);
-        if ((modifierPaint(left.r) && left.b-left.r > 0.025)
-                || (modifierPaint(right.r) && right.b-right.r > 0.025))
-            printLevel *= 1.0-modifierInk();
-    }
+
+    float printLevel = mix(0.942, 0.098, day);
     rgb = mix(rgb, float3(printLevel), ink);
     alpha = mix(alpha, 1.0, ink);
 
-    // Preserve artwork, including the green toolbar logo.
-    float colorWeight = smoothstep(0.065,0.15,chroma);
-    float green = greenLevel(c);
-    // A selected tool uses a mint disc and jade ink. The bottom of
-    // the second row crosses the normal action-key colour boundary.
-    if (toolPage && !header && green > 0.005 && editingTools(scale)) {
-        float tint = clamp((c.g-c.r-0.004)/0.125,0.0,1.0);
-        float glyph = clamp((c.g-c.r-0.129)/0.518,0.0,1.0);
-        float3 fill = mix(float3(0.075,0.285,0.230),float3(0.827,0.957,0.914),day);
-        float3 jade = mix(float3(0.24,0.93,0.71),float3(0.0,0.49,0.34),day);
-        return half4(mix(float4(rgb,alpha),float4(mix(fill,jade,glyph),1.0),tint)*cover);
-    }
-    float action = step(0.675, uv.x) * step(0.69, uv.y);
-    float greenFace = action * smoothstep(0.025,0.115,green);
-    float whiteLabel = 0.0;
-    // A bounding box alone would also match the edges of adjacent
-    // white keys. Require the actual green fill near a light glyph.
-    if (action > 0.5 && lum > 0.925 && green < 0.115) {
-        float reach = clamp(10.0 * scale, 5.5, 12.0);
-        float2 dx = float2(reach, 0.0);
-        float2 dy = float2(0.0, reach);
-        float nearGreen = max(max(greenAt(p+dx),greenAt(p-dx)),
-                              max(greenAt(p+dy),greenAt(p-dy)));
-        whiteLabel = smoothstep(0.12,0.24,nearGreen);
-    }
-    float3 blue = mix(float3(0.26,0.54,0.976),float3(1.0),
-                      1.0 - smoothstep(0.0,0.30,green));
-    float3 artwork = mix(c, blue, greenFace);
-    float mark = max(colorWeight, max(greenFace,whiteLabel));
-    rgb = mix(rgb,artwork,mark);
-    alpha = mix(alpha,1.0,mark);
-    float4 painted = suggestion(q,c,lum,night,float4(rgb,alpha),plate,compactWriting);
+    float colorWeight = smoothstep(0.075, 0.16, chroma);
+    rgb = mix(rgb, c, colorWeight);
+    alpha = mix(alpha, 1.0, colorWeight);
+    float4 painted = roundBottom > 0.5
+            ? float4(rgb, alpha)
+            : suggestion(q, c, lum, base, night, float4(rgb, alpha), plate);
     return half4(painted * cover);
 }

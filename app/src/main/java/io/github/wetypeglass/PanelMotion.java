@@ -1,6 +1,6 @@
 package io.github.wetypeglass;
 
-/** Project WeType's three-layer crossfade onto one visible page at a time. */
+/** 将功能区三层交叉淡入淡出投影为单页可见切换，避免双页重叠闪烁。 */
 final class PanelMotion {
     private static final String KEYBOARD = "com.tencent.wetype.plugin.hld.keyboard.";
 
@@ -82,8 +82,7 @@ final class PanelMotion {
 
     void reset() { previous = -1f; direction = 0; fresh = true; stationaryClose = false; }
 
-    // A second traversal before the next animation tick sees our opaque result,
-    // not a reversal. The host's real endpoints also reset the translation.
+    // 同一帧内重复回调会看到已改写的不透明值，需识别为自有状态而非方向反转。
     boolean owns(float grid, float mask, float keys, float y) {
         return direction != 0 && grid == (direction > 0 ? 1f : 0f)
                 && mask == 1f-grid && keys == mask && y == offset;
@@ -95,39 +94,26 @@ final class PanelMotion {
 
     int sample(float grid, float mask, float keys, float y, int height, int width) {
         if (owns(grid,mask,keys,y)) return 0;
-        // On 60201 the opening and closing animations can each retain the
-        // handwriting page's travel, even after returning to QWERTY. Match
-        // the two measured curves separately, never the gap between them.
-        // On a resized sheet WeType centres a fixed-height grid. Each two
-        // pixels of extra page height add one pixel of travel. Keep the
-        // projected lead-in tied to the original header, not the row height.
-        float page = width > 0 ? height*1272f/width : 740f;
-        boolean resized = page >= 660f && page <= 868f && Math.abs(page-740f) > 4f;
-        float scale = resized ? width/1272f : height/740f;
-        float travel = (height-594f*scale)*.5f;
-        boolean adjusted = resized && Math.abs(y+travel*keys) < 1f;
-        boolean regular = Math.abs(y+74f*scale*keys) < 22.2f*scale*keys+1f;
-        boolean extended = Math.abs(y+224.5f*scale*keys) < 1f;
-        // Closing tools on full-screen handwriting can leave a zero-travel
-        // close animator on the next layout. Require its visible start and
-        // continuous closing direction, never adopt an arbitrary flat fade.
-        // A fast reversal reaches the same endpoint without detaching the trio.
+        // 兼容常规 10% 页高切换、调整键盘高度与手写页切换曲线，并放行横向翻页与其他无关淡入淡出。
+        float page = width > 0 ? height * 1272f / width : 740f;
+        boolean resized = page >= 660f && page <= 868f && Math.abs(page - 740f) > 4f;
+        float scale = resized ? width / 1272f : height / 740f;
+        float travel = (height - 594f * scale) * .5f;
+        boolean adjusted = resized && Math.abs(y + travel * keys) < 1f;
+        boolean regular = Math.abs(y + 74f * scale * keys) < 22.2f * scale * keys + 1f;
+        boolean extended = Math.abs(y + 224.5f * scale * keys) < 1f;
         boolean gridVisible = grid == 1f && keys == 0f && (fresh || previous >= 0f);
         stationaryClose = y == 0f && (gridVisible || (stationaryClose && grid <= previous));
         if (!(height > 0 && grid >= 0f && grid <= 1f && keys >= 0f && keys <= 1f
-                && Math.abs(grid+keys-1f) < 0.001f && mask == keys
+                && Math.abs(grid + keys - 1f) < 0.001f && mask == keys
                 && y <= 0f && (regular || adjusted || extended || stationaryClose))) {
-            // A later endpoint may finish this unrecognised animation.
-            // Only a newly attached trio can start at an endpoint again.
             fresh = false;
             stationaryClose = false;
             previous = -1f;
             direction = 0;
             return 0;
         }
-        // On 4.0.2 both pages and the scrim are visible together only
-        // during the handoff. Its first endpoint already tells us which
-        // surface to show. Don't spend a frame redrawing the outgoing page.
+        // 双页与遮罩仅在切页期间同时可见，首端点即可确定切换方向。
         if (grid == 0f || grid == 1f) {
             if (fresh) direction = grid == 0f ? 1 : -1;
             else if (previous != grid) direction = 0;
@@ -136,9 +122,8 @@ final class PanelMotion {
         fresh = false;
         previous = grid;
         originalY = y;
-        // Keep the first row clear of the toolbar and settle early on the
-        // host curve. No extra animator, frame requests or captured content.
-        float openingY = regular && !adjusted ? y : -73f*scale*keys;
+        // 保持首行不顶到工具栏，沿宿主动画曲线提前收稳。
+        float openingY = regular && !adjusted ? y : -73f * scale * keys;
         offset = direction > 0 ? openingY * keys * keys / 3f : y;
         return direction;
     }

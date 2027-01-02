@@ -28,8 +28,11 @@ final class KeyBubbleMaterial {
         shader.setFloatUniform("daylight", light ? 1f : 0f);
         shader.setFloatUniform("transmission", style.transmission());
         shader.setFloatUniform("shine", style.edgeLight());
-        shader.setFloatUniform("accentRgb", ((style.accent >>> 16) & 255) / 255f,
-                ((style.accent >>> 8) & 255) / 255f, (style.accent & 255) / 255f);
+        int accent = GradientPalette.effectiveAccent(style, light);
+        shader.setFloatUniform("accentRgb",
+                ((accent >>> 16) & 255) / 255f,
+                ((accent >>> 8) & 255) / 255f,
+                (accent & 255) / 255f);
         GradientPalette.bind(shader, style);
     }
 

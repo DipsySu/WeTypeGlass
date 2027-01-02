@@ -78,11 +78,10 @@ final class KeysTab {
         root.addView(palette, ui.full(48));
         ui.divider(root);
 
-        // 全局共享行为单独置于底部，与上方浅深独立视觉项清晰区隔。
-        pressToggle = ui.toggle(root, "液态玻璃按压反馈", "浅深色共用，连点上方字母可预览彩光余晖",
+        pressToggle = ui.toggle(root, "液态玻璃按压反馈", null,
                 host.state().theme.press, host::onPressToggled);
         ui.divider(root);
-        backspaceToggle = ui.toggle(root, "吃豆人退格键（实验）", "仅限竖屏 26 键，动效跟随按压反馈开关",
+        backspaceToggle = ui.toggle(root, "吃豆人退格键（实验）", null,
                 host.backspaceIcon(), host::onBackspaceIconToggled);
     }
 
@@ -93,9 +92,10 @@ final class KeysTab {
     void bind(StudioState state, StudioUi ui, boolean backspaceIcon) {
         GlassStyle s = state.current();
         radiusSlider.bind(s.roundness, true);
-        String activeName = "主题色";
+        boolean followWallpaper = s.gradient == GlassStyle.WALLPAPER;
+        String activeName = followWallpaper ? "跟随壁纸" : "主题色";
         for (Swatch sw : swatches) {
-            boolean selected = s.accent == sw.color;
+            boolean selected = !followWallpaper && s.accent == sw.color;
             if (selected) activeName = sw.name;
             sw.target.setSelected(selected);
             sw.ring.setVisibility(selected ? View.VISIBLE : View.GONE);

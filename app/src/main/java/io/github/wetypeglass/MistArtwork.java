@@ -12,7 +12,7 @@ import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
-/** Classic tiles use illustrated landscapes. Painting tiles use the actual palette. */
+/** 经典色卡绘制风景插画，名画渐变色卡直接渲染对应色板。 */
 final class MistArtwork extends Drawable {
     private static final int[][] ART = {
             {0xfffbfcff,0xffe6ebf3,0xffbac8d7,0xff8b98a6},
@@ -47,7 +47,8 @@ final class MistArtwork extends Drawable {
     private MistArtwork(int preset, GlassStyle style, float radius, boolean sky, boolean light) {
         this.radius = radius;
         boolean painting = preset >= GlassStyle.FIRST_PAINTING;
-        int[] p = painting ? GradientPalette.COLORS[preset]
+        int[] p = preset == GlassStyle.WALLPAPER ? GradientPalette.monetStops()
+                : painting ? GradientPalette.COLORS[preset]
                 : preset == GlassStyle.CUSTOM ? style.customStops() : ART[preset];
         id = preset;
         ramp = preset == GlassStyle.CUSTOM ? style.ramp : null;
@@ -60,7 +61,7 @@ final class MistArtwork extends Drawable {
             }
             glow = null;
         } else if (sky) {
-            // Dissolve the same colours into the page, with a quiet band behind the title.
+            // 将当前渐变柔和溶入页首背景，标题区保留通透浅/深过渡带。
             float amount = preset==0 ? 0 : (light ? .63f : .27f)*style.strength/100f;
             int neutral = light ? 0xfff1f3fa : 0xff151e2b;
             int left = mix(neutral,p[1],amount), center = mix(neutral,p[2],amount);

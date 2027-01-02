@@ -34,7 +34,7 @@ public final class ThemeSettingsTest {
         check(pair.equals(ThemeSettings.decode(legacy)), "legacy int[] round trip");
         check(Arrays.equals(legacy, ThemeSettings.decode(legacy).encode()), "legacy int[] canonical");
 
-        for (int preset = 9; preset <= 18; preset++) {
+        for (int preset = 9; preset <= 19; preset++) {
             ThemeSettings named = new ThemeSettings(GlassStyle.AUTO,
                     style(GlassStyle.AUTO, 30, preset, 11, 211),
                     style(GlassStyle.AUTO, 70, preset, 289, 71), true);

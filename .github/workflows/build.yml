@@ -64,11 +64,11 @@ jobs:
           $manager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\sdkmanager.bat'
           & $manager "platforms;$env:ANDROID_PLATFORM" "build-tools;$env:BUILD_TOOLS"
           if ($LASTEXITCODE -ne 0) { throw 'sdkmanager failed.' }
-      - name: Cache the Xposed compile-only API
+      - name: Cache libxposed API 102 dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .build/deps
-          key: xposed-api-82
+          key: libxposed-102
       - name: Check manifest permissions and listing links
         shell: pwsh
         run: |
@@ -107,11 +107,11 @@ jobs:
           $manager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\sdkmanager.bat'
           & $manager "platforms;$env:ANDROID_PLATFORM" "build-tools;$env:BUILD_TOOLS"
           if ($LASTEXITCODE -ne 0) { throw 'sdkmanager failed.' }
-      - name: Cache the Xposed compile-only API
+      - name: Cache libxposed API 102 dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .build/deps
-          key: xposed-api-82
+          key: libxposed-102
       - name: Check the tag against the manifest
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh

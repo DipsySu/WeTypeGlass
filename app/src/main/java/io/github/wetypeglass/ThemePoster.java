@@ -10,7 +10,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.text.TextPaint;
 
-/** A private Canvas-only share card. The caller owns both preview bitmaps. */
+/** 本地 Canvas 主题分享图生成器，由调用方负责管理两张预览位图生命周期。 */
 final class ThemePoster {
     static final int WIDTH = 1080;
     static final int HEIGHT = 1800;

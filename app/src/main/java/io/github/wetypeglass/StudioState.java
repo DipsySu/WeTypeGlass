@@ -27,7 +27,11 @@ final class StudioState {
 
     void revealSelection() {
         int id = current().gradient;
-        browse(id == GlassStyle.CUSTOM ? CUSTOM : id >= GlassStyle.FIRST_PAINTING ? PAINTINGS : CLASSIC);
+        browse(id == GlassStyle.CUSTOM ? CUSTOM : isPainting(id) ? PAINTINGS : CLASSIC);
+    }
+
+    private static boolean isPainting(int gradient) {
+        return gradient >= GlassStyle.FIRST_PAINTING && gradient < GlassStyle.WALLPAPER;
     }
 
     StudioState(ThemeSettings theme, boolean light) {
@@ -70,9 +74,9 @@ final class StudioState {
 
     void gradient(int preset, int hue1, int hue2) {
         GlassStyle s = current();
-        update(new GlassStyle(s.mode,s.transparency,s.blur,s.roundness,s.shine,s.accent,
-                preset,s.strength,hue1,hue2,s.gravity,s.optics));
-        revealSelection();
+        update(new GlassStyle(s.mode, s.transparency, s.blur, s.roundness, s.shine, s.accent,
+                preset, s.strength, hue1, hue2, s.gravity, s.optics));
+        if (preset != GlassStyle.WALLPAPER) revealSelection();
     }
 
     void adjust(Dial dial, int value) {

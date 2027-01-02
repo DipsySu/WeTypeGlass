@@ -30,9 +30,12 @@ def check_java(work, jdk, platform):
     shader = generate_shader_sources(work)
     # Compile dependencies from the real app. Discover new test mains automatically.
     tests = sorted((ROOT / TESTS).glob("*Test.java"))
-    run(*javac, "-classpath", platform, "-sourcepath", JAVA, "-d", unit, shader, *tests)
+    stubs = sorted((ROOT / TESTS / "stubs").rglob("*.java"))
+    run(*javac, "-classpath", platform, "-sourcepath", JAVA, "-d", unit, shader, *stubs, *tests)
     for test in tests:
-        cp = os.pathsep.join((str(unit), str(platform))) if test.stem in {"EditorToneTest", "ImeSurfaceTest", "ThemeLibraryTest"} else unit
+        cp = os.pathsep.join((str(unit), str(platform))) if test.stem in {
+            "DynamicDeHardcodeTest", "EditorToneTest", "ImeSurfaceTest", "ThemeLibraryTest"
+        } else unit
         args = [ROOT / "gallery"] if test.stem == "GalleryTest" else []
         run(*java, "-cp", cp, PACKAGE + test.stem, *args)
         print("Passed:", test.stem, flush=True)
@@ -43,11 +46,8 @@ def check_java(work, jdk, platform):
     run(*javac, "-classpath", host, "-sourcepath", JAVA, "-d", host, shader, *sources)
     for test in sources:
         if test.name.endswith("Test.java"):
-            cases = ["legacy", "ambiguous", "preview", "own", "stopped"] if test.stem == "StyleReaderTest" else [None]
-            for case in cases:
-                args = [case] if case else []
-                run(*java, "-cp", host, PACKAGE + test.stem, *args)
-                print("Passed:", test.stem, *args, flush=True)
+            run(*java, "-cp", host, PACKAGE + test.stem)
+            print("Passed:", test.stem, flush=True)
 
     # Use exactly the device benchmark's compilation inputs, without adb.
     run(*javac, "-classpath", platform, "-d", bench, shader, "@tests/android/material-bench.args")

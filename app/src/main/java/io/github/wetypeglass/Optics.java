@@ -1,9 +1,6 @@
 package io.github.wetypeglass;
 
-/**
- * Optional appearance fields following the 2.3 theme row. Positions describe
- * the rendered composition in thousandths, never raw accelerometer samples.
- */
+/** 光学与构图扩展参数：光向偏移以千分比保存渲染位置，不保存原始传感器读数。 */
 record Optics(int x, int y, int pose, int shape, int finish, int cycle) {
     static final int DEFAULT_POSE = 0, PLACED = 1, RESTORE_MOTION = 2;
     static final Optics DEFAULT = new Optics(0,0,0,0,0,0);
@@ -31,7 +28,7 @@ record Optics(int x, int y, int pose, int shape, int finish, int cycle) {
 
     Optics center() { return new Optics(0,0,DEFAULT_POSE,shape,finish,cycle); }
 
-    // Keep room for drift from a saved extreme without folding the field over.
+    // 在已定格边界处压缩同向位移，留出流动余量而不翻转色场。
     float horizontal(float delta) { return offset(placed() ? x : Math.round(DayCycle.x(cycle)*1000),delta,.245f); }
     float vertical(float delta) { return offset(placed() ? y : Math.round(DayCycle.y(cycle)*1000),delta,.235f); }
 

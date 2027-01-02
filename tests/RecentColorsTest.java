@@ -49,9 +49,11 @@ public final class RecentColorsTest {
         state.adjust(StudioState.Dial.STRENGTH,40);
         state.gradient(11,22,312);
         check(RecentColors.remember(list,state.current()).equals(list), "preset retained dormant hues");
-        String dirty = "bad/19/7/8,4/8,-1,3/8,0,360/8/7/2,5/1";
+        String dirty = "bad/20/7/8,4/8,-1,3/8,0,360/8/7/2,5/1";
         check(RecentColors.read(dirty).equals(List.of(new RecentColors.Pick(7,0,0),
                 new RecentColors.Pick(1,0,0))), "read invalid values");
+        check(RecentColors.read("19").equals(List.of(new RecentColors.Pick(GlassStyle.WALLPAPER,0,0))),
+                "wallpaper gradient accepted");
         check(RecentColors.read("8,1,2/7/6/5/4").size() == 4, "history bound");
         state.gradient(0,22,312);
         check(RecentColors.remember(list,state.current()).equals("0/11/7/8,23,313"), "oldest eviction");

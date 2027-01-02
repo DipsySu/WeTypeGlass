@@ -1,9 +1,12 @@
 package io.github.wetypeglass;
 
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.util.ArrayMap;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import java.util.ArrayList;
@@ -30,6 +33,10 @@ final class ImeSurface {
     private final ArrayList<View> faded = new ArrayList<>();
     private View foreground;
 
+    Inspection inspect(View inputArea) {
+        return inspect(inputArea, false);
+    }
+
     Inspection inspect(View inputArea, boolean verifiedHost) {
         clearWatch();
         if (!(inputArea instanceof ViewGroup root)) {
@@ -38,6 +45,9 @@ final class ImeSurface {
         ViewGroup imeRoot = findImeRoot(root, 0);
         View bgLayer = findBackgroundLayer(imeRoot);
         View richOverlay = findVisibleRichMedia(imeRoot != null ? imeRoot : root, 0, verifiedHost);
+        if (richOverlay == null && imeRoot != null) {
+            richOverlay = findLargeImageMediaOverlay(imeRoot);
+        }
         if (richOverlay == null) {
             return new Inspection(Mode.KEYS, bgLayer, null);
         }
@@ -81,7 +91,8 @@ final class ImeSurface {
     // Release removed children immediately in case the host reuses them.
     void refreshRichContent(View overlay) {
         if (!(overlay instanceof ViewGroup group) || overlay.getWidth() <= 0) return;
-        float minWidth = overlay.getWidth() * .85f;
+        // 仅透明化真正铺满全宽的底板遮罩（>= 96%），保留带左右边距的圆角预览卡片衬底（如 S33ImagePreviewKeyboard 卡片）。
+        float minWidth = overlay.getWidth() * .96f;
         for (int i = clearedBackgrounds.size() - 1; i >= 0; i--) {
             View view = clearedBackgrounds.keyAt(i);
             if (view == overlay || view == overlay.getParent()) continue;
@@ -131,7 +142,38 @@ final class ImeSurface {
         hiddenSiblings.clear();
     }
 
-    private static ViewGroup findImeRoot(View view, int depth) {
+    /** 从宿主背景层 ColorDrawable 读取微信输入法自身的浅/深皮肤线索（+1 浅色，-1 深色，0 未知）。 */
+    static int detectHostSurfaceTone(View inputArea) {
+        if (!(inputArea instanceof ViewGroup root)) return 0;
+        ViewGroup imeRoot = findImeRoot(root, 0);
+        View bgLayer = findBackgroundLayer(imeRoot);
+        if (bgLayer == null) return 0;
+        int tone = drawableTone(bgLayer.getBackground());
+        if (tone != 0) return tone;
+        if (bgLayer instanceof ViewGroup bgGroup) {
+            for (int i = bgGroup.getChildCount() - 1; i >= 0; i--) {
+                tone = drawableTone(bgGroup.getChildAt(i).getBackground());
+                if (tone != 0) return tone;
+            }
+        }
+        return 0;
+    }
+
+    private static int drawableTone(Drawable drawable) {
+        if (drawable instanceof ColorDrawable color) {
+            int argb = color.getColor();
+            if ((argb >>> 24) < 180) return 0;
+            int r = (argb >>> 16) & 255;
+            int g = (argb >>> 8) & 255;
+            int b = argb & 255;
+            int lum = (r * 25 + g * 65 + b * 10) / 100;
+            if (lum >= 165) return 1;
+            if (lum <= 95) return -1;
+        }
+        return 0;
+    }
+
+    static ViewGroup findImeRoot(View view, int depth) {
         if (depth > 4 || !(view instanceof ViewGroup group)) return null;
         String name = view.getClass().getName();
         if (name.endsWith(".ImeRootView")) return group;
@@ -214,6 +256,75 @@ final class ImeSurface {
         String lower = className.toLowerCase(Locale.ROOT);
         return lower.contains("emoji") || lower.contains("sticker") || lower.contains("emoticon")
                 || lower.contains("emotion") || lower.contains("clipboard") || lower.contains("handwrite")
-                || lower.contains("gif") || lower.contains("meme") || lower.contains("pic");
+                || lower.contains("gif") || lower.contains("meme") || lower.contains("pic")
+                || lower.contains("image") || lower.contains("photo") || lower.contains("preview")
+                || lower.contains("gallery") || lower.contains("album") || lower.contains("video")
+                || lower.contains("media") || lower.contains("camera") || lower.contains("avatar");
+    }
+
+    /**
+     * 无类名硬编码的结构兜底：在覆盖于主键盘之上的全宽面板中，若检测到承载真实位图的大尺寸预览 ImageView
+     * （宽 >= 26% 且高 >= 24% 面板尺寸，远大于设置页 120×120 功能图标），自动判定为富媒体覆盖层。
+     */
+    private static View findLargeImageMediaOverlay(ViewGroup imeRoot) {
+        int rootW = imeRoot.getWidth();
+        int rootH = imeRoot.getHeight();
+        if (rootW <= 0 || rootH <= 0) return null;
+        int minW = Math.round(rootW * 0.26f);
+        int minH = Math.round(rootH * 0.24f);
+        for (int i = 1; i < imeRoot.getChildCount(); i++) {
+            View layer = imeRoot.getChildAt(i);
+            if (!(layer instanceof ViewGroup container) || !layer.isShown()) continue;
+            // 遍历覆盖槽（跳过位于 index 0 的主键盘 LinearLayout），定位首个含大尺寸位图预览的可见覆盖面板。
+            for (int c = container.getChildCount() - 1; c >= 1; c--) {
+                View slot = container.getChildAt(c);
+                if (!slot.isShown() || slot.getWidth() < rootW * 0.85f || slot.getHeight() < rootH * 0.50f) {
+                    continue;
+                }
+                if (containsLargePhotoImage(slot, minW, minH, 0)) {
+                    if (slot instanceof ViewGroup sg && sg.getChildCount() == 1
+                            && sg.getChildAt(0).isShown() && sg.getChildAt(0).getWidth() >= rootW * 0.85f) {
+                        return sg.getChildAt(0);
+                    }
+                    return slot;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean containsLargePhotoImage(View v, int minW, int minH, int depth) {
+        if (depth > 8 || !v.isShown() || v.getVisibility() != View.VISIBLE) return false;
+        if (v instanceof ImageView iv) {
+            if (iv.getWidth() >= minW && iv.getHeight() >= minH && isPhotoImageView(iv)) {
+                return true;
+            }
+        }
+        if (v instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child.getClass().getName().endsWith(".ImeCandidateView")) continue;
+                if (containsLargePhotoImage(child, minW, minH, depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 判断 ImageView 是否展示无纯色滤镜的真实照片/截图位图（而非矢量图标或纯色 tint 图标）。 */
+    static boolean isPhotoImageView(ImageView iv) {
+        Drawable d = iv.getDrawable();
+        if (d == null) return false;
+        if (iv.getColorFilter() != null || iv.getImageTintList() != null) return false;
+        if (d instanceof BitmapDrawable bd) {
+            return bd.getBitmap() != null && !bd.getBitmap().isRecycled();
+        }
+        String name = d.getClass().getName().toLowerCase(Locale.ROOT);
+        if (name.contains("vector") || name.contains("color") || name.contains("gradient")
+                || name.contains("shape") || name.contains("ripple")) {
+            return false;
+        }
+        return name.contains("bitmap") || name.contains("rounded") || name.contains("glide")
+                || name.contains("coil") || name.contains("gif") || name.contains("webp")
+                || name.contains("transition");
     }
 }

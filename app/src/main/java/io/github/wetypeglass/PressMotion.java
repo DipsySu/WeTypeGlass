@@ -1,6 +1,6 @@
 package io.github.wetypeglass;
 
-/** One moving cap and at most one fading reflection, in sheet coordinates. */
+/** 单键下压回弹与上一键余晖状态机（使用键盘底板像素坐标）。 */
 final class PressMotion {
     private static final int SINK = 82, RELEASE = 252, FADE = 154;
     float x, y, depth, glowX, glowY, glow;
@@ -22,7 +22,7 @@ final class PressMotion {
         this.x = x;
         this.y = y;
         held = true;
-        // A tap can be shorter than a frame. Start with a visible dent.
+        // 短按可能不足一帧，按下即给可见初始下压深度。
         depth = same ? Math.max(.62f,depth) : .62f;
         begin();
         return true;
@@ -48,8 +48,7 @@ final class PressMotion {
             float left = Math.max(0f,1f-ms/(float)SINK);
             depth = 1f-(1f-startDepth)*left*left;
         } else {
-            // The popup hides the cap until release. Preserve the original
-            // delayed overshoot so the exposed key has time to spring back.
+            // 按键气泡消失后保留略带过冲的回弹曲线，让露出的键帽有弹性归位感。
             float t = Math.min(1f,ms/(float)RELEASE);
             float left = 1f-t*t;
             depth = startDepth*left*left*(3.1f*left-2.1f);

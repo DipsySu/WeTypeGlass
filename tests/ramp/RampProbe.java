@@ -105,20 +105,20 @@ public final class RampProbe {
         check(RuntimeShader.compiled==4,"recompiled on adjustment or mode change");
         // The isolated media backdrop has its own shader and receives the same colour field.
         PlateMaterial plate = new PlateMaterial();
-        RenderEffect backdrop = plate.resting(1272,1008,0,34.98f,true,false,active);
-        check(backdrop == plate.resting(1272,1008,0,34.98f,true,false,active), "plate missed cache");
+        RenderEffect backdrop = plate.resting(1272,1008,0,34.98f,true,false,active,false);
+        check(backdrop == plate.resting(1272,1008,0,34.98f,true,false,active,false), "plate missed cache");
         check(Arrays.equals(backdrop.shader.uniforms.get("rampAxis"),
                 sheet.resting(1272,1008,0,34.98f,true,false,active).shader.uniforms.get("rampAxis")),
                 "plate projection differs from keyboard");
         dump("plate","nodes",backdrop.shader);
-        dump("plate","plain",plate.resting(1272,1008,0,34.98f,true,false,GlassStyle.DEFAULT).shader);
-        dump("plate","return",plate.resting(1272,1008,0,34.98f,true,false,active).shader);
+        dump("plate","plain",plate.resting(1272,1008,0,34.98f,true,false,GlassStyle.DEFAULT,false).shader);
+        dump("plate","return",plate.resting(1272,1008,0,34.98f,true,false,active,false).shader);
         check(RuntimeShader.compiled==6, "plate failed to reuse its two programs");
-        RenderEffect adjusted = sheet.resting(1272,1008,0,34.98f,true,false,active,true,13f,2f,-1f);
-        check(adjusted.shader.uniforms.get("rowExtra")[0]==13f && adjusted.shader.uniforms.get("panelHint")[0]==2f
-                && adjusted.shader.uniforms.get("toolOffset")[0]==-1f, "combined row and layout inputs");
-        check(adjusted!=sheet.resting(1272,1008,0,34.98f,true,false,active,true,14f,2f,-1f),
-                "row height did not invalidate resting snapshot");
+        RenderEffect adjusted = sheet.resting(1272,1008,0,34.98f,true,false,active,true,false);
+        check(adjusted.shader.uniforms.get("backspaceIcon")[0]==1f && adjusted.shader.uniforms.get("roundBottom")[0]==0f,
+                "combined icon and roundBottom inputs");
+        check(adjusted!=sheet.resting(1272,1008,0,34.98f,true,false,active,true,true),
+                "roundBottom did not invalidate resting snapshot");
         for (int shape=0;shape<6;shape++) sample("shape-"+shape,a,shape,false);
         for (int angle : new int[]{0,37,90,180,270,359}) {
             sample("angle-"+angle,a.withAngle(angle),0,true);

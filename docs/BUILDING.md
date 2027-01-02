@@ -12,7 +12,7 @@ pwsh -NoProfile -File .\build.ps1
 
 可用 `-Sdk`、`-BuildTools`、`-Jdk` 指定其他安装位置或工具版本。SDK 依次从参数、`ANDROID_HOME`、`ANDROID_SDK_ROOT`、PATH 中的 adb 和当前用户默认 SDK 目录查找。JDK 可通过 `JAVA_HOME` 或 PATH 中的 javac 提供。
 
-首次构建会下载并校验 Xposed API 82，缓存在 `.build/deps/`，只用于编译。构建脚本校验入口类和 APK 签名，并检查对齐。默认产物为 `dist/WeTypeGlass.apk`，使用本机 `%LOCALAPPDATA%\WeTypeGlass\signing\development.p12` 开发签名。保留本机已有签名可继续覆盖开发版。
+首次构建会从 Maven Central 下载并校验 `io.github.libxposed:{api,service,interface}:102.0.0` AAR，缓存在 `.build/deps/`（其中 `api` 严格 `compileOnly` 不打包入 DEX，`service` 与 `interface` 随模块打包以提供 `XposedProvider` 和 `RemotePreferences`）。构建脚本同时校验 `META-INF/xposed/*` 元数据、入口类、零权限策略、APK 签名和对齐。默认产物为 `dist/WeTypeGlass.apk`，使用本机 `%LOCALAPPDATA%\WeTypeGlass\signing\development.p12` 开发签名。保留本机已有签名可继续覆盖开发版。
 
 ## 运行测试
 
@@ -109,14 +109,17 @@ python tests/android/hold_frames.py frames HoldDefault HoldStatic HoldBite --rou
 
 ## 代码结构
 
-源码位于 [app/src/main](../app/src/main)。正式版应用 ID 为 `io.github.dipsysu.wetypeglass`，开发版沿用 `io.github.wetypeglass`。两个版本共用 Java 命名空间 `io.github.wetypeglass` 和 Xposed 入口。构建脚本在临时目录生成各自的清单和 `ModuleIdentity.java`，确保输入法只访问所启用版本的设置。运行范围限定为微信输入法的 `com.tencent.wetype:hld` 进程和 `WxHldService`。
+源码位于 [app/src/main](../app/src/main)。正式版应用 ID 为 `io.github.dipsysu.wetypeglass`，开发版沿用 `io.github.wetypeglass`。两个版本共用 Java 命名空间 `io.github.wetypeglass` 和 libxposed API 102 入口（`META-INF/xposed/java_init.list`）。构建脚本在临时目录生成各自的清单和 `ModuleIdentity.java`，并自动重写 `XposedProvider` / `StyleProvider` / `ThemeShareProvider` 的 authority，确保模块配置与状态通道严格隔离。作用域通过 `META-INF/xposed/scope.list` 与 `staticScope=true` 锁定为 `com.tencent.wetype`，并自动适配其任意 `InputMethodService` 子类与悬浮 `PopupWindow`。
 
 | 文件 | 职责 |
 | --- | --- |
-| `AndroidManifest.xml`、`assets/xposed_init`、`res/values/strings.xml` | 版本、模块入口、名称与推荐作用域 |
-| `GlassHook.java` | 窗口生命周期、键盘可见范围与样式回调 |
-| `GlassSession.java` | 视图绑定、布局检查、深浅外观切换、按压反馈与释放 |
-| `ToolPanel.java`、`PanelMotion.java` | 核对宿主布局和切页轨迹，控制功能区开合时的可见图层，并在退出定制时校正已识别的工具栏偏移 |
+| `AndroidManifest.xml`、`resources/META-INF/xposed/*`、`res/values/strings.xml` | 版本、API 102 元数据（`module.prop` / `java_init.list` / `scope.list`）、`XposedProvider` 与模块说明 |
+| `GlassApp.java` | 模块应用入口，启动即注册 `XposedServiceHelper` 监听并向微信输入法授予状态回传 URI 权限 |
+| `GlassHook.java` | `XposedModule` 入口、窗口生命周期、悬浮窗监听与 `autoHotReload` 原子替换 Hook |
+| `HostBridge.java`、`SelfDrawSchema.java`、`KeySpec.java`、`KeyLayoutMap.java` | 动态反射探测自绘键盘与顶栏按钮、双表 `BitmapShader` 键帽查找图与多会话按压桥接 |
+| `ImeSurface.java`、`PlateMaterial.java` | 富媒体（表情/贴纸/剪贴板/跨设备截图预览）面板分层隔离与氛围毛玻璃底板 |
+| `GlassSession.java` | 视图绑定、布局检查、深浅外观切换、按压反馈、状态上报与释放 |
+| `ToolPanel.java`、`PanelMotion.java` | 控制功能区开合时的可见图层与过渡同步，并在退出定制时校正工具栏偏移 |
 | `GlassPrograms.java` | 在输入法服务内复用键盘和两种气泡的着色器，收起时清除按压位置和倾斜参数，服务销毁时释放 |
 | `EditorTone.java` | 在符合条件的输入框上请求一次文字样式，按正文颜色估计配色 |
 | `GlassMaterial.java` | RuntimeShader 和 AGSL，负责玻璃、键帽、图标和候选词 |
@@ -148,9 +151,7 @@ python tests/android/hold_frames.py frames HoldDefault HoldStatic HoldBite --rou
 
 编号会写入设置、收藏和主题文件。增加新款时保留已有编号，从 19 起追加，并同步 `GlassStyle.MAX_GRADIENT`、`GradientPalette` 的名称和色标、设置页 `SettingsActivity.gradients()` 的色卡排布及测试中的编号检查。
 
-微信输入法 4.0.2（60201）的按键气泡是输入法窗口根视图下的独立子视图。普通气泡可用于定位按压反馈，长按选择气泡不参与该反馈。适配其他版本时需重新核对 `KeyBubbles` 中的视图类名和 `HOST_VERSION`。版本号或类名未匹配时保留原有气泡，避免影响其他浮层。键帽下压还要求键盘比例和原皮肤的字母键、间隙均匹配。
-
-调整布局时，先核对 `portrait` 和 `keyBox` 的匹配条件，再补合成样本。保留未匹配布局的回退路径。背景模糊使用系统内部接口，机型差异可能影响效果。
+按键气泡与长按选符浮层通过包名前缀与非容器几何比例自动识别，不依赖写死宿主版本号或混淆类名。背景模糊使用系统跨窗口模糊接口，不支持的机型自动回退为实色底板。
 
 ### 图片配色与多色渐变
 
@@ -164,19 +165,11 @@ ANDROID_SERIAL=emulator-5554 bash tests/android/run-image-sampler.sh
 
 ## 主题文件
 
-`.wtg` 使用 UTF-8，写入 LF，兼容 CRLF，末行保留换行，最大 4096 字节。第二行是主题名，第三行保留 `ThemeSettings.encode()` 定义的 35 个十进制整数。解析时将解码后的配置重新编码比对，拒绝需要纠正的数值和未知版本。
+`.wtg` 采用 UTF-8 编码、写入 LF、兼容 CRLF：
+- 普通预设与双色默认导出具名 JSON v2（`format="WeTypeGlass"`, `version=2`），也可导出兼容 `WeTypeGlass/1` 行式文件；
+- 含多色且无原调时导出 `WeTypeGlass/2`（第四行为 `1|浅色参数|深色参数`）；任一套含图片取色原调时导出 `WeTypeGlass/3`（第四行为 `2|浅色参数|深色参数`，每侧原调为 `p:RRGGBB,RRGGBB,RRGGBB`）。解析时严格校验版本、色相边界与规范编码。
 
-- 预设、普通双色和「雾光双色」沿用 `WeTypeGlass/1`。两套外观都不含多色或原调时，文件到第三行结束。
-- 含多色且没有原调时，使用 `WeTypeGlass/2`。第四行为 `1|浅色参数|深色参数`。单套参数按方向角、色点数、每个点的位置和色相依次用逗号连接。没有扩展的一侧用 `-`。例如 `1|90,3,0,200,40,45,100,320|-`。
-- 任一套含原调时，使用 `WeTypeGlass/3`。第四行为 `2|浅色参数|深色参数`，至少一侧是原调。每侧原调为 `p:RRGGBB,RRGGBB,RRGGBB`，依次表示不透明 sRGB 起始色、中间色、结束色，十六进制字母大写。另一侧可以是原调、多色或 `-`。示例为 `2|p:B0C5DA,CAC7C5,E2C8AD|78,3,0,200,71,46,100,320`。固定白色高光不写入文件。显式保存中间色可避免从映射后的端点重新推算时产生色差。
-
-扩展的首尾色相须与基础行一致。文件版本、扩展版本、两套内容和规范编码均通过校验后才允许预览。设置接口的 35 个基础列不变，扩展随 `ramps_v1` 传递。IPC 缺失扩展时可按基础行显示，文件导入则拒绝损坏或版本不匹配的数据。切回普通配色应清除已停用的扩展。切换回旧版应用前，请先保留支持原调版本导出的文件，旧版无法完整还原原调。
-
-`PhotoPaletteTest` 固定调研中的蓝橙、灰蓝和米杏样本，覆盖亮暗分离、弱色占比、透明权重、双风格草稿和噪声。低饱和保护先于普通色相统计，防止压缩噪声制造多个色相峰值。对 Oklab 明度 0.32–0.89、色度不超过 0.055 的像素按 alpha 加权，覆盖整幅图至少 70% 后再检查一致性。保护未触发时沿用面积与色相筛选。颜色转换在设置端完成，键盘使用已有四个色点的着色器。
-
-`PhotoThemeTest` 检查旧版固定样本、混合格式、坏数据、撤销和最近配色。`RampProviderTest` 与 `ramp_render_test.py` 还会在基础行完全相同的情况下只改中间色，检查缓存更新、键盘与气泡着色、透明度和零强度。
-
-开发包和正式包各自使用包名加 `.style`、`.share` 作为两个独立接口的 authority。前者只用于微信输入法的配置通道，后者仅为临时导出文件授予读取权限。测试时可用系统文件选择器保存一份主题，比较文件内容，再分别验证取消导入、仅收藏、应用与撤销。
+开发包和正式包各自使用包名加 `.XposedService`、`.style`、`.share` 作为独立 authority：前者用于 libxposed 服务绑定与 `RemotePreferences`，`.style` 仅接收微信输入法回传的诊断状态，`.share` 为临时导出的主题/分享图授予短期只读权限。
 
 ## 分享与发布
 

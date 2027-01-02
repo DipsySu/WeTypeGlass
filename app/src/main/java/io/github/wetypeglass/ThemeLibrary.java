@@ -3,8 +3,6 @@ package io.github.wetypeglass;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -12,19 +10,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * 本机主题收藏库，按具名 JSON 序列化存储：
- * - 首次升级时自动从 2.5.x 的 theme-library-v1 迁移收藏名、参数与顺序；
- * - 遇到无法识别或更高版本的收藏条目时保留原文，不因编辑其他条目而覆盖或丢失。
- */
+/** 本机主题收藏库，按具名 JSON 序列化存储，遇到无法识别或更高版本的条目时保留原文。 */
 final class ThemeLibrary {
     static final int MAX_NAME = 24;
     private static final String FILE = "theme-library-v2";
-    private static final String LEGACY_FILE = "theme-library-v1";
     private static final String KEY = "entries";
     private static final String NAME = "name";
     private static final String THEME = "theme";
-    private static final String LEGACY_SETTINGS = "settings";
 
     static final class Entry {
         final String name;
@@ -53,43 +45,8 @@ final class ThemeLibrary {
     final Migration migration;
 
     ThemeLibrary(Context context) {
-        Context app = context.getApplicationContext();
-        preferences = app.getSharedPreferences(FILE, Context.MODE_PRIVATE);
-        migration = ensureMigrated(app);
-    }
-
-    private Migration ensureMigrated(Context app) {
-        try {
-            if (preferences.contains(KEY)) return Migration.READY;
-            File privateDir = new File(app.getDataDir(), "shared_prefs");
-            // 1. 若先在未激活状态下写入了私有目录的 v2 收藏，启用 LSPosed 后自动迁入。
-            Map<String, Object> prevV2 = LegacyPrefsXml.readLibrary(new File(privateDir, FILE + ".xml"));
-            if (prevV2 != null && prevV2.get(KEY) instanceof String rawV2 && isStoredArray(rawV2)) {
-                // [] 表示用户已清空收藏。原样复制也能保留尚不认识的条目。
-                return saveMigration(rawV2);
-            }
-            // 2. 尝试从当前偏好目录读取 2.5.x 的 theme-library-v1。
-            SharedPreferences legacy = app.getSharedPreferences(LEGACY_FILE, Context.MODE_PRIVATE);
-            String raw = legacy.getString(KEY, null);
-            // 3. 启用 xposedsharedprefs 后，直接读取旧版留存在 getDataDir()/shared_prefs/theme-library-v1.xml 的收藏。
-            if (raw == null || raw.isBlank()) {
-                Map<String, Object> legacyXml = LegacyPrefsXml.readLibrary(new File(privateDir, LEGACY_FILE + ".xml"));
-                if (legacyXml != null && legacyXml.get(KEY) instanceof String xmlRaw) {
-                    raw = xmlRaw;
-                }
-            }
-            if (raw == null || raw.isBlank()) return Migration.READY;
-            List<Stored> migrated = parseLegacy(raw);
-            return migrated.isEmpty() ? Migration.READY : saveMigration(encodeStored(migrated));
-        } catch (LegacyPrefsXml.TooLarge error) {
-            return Migration.TOO_LARGE;
-        } catch (IOException | RuntimeException error) {
-            return Migration.FAILED;
-        }
-    }
-
-    private Migration saveMigration(String raw) {
-        return preferences.edit().putString(KEY, raw).commit() ? Migration.READY : Migration.FAILED;
+        preferences = context.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        migration = Migration.READY;
     }
 
     static boolean isStoredArray(String json) {
@@ -219,55 +176,6 @@ final class ThemeLibrary {
         }
         // 无法解码（如更高版本字段或未来结构）时原样保留，不覆写为 DEFAULT。
         return new Stored(null, raw);
-    }
-
-    /** 解析 2.5.x 的 theme-library-v1 收藏 JSON，按原顺序迁移。 */
-    static List<Stored> parseLegacy(String saved) {
-        ArrayList<Stored> items = new ArrayList<>();
-        if (saved == null || saved.isBlank()) return items;
-        Set<String> names = new HashSet<>();
-        try {
-            List<String> elements = ThemeCodec.splitJsonArrayElements(saved);
-            for (String raw : elements) {
-                try {
-                    Map<String, Object> item = ThemeCodec.parseObject(raw);
-                    Object nameObj = item.get(NAME);
-                    Object listObj = item.get(LEGACY_SETTINGS);
-                    if (!(nameObj instanceof String rawName) || !(listObj instanceof List<?> encoded)) continue;
-                    String name = cleanName(rawName);
-                    if (name == null) continue;
-                    int size = encoded.size();
-                    if (size != ThemeSettings.LEGACY_SIZE && size != ThemeSettings.V23_SIZE
-                            && size != ThemeSettings.SIZE) {
-                        continue;
-                    }
-                    int[] values = new int[size];
-                    boolean ok = true;
-                    for (int i = 0; i < size; i++) {
-                        Object v = encoded.get(i);
-                        if (v instanceof Integer n) values[i] = n;
-                        else {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if (ok && names.add(name)) {
-                        ThemeSettings theme = ThemeSettings.decode(values);
-                        if (size == ThemeSettings.SIZE && item.get("ramps_v1") instanceof String ramps) {
-                            try {
-                                theme = ThemeRamps.attach(theme, ramps);
-                            } catch (IllegalArgumentException ignored) {
-                                // 旧版将扩展和基础外观分开保存。扩展损坏时仍可恢复基础外观。
-                            }
-                        }
-                        items.add(new Stored(new Entry(name, theme), null));
-                    }
-                } catch (ThemeFormatException | RuntimeException ignored) {
-                }
-            }
-        } catch (ThemeFormatException | RuntimeException ignored) {
-        }
-        return items;
     }
 
     static String encodeStored(List<Stored> items) {

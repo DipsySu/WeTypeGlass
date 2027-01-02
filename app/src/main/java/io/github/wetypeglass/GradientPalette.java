@@ -1,12 +1,15 @@
 package io.github.wetypeglass;
 
+import android.content.Context;
 import android.graphics.ComposeShader;
 import android.graphics.LinearGradient;
 import android.graphics.PorterDuff;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 
-/** Stable IDs shared by the settings swatches, preview and IME. */
+import java.util.Arrays;
+
+/** 渐变调色板定义、零权限 Material You 系统壁纸动态色板、多色渐变与着色器 uniform 绑定。 */
 final class GradientPalette {
     private GradientPalette() {}
 
@@ -17,7 +20,8 @@ final class GradientPalette {
 
     static final String[] NAMES = {
             "原色", "雾光", "香槟", "抹茶", "东京夜", "加州霞", "冰川", "紫藤", "自定义",
-            "暮湾", "金箔", "泳池", "雾港", "蓝梦", "杏谷", "薄荷", "绯绒", "赭山", "暮灯"
+            "暮湾", "金箔", "泳池", "雾港", "蓝梦", "杏谷", "薄荷", "绯绒", "赭山", "暮灯",
+            "随壁纸"
     };
 
     // Straight sRGB stops. The material adapts their luminance to the keyboard.
@@ -44,13 +48,81 @@ final class GradientPalette {
             {0xfff2f7f4, 0xff8bd1b3, 0xff6b6896, 0xff121620},
             {0xfff7efe6, 0xffc95249, 0xff59382c, 0xff160e0d},
             {0xfff7f2e8, 0xffdc8a54, 0xff3e678a, 0xff111922},
-            {0xffeef5fa, 0xff69b4e0, 0xffc99754, 0xff0d131d}
+            {0xffeef5fa, 0xff69b4e0, 0xffc99754, 0xff0d131d},
+            {0xfff2f6fa, 0xff7eb3e6, 0xff9ec7b8, 0xff162230} // 19 随壁纸默认兜底色板
     };
 
-    /** Four anchors for effects and compact artwork, including legacy palettes. */
+    private static volatile int[] monetStops = COLORS[GlassStyle.WALLPAPER];
+    private static volatile int monetLightAccent = 0xff168dd8;
+    private static volatile int monetDarkAccent = 0xff8ac7f7;
+    private static volatile int monetRev = 1;
+
+    /**
+     * 零权限读取 Android 13+ 系统 Monet 动态取色（随手机壁纸实时变化）。
+     * 返回 true 表示系统壁纸色板相比上次采集发生了变化。
+     */
+    static boolean refreshMonet(Context context) {
+        if (context == null) return false;
+        try {
+            int paper = context.getColor(android.R.color.system_neutral1_50) | 0xff000000;
+            int left = context.getColor(android.R.color.system_accent1_300) | 0xff000000;
+            int right = context.getColor(android.R.color.system_accent3_300) | 0xff000000;
+            int accent2 = context.getColor(android.R.color.system_accent2_300) | 0xff000000;
+            int deep = context.getColor(android.R.color.system_accent1_800) | 0xff000000;
+            int lightAcc = context.getColor(android.R.color.system_accent1_600) | 0xff000000;
+            int darkAcc = context.getColor(android.R.color.system_accent1_300) | 0xff000000;
+            // 若第三强调色与主色几乎相同，轻微混入第二强调色以保证渐变层次。
+            if (colorDistance(left, right) < 28) right = blend(right, accent2, 0.55f);
+            int[] next = {paper, left, right, deep};
+            if (Arrays.equals(monetStops, next)
+                    && monetLightAccent == lightAcc && monetDarkAccent == darkAcc) {
+                return false;
+            }
+            monetStops = next;
+            monetLightAccent = lightAcc;
+            monetDarkAccent = darkAcc;
+            monetRev++;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static int[] monetStops() {
+        return monetStops;
+    }
+
+    static int monetRevision() {
+        return monetRev;
+    }
+
+    /** 随壁纸模式下首选词强调色自动跟随系统壁纸主色（浅深色分别取高对比度色阶）。 */
+    static int effectiveAccent(GlassStyle style, boolean light) {
+        if (style != null && style.gradient == GlassStyle.WALLPAPER) {
+            return light ? monetLightAccent : monetDarkAccent;
+        }
+        return style == null ? 0xff07c160 : style.accent;
+    }
+
+    /** 四锚点色标：支持随壁纸动态取色、多色节点渐变、原调取色与预设配色。 */
     static int[] stops(GlassStyle style) {
+        if (style.gradient == GlassStyle.WALLPAPER) return monetStops;
         if (style.ramp != null) return RampField.stops(style.ramp);
         return style.gradient == GlassStyle.CUSTOM ? style.customStops() : COLORS[style.gradient];
+    }
+
+    private static int colorDistance(int a, int b) {
+        int dr = ((a >>> 16) & 255) - ((b >>> 16) & 255);
+        int dg = ((a >>> 8) & 255) - ((b >>> 8) & 255);
+        int db = (a & 255) - (b & 255);
+        return Math.abs(dr) + Math.abs(dg) + Math.abs(db);
+    }
+
+    private static int blend(int a, int b, float t) {
+        int r = Math.round(((a >>> 16) & 255) * (1f - t) + ((b >>> 16) & 255) * t);
+        int g = Math.round(((a >>> 8) & 255) * (1f - t) + ((b >>> 8) & 255) * t);
+        int bl = Math.round((a & 255) * (1f - t) + (b & 255) * t);
+        return 0xff000000 | (r << 16) | (g << 8) | bl;
     }
 
     static int[] nodeColors(ColorRamp ramp) { return RampField.colors(ramp); }
@@ -68,7 +140,7 @@ final class GradientPalette {
                 nodeColors(ramp),nodePositions(ramp),Shader.TileMode.CLAMP);
     }
 
-    /** One material instance owns its shaders and never recompiles on a key press. */
+    /** 单个材质实例独占自己的着色器缓存，按键不触发重编译。 */
     static final class Programs {
         private final String source;
         private RuntimeShader original, multi;
@@ -89,7 +161,7 @@ final class GradientPalette {
         if (ramp != null) shader.setFloatUniform("rampAxis",RampField.axis(ramp.angle(),width,height));
     }
 
-    /** Lightweight Canvas version of the painting field for tiles and software previews. */
+    /** 名画与壁纸渐变的轻量化 Canvas 渲染，用于色卡缩略图与软件预览降级。 */
     static Shader painting(int[] colors, float x, float y, float width, float height) {
         Shader pigments = new LinearGradient(x+width*.21f,y+height*.50f,x+width*.79f,y+height*.54f,
                 colors[1],colors[2],Shader.TileMode.CLAMP);

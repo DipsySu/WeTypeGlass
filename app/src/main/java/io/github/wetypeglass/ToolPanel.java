@@ -6,41 +6,29 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
-/** Project a verified three-layer handoff. Keep version-specific hooks on WeType 60201. */
+import java.util.function.IntConsumer;
+
+/** 抑制功能区展开/收起时的双页重叠闪动，向着色器同步过渡态（1 展开 / -1 收起 / 0 常规），并支持试打页防重置。 */
 final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObserver.OnGlobalLayoutListener {
+    private static final String KEYBOARD_PREFIX = "com.tencent.wetype.plugin.hld.keyboard.";
     private final TryoutPanel.Watcher tryout = new TryoutPanel.Watcher(() -> outgoingHeader(true));
     private final PanelMotion motion = new PanelMotion();
-    private static final String KEYBOARD_PREFIX = "com.tencent.wetype.plugin.hld.keyboard.";
-    private boolean verified;
-    private final RecorderIcon recorder = new RecorderIcon();
     private final Runnable onSwitch;
-    private View frame, lastGrid, lastScrim, lastKeys;
+    private final IntConsumer onTransitionState;
+    private View frame;
+    private View lastGrid;
+    private View lastScrim;
+    private View lastKeys;
     private FrameLayout pages;
     private ViewGroup toolbar;
     private int toolbarId, alignedEditorWidth;
     private boolean sawToolsHeader;
     private ViewTreeObserver observer;
+    private int lastState;
 
-    ToolPanel(Runnable onSwitch) { this.onSwitch = onSwitch; }
-
-    // Called on layout and style updates. Reuse the page container
-    // when possible. No keyboard text, key objects or list items are needed.
-    float rowExtra(View sheet, int visibleHeight, int left, int top, int[] location) {
-        int width = sheet.getWidth();
-        if (width <= 0 || !KeyboardRows.adjustable(visibleHeight*1272f/width)
-                || !KeyBubbles.knownHost(sheet)) return 0f;
-        try {
-            FrameLayout group = pages;
-            if (group == null || frame != sheet || !group.isAttachedToWindow()) {
-                int id = sheet.getResources().getIdentifier("rl","id","com.tencent.wetype");
-                if (id == 0 || !(sheet.findViewById(id) instanceof FrameLayout found)) return 0f;
-                group = found;
-            }
-            if (!group.isShown() || group.getWidth() != width) return 0f;
-            group.getLocationInWindow(location);
-            if (location[0] != left) return 0f;
-            return KeyboardRows.extra(width,visibleHeight,location[1]-top,group.getHeight());
-        } catch (RuntimeException unsupported) { return 0f; }
+    ToolPanel(Runnable onSwitch, IntConsumer onTransitionState) {
+        this.onSwitch = onSwitch;
+        this.onTransitionState = onTransitionState;
     }
 
     void start(View frame) {
@@ -48,26 +36,33 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
         try {
             FrameLayout group = findPagesContainer(frame);
             if (group == null) return;
-            verified = KeyBubbles.knownHost(frame);
             this.frame = frame;
             pages = group;
             observer = frame.getViewTreeObserver();
-            toolbarId = verified ? frame.getResources().getIdentifier("lg", "id", "com.tencent.wetype") : 0;
+            toolbarId = frame.getResources().getIdentifier("lg", "id", "com.tencent.wetype");
             if (toolbarId != 0) {
                 observer.addOnGlobalLayoutListener(this);
                 onGlobalLayout();
             }
             observer.addOnPreDrawListener(this);
-            if (verified) recorder.start(group);
         } catch (Throwable e) {
-            GlassHook.warn("tool transition unavailable",e);
+            GlassHook.warn("tool transition unavailable", e);
             stop();
         }
     }
 
-    // The candidate strip can be inflated or replaced independently of #rl.
-    // Recheck only on a host layout when the last verified row is missing.
-    @Override public void onGlobalLayout() {
+    private static FrameLayout findPagesContainer(View frame) {
+        FrameLayout byStructure = findByStructure(frame, 0);
+        if (byStructure != null) return byStructure;
+        int id = frame.getResources().getIdentifier("rl", "id", "com.tencent.wetype");
+        if (id != 0 && frame.findViewById(id) instanceof FrameLayout known) {
+            return known;
+        }
+        return null;
+    }
+
+    @Override
+    public void onGlobalLayout() {
         if (toolbarId == 0 || (toolbar != null && toolbar.isAttachedToWindow()
                 && toolbar.getParent() != null)) return;
         toolbar = null;
@@ -77,25 +72,21 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
             if (frame.findViewById(toolbarId) instanceof ViewGroup row && row.isAttachedToWindow()
                     && row.getClass().getName().equals("androidx.recyclerview.widget.RecyclerView")
                     && row.getParent() instanceof View parent && parent.getClass().getName().equals(
-                            "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView")) toolbar = row;
-        } catch (RuntimeException ignored) { /* keep the host's header unchanged */ }
-    }
-
-    private static FrameLayout findPagesContainer(View frame) {
-        int id = frame.getResources().getIdentifier("rl", "id", "com.tencent.wetype");
-        if (id != 0 && frame.findViewById(id) instanceof FrameLayout known) {
-            return known;
+                            "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView")) {
+                toolbar = row;
+            }
+        } catch (RuntimeException ignored) {
         }
-        return findByStructure(frame, 0);
     }
-
     private static FrameLayout findByStructure(View view, int depth) {
-        if (depth > 5 || !(view instanceof ViewGroup group)) return null;
-        if (view instanceof FrameLayout fl && fl.getChildCount() >= 1 && fl.getChildCount() <= 3) {
-            View first = fl.getChildAt(0);
-            if (first instanceof FrameLayout inner && inner.getChildCount() == 1
-                    && inner.getChildAt(0).getClass().getName().startsWith(KEYBOARD_PREFIX)) {
-                return fl;
+        if (depth > 6 || !(view instanceof ViewGroup group)) return null;
+        if (view instanceof FrameLayout fl && fl.getChildCount() >= 1 && fl.getChildCount() <= 4) {
+            for (int i = 0; i < fl.getChildCount(); i++) {
+                View slot = fl.getChildAt(i);
+                if (slot instanceof FrameLayout inner && inner.getChildCount() == 1
+                        && inner.getChildAt(0).getClass().getName().startsWith(KEYBOARD_PREFIX)) {
+                    return fl;
+                }
             }
         }
         for (int i = 0; i < group.getChildCount(); i++) {
@@ -106,14 +97,42 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
     }
 
     void bindTrial(InputMethodService service) {
-        if (verified && pages != null) tryout.bind(service);
+        if (pages != null) tryout.bind(service);
+    }
+
+    /** 通过特征判断当前可见页是否为非自绘功能/设置网格页（而非按键输入页）。 */
+    private boolean isSettingsVisible() {
+        if (pages == null || !pages.isShown()) return false;
+        for (int i = pages.getChildCount() - 1; i >= 0; i--) {
+            View child = pages.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE || child.getAlpha() < 0.5f) continue;
+            View page = child;
+            if (child instanceof ViewGroup g && g.getChildCount() == 1) {
+                page = g.getChildAt(0);
+            }
+            if (page.getVisibility() != View.VISIBLE) continue;
+            String name = page.getClass().getName();
+            if (!name.startsWith(KEYBOARD_PREFIX)) continue;
+            if (!name.contains(".selfdraw.")
+                    && (name.contains("Settings") || name.contains("Tool")
+                    || (page instanceof ViewGroup vg && vg.getChildCount() > 0))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void publishState(int next) {
+        if (lastState == next) return;
+        lastState = next;
+        if (onTransitionState != null) onTransitionState.accept(next);
     }
 
     private void finishToolbarEdit() {
         ViewGroup row = toolbar;
         if (row == null) return;
         int width = row.getWidth(), sheet = pages.getWidth();
-        if (width > sheet*0.8f && sheet > 0) {
+        if (width > sheet * 0.8f && sheet > 0) {
             alignedEditorWidth = row.isShown() && !row.canScrollHorizontally(-1) ? width : 0;
             return;
         }
@@ -123,40 +142,38 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
         if (!row.isShown() || row.getLayoutDirection() != View.LAYOUT_DIRECTION_LTR
                 || row.getChildCount() != 7 || !row.canScrollHorizontally(-1)) return;
         View first = row.getChildAt(6);
-        int delta = PanelMotion.toolbarScroll(sheet,previous,width,row.getHeight(),
-                row.getChildCount(),first.getWidth(),row.getPaddingLeft(),first.getLeft());
-        // Move the actual list once, before it is drawn. Hit targets and
-        // artwork stay together. Do not replace the host's scroll listener.
-        if (delta != 0) row.scrollBy(delta,0);
+        int delta = PanelMotion.toolbarScroll(sheet, previous, width, row.getHeight(),
+                row.getChildCount(), first.getWidth(), row.getPaddingLeft(), first.getLeft());
+        if (delta != 0) row.scrollBy(delta, 0);
     }
 
     private boolean outgoingHeader(boolean opening) {
         if (toolbar == null || !(toolbar.getParent() instanceof ViewGroup bar)
-                || bar.getWidth()!=pages.getWidth() || !bar.isShown() || bar.getAlpha()!=1f) return false;
+                || bar.getWidth() != pages.getWidth() || !bar.isShown() || bar.getAlpha() != 1f) return false;
         ViewGroup visible = null;
-        for (int i=0; i<bar.getChildCount(); i++) {
-            if (!(bar.getChildAt(i) instanceof ViewGroup row) || row.getVisibility()!=View.VISIBLE
+        for (int i = 0; i < bar.getChildCount(); i++) {
+            if (!(bar.getChildAt(i) instanceof ViewGroup row) || row.getVisibility() != View.VISIBLE
                     || !row.getClass().getName().equals("androidx.recyclerview.widget.RecyclerView")) continue;
-            if (visible != null || row.getAlpha()!=1f) return false;
+            if (visible != null || row.getAlpha() != 1f) return false;
             visible = row;
         }
-        if (visible == null || (visible==toolbar)!=opening || visible.getChildCount()<2) return false;
-        return PanelMotion.outgoingHeader(opening,pages.getWidth(),visible.getWidth(),visible.getHeight(),
-                visible.getChildCount(),visible.getChildAt(0).getWidth(),visible.getChildAt(1).getWidth());
+        if (visible == null || (visible == toolbar) != opening || visible.getChildCount() < 2) return false;
+        return PanelMotion.outgoingHeader(opening, pages.getWidth(), visible.getWidth(), visible.getHeight(),
+                visible.getChildCount(), visible.getChildAt(0).getWidth(), visible.getChildAt(1).getWidth());
     }
 
     private int referenceHeight(FrameLayout grid, FrameLayout keys) {
         if (grid.getChildCount() != 1 || keys.getChildCount() != 1) return 0;
         String gridName = grid.getChildAt(0).getClass().getName();
         String keysName = keys.getChildAt(0).getClass().getName();
-        if (verified) {
-            return PanelMotion.referenceHeight(gridName, keysName, pages.getWidth(), pages.getHeight());
-        }
+        int measured = PanelMotion.referenceHeight(gridName, keysName, pages.getWidth(), pages.getHeight());
+        if (measured > 0) return measured;
         return gridName.startsWith(KEYBOARD_PREFIX) && keysName.startsWith(KEYBOARD_PREFIX)
                 && !gridName.equals(keysName) ? pages.getHeight() : 0;
     }
 
-    @Override public boolean onPreDraw() {
+    @Override
+    public boolean onPreDraw() {
         try {
             if (pages == null) return true;
             if (!pages.isAttachedToWindow()) {
@@ -176,6 +193,7 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
                     || grid.getVisibility() != View.VISIBLE || keys.getVisibility() != View.VISIBLE
                     || (travelHeight = referenceHeight(grid,keys)) == 0) {
                 clear();
+                publishState(isSettingsVisible() ? 1 : 0);
                 return true;
             }
             View scrim = pages.getChildAt(1);
@@ -201,8 +219,8 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
                 sawToolsHeader = false;
             }
             int previous = motion.direction();
-            int direction = motion.sample(grid.getAlpha(),scrim.getAlpha(),keys.getAlpha(),
-                    grid.getTranslationY(),travelHeight,verified ? pages.getWidth() : 0);
+            int direction = motion.sample(grid.getAlpha(), scrim.getAlpha(), keys.getAlpha(),
+                    grid.getTranslationY(), travelHeight, pages.getWidth());
             // A rejected blend also invalidates the previous header observation.
             if (motion.originalGrid() < 0f) sawToolsHeader = false;
             if (direction != 0) {
@@ -220,6 +238,9 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
                 grid.setAlpha(opening ? 1f : 0f);
                 scrim.setAlpha(opening ? 0f : 1f);
                 keys.setAlpha(opening ? 0f : 1f);
+                publishState(opening ? 1 : -1);
+            } else if (motion.direction() != 0) {
+                publishState(motion.direction() > 0 ? 1 : -1);
             }
         } catch (Throwable e) {
             GlassHook.warn("tool transition disabled",e);
@@ -252,7 +273,6 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
     }
 
     void stop() {
-        recorder.stop();
         if (observer != null && observer.isAlive()) {
             observer.removeOnPreDrawListener(this);
             if (toolbarId != 0) observer.removeOnGlobalLayoutListener(this);
@@ -264,7 +284,7 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener, ViewTreeObs
         toolbar = null;
         toolbarId = 0;
         alignedEditorWidth = 0;
-        verified = false;
         clear();
+        publishState(0);
     }
 }

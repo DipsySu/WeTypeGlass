@@ -68,7 +68,7 @@ public final class PanelReplacementTest {
         frame.pages = pages;
         RecyclerView first = strip();
         if (!late) frame.strip = first;
-        ToolPanel tools = new ToolPanel(() -> {});
+        ToolPanel tools = new ToolPanel(() -> {}, s -> {});
         tools.start(frame);
         first.attached = false;
         ((ViewGroup)first.getParent()).children();

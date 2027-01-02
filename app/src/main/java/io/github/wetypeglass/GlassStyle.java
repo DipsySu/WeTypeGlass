@@ -2,20 +2,21 @@ package io.github.wetypeglass;
 
 import java.util.Objects;
 
-/** All values are presentation choices. No app/editor state is persisted. */
+/** 单套外观视觉参数值对象，不含应用或输入状态。 */
 final class GlassStyle {
     static final int AUTO = 0, LIGHT = 1, DARK = 2;
-    // These IDs are stored in preferences, favorites and portable themes.
-    static final int MAX_GRADIENT = 18, CUSTOM = 8;
+    // 持久化在设置、收藏与 .wtg 主题文件中的渐变编号。
+    static final int MAX_GRADIENT = 19, CUSTOM = 8;
     static final int FIRST_PAINTING = 9;
+    static final int WALLPAPER = 19;
     static final int DEFAULT_HUE1 = 200, DEFAULT_HUE2 = 320;
     static final int DEFAULT_GRADIENT_STRENGTH = 75;
     static final GlassStyle DEFAULT = new GlassStyle(AUTO, 44, 23, 8, 50, 0xff07c160,
             0, DEFAULT_GRADIENT_STRENGTH);
     final int mode, transparency, blur, roundness, shine, accent, gradient, strength;
-    /** The two hues, in degrees, of the gradient the user mixes. Used only when gradient is CUSTOM. */
+    /** 自定义渐变的起止色相（度），仅在 gradient == CUSTOM 时生效。 */
     final int hue1, hue2;
-    /** Moves an active gradient with the phone's filtered tilt. */
+    /** 是否随手机倾角推动当前渐变流动。 */
     final boolean gravity;
     final Optics optics;
     /** Optional multi-stop CUSTOM field. The two endpoint hues stay readable by older versions. */
@@ -152,10 +153,7 @@ final class GlassStyle {
         return Math.min(high, Math.max(low, value));
     }
 
-    /**
-     * Preserve the original white highlight. Photo gradients use saved RGB
-     * pigments and their perceptual midpoint. Legacy pairs keep their HSV arc.
-     */
+    /** 自定义渐变的四色色标：保留高光白底；原调使用图片取色色标，双色沿短弧插值。 */
     int[] customStops() {
         if (photo!=null) return photo.stops();
         int arc = ((hue2 - hue1 + 540) % 360) - 180;

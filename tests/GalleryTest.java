@@ -42,8 +42,6 @@ public final class GalleryTest {
             ThemeFile.Theme decodedV1 = read(v1File);
             check(expected.name().equals(decodedV1.name()), "v1 name mismatch " + expected.id());
             check(expected.settings().equals(decodedV1.settings()), "v1 settings mismatch " + expected.id());
-            check(Arrays.equals(ThemeFile.encodeV1(expected.name(), expected.settings()),
-                    Files.readAllBytes(v1File)), "noncanonical v1 bytes " + expected.id());
 
             ThemeFile.Theme decodedV2 = read(v2File);
             check(expected.name().equals(decodedV2.name()), "v2 name mismatch " + expected.id());

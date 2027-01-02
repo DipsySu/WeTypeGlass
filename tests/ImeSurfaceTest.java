@@ -15,6 +15,12 @@ public final class ImeSurfaceTest {
                 "handwrite panel recognized");
         check(ImeSurface.isRichMediaClass("com.tencent.wetype.plugin.hld.clipboard.ClipBoardPanel"),
                 "clipboard panel recognized");
+        check(ImeSurface.isRichMediaClass("com.tencent.wetype.plugin.hld.keyboard.S33ImagePreviewKeyboard"),
+                "synced screenshot image preview keyboard recognized");
+        check(ImeSurface.isRichMediaClass("com.tencent.wetype.plugin.hld.photo.PhotoPickerView"),
+                "photo picker recognized");
+        check(ImeSurface.isRichMediaClass("com.tencent.wetype.plugin.hld.media.VideoPreviewPanel"),
+                "video preview recognized");
         check(!ImeSurface.isRichMediaClass("com.tencent.wetype.plugin.hld.keyboard.selfdraw.S2ChineseQwertyKeyboard"),
                 "qwerty must not be rich media");
         check(!ImeSurface.isRichMediaClass("com.tencent.wetype.plugin.hld.keyboard.selfdraw.S3EnglishQwertyKeyboard"),

@@ -70,6 +70,7 @@ final class StudioTryout {
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        // 私有试打框直接通过 privateImeOptions 指定明暗，不触发输入框取色。
         field.setPrivateImeOptions(ui.light ? "wetypeglass.test.light" : "wetypeglass.test.dark");
         if (knownIme(host.getSystemService(InputMethodManager.class))) panel.connect(field);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -202,10 +203,8 @@ final class StudioTryout {
         if (Build.VERSION.SDK_INT < 34 || input == null) return false;
         try {
             InputMethodInfo ime = input.getCurrentInputMethodInfo();
-            return ime != null && StyleProvider.TARGET.equals(ime.getPackageName())
-                    && host.getPackageManager().getPackageInfo(StyleProvider.TARGET,0).getLongVersionCode()
-                    == KeyBubbles.VERIFIED_HOST_VERSION;
-        } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {
+            return ime != null && StyleProvider.TARGET.equals(ime.getPackageName());
+        } catch (SecurityException unavailable) {
             return false;
         }
     }

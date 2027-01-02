@@ -9,11 +9,11 @@ import android.os.SystemClock;
 import android.view.Display;
 import android.view.View;
 
-/** One visible glass surface. Sensor callbacks and rendering run on the UI thread. */
+/** 单个可见玻璃表面的重力流动控制器（传感器回调与重绘均运行于主线程）。 */
 final class GravityFlow implements SensorEventListener, DisplayManager.DisplayListener, Runnable {
     interface Frame { void draw(float x, float y); }
 
-    private static final int FRAME_MS = 42; // cap gradient updates at 24 Hz
+    private static final int FRAME_MS = 42; // 梯度刷新限频 24 Hz
     private final View view;
     private final Frame frame;
     private final TiltFilter filter = new TiltFilter();
@@ -32,8 +32,7 @@ final class GravityFlow implements SensorEventListener, DisplayManager.DisplayLi
 
     void start() {
         if (displays != null || starting || !view.isShown()) return;
-        // The IME can briefly display its previous profile while the editor's
-        // tone and the latest preferences arrive. Let that first layout settle.
+        // 延后 120ms 等首帧布局与配置稳定后再注册传感器。
         starting = view.postDelayed(begin, 120);
     }
 
@@ -51,8 +50,7 @@ final class GravityFlow implements SensorEventListener, DisplayManager.DisplayLi
         } catch (RuntimeException ignored) { stop(); }
     }
 
-    // Some IMEs stay shown while the display enters always-on mode. Suspend
-    // the accelerometer until this display returns, without a polling timer.
+    // 息屏常显期间自动挂起加速度计，亮屏后自动恢复。
     @Override public void onDisplayChanged(int id) {
         if (displays == null || id != displayId) return;
         try {
@@ -72,8 +70,7 @@ final class GravityFlow implements SensorEventListener, DisplayManager.DisplayLi
     @Override public void onDisplayAdded(int id) {}
     @Override public void onDisplayRemoved(int id) { if (id == displayId) stop(); }
 
-    // Only the timing of a visible preview matters. Keep the sensor's clock
-    // so a delayed batch cannot move the sheet underneath a fresh press.
+    // 打字时记录传感器时钟，防止积压批次在按键按下瞬间拖动底板。
     void typing() {
         if (manager == null && !starting) return;
         if (pending) view.removeCallbacks(this);
@@ -109,7 +106,7 @@ final class GravityFlow implements SensorEventListener, DisplayManager.DisplayLi
         if (!view.isShown() || view.getWindowVisibility() != View.VISIBLE) { stop(); return; }
         float[] a = event.values;
         filter.sample(event.timestamp, a[0], a[1], a[2], rotation);
-        // Coalesce fast deliveries. There is no recurring animation callback.
+        // 合并高频传感器回调，不启动独立循环动画。
         if (pending || !filter.changed()) return;
         long delay = nextFrame - SystemClock.uptimeMillis();
         if (delay <= 0) run();

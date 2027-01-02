@@ -8,7 +8,7 @@ final class DayCycle {
 
     private DayCycle() {}
 
-    /** Resolves an explicit phase, or one local hour for AUTO. */
+    /** 解析固定时段，或按本地小时计算 AUTO 对应时段。 */
     static int at(int setting, int localHour) {
         if (setting >= OFF && setting <= NIGHT) return setting;
         if (setting != AUTO || localHour < 0 || localHour > 23) return OFF;
@@ -19,10 +19,10 @@ final class DayCycle {
         return NIGHT;
     }
 
-    /** Read once when the keyboard opens, never from a render callback. */
+    /** 仅在键盘调出时读取一次本地小时，不在渲染回调中重复读取。 */
     static int localHour() { return LocalTime.now().getHour(); }
 
-    /** Stable composition offsets, in normalized gradient coordinates. */
+    /** 归一化渐变坐标下的构图偏移量。 */
     static float x(int phase) {
         return switch (phase) {
             case MORNING -> -0.055f;
@@ -43,7 +43,7 @@ final class DayCycle {
         };
     }
 
-    /** Gradient strength multiplier. */
+    /** 渐变强度倍率。 */
     static float tint(int phase) {
         return switch (phase) {
             case MORNING -> 0.82f;
@@ -54,7 +54,7 @@ final class DayCycle {
         };
     }
 
-    /** Edge-light multiplier. */
+    /** 边缘高光倍率。 */
     static float shine(int phase) {
         return switch (phase) {
             case MORNING -> 0.70f;
@@ -65,7 +65,7 @@ final class DayCycle {
         };
     }
 
-    /** Positive values are warm. Kept subtle so glyph contrast stays fixed. */
+    /** 色温微调（正值偏暖），保持轻微幅度以免影响文字对比度。 */
     static float warmth(int phase) {
         return switch (phase) {
             case MORNING -> 0.04f;

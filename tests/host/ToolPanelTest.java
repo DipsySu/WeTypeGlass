@@ -13,7 +13,7 @@ public final class ToolPanelTest {
     private final FrameLayout pages = new FrameLayout(), grid = new FrameLayout(), keys = new FrameLayout();
     private final RecyclerView strip = new RecyclerView(), tools = new RecyclerView();
     private int switches;
-    private final ToolPanel panel = new ToolPanel(() -> switches++);
+    private final ToolPanel panel = new ToolPanel(() -> switches++, s -> {});
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);

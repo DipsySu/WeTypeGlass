@@ -86,7 +86,6 @@ final class ThemeFile {
         }
         return result;
     }
-
     @SuppressWarnings("unchecked")
     static Theme decode(InputStream stream) throws IOException {
         if (stream == null) {

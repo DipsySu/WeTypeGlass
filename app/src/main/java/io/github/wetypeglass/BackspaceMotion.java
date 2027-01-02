@@ -1,6 +1,6 @@
 package io.github.wetypeglass;
 
-/** Pose of the single-dot legend. All times are local display times in ms. */
+/** 退格键吃豆人图标姿态状态机，所有时间戳均为本机毫秒时钟。 */
 final class BackspaceMotion {
     static final int TAP = 218, HOLD = 392, REPEAT = 238;
     private static final int TURN = 86, UP_BITE = 190, HOME = 106;
@@ -10,7 +10,7 @@ final class BackspaceMotion {
     private long start, homeAt;
     private float oldTurn, oldJaw, oldTravel, oldGone;
 
-    // Zero is exactly the approved vector. Travel is in 1272-wide design pixels.
+    // 零姿态对应静止图标，travel 为图标局部单位位移。
     float jaw, turn, travel, gone;
 
     boolean pressed(boolean value, long now) {
@@ -20,10 +20,10 @@ final class BackspaceMotion {
             state = State.FORWARD;
             start = now;
         } else if (state == State.UP) {
-            // A quick flick can release before a single upward bite is visible.
+            // 快速上滑松手时至少保留半次抬头张嘴可见。
             homeAt = Math.max(now,start+TURN+UP_BITE/2);
         } else if (state == State.FORWARD && now-start >= HOLD) {
-            // Stop the repeat immediately. Only the return to rest can follow.
+            // 连删松手后立刻停止循环并回归静止态。
             settle(now);
         }
         return true;
@@ -38,7 +38,7 @@ final class BackspaceMotion {
             return true;
         }
         if (!value && state == State.UP) {
-            // Sliding back while still held must not resume the repeat.
+            // 按住滑回原位后不再恢复连删，直接回位。
             settle(now);
             return true;
         }
@@ -48,7 +48,7 @@ final class BackspaceMotion {
     private void remember() {
         oldTurn = turn;
         oldJaw = jaw;
-        // Once swallowed, let the next dot appear outside the opening.
+        // 吞入圆点后让下一颗从外侧重新出现。
         oldTravel = gone == 1f ? -2.5f : travel;
         oldGone = gone;
     }
@@ -59,8 +59,7 @@ final class BackspaceMotion {
         state = State.RETURN;
     }
 
-    // Negative means sleep until another visual change. Skip the gap
-    // before repeat and leave a stationary raised icon completely idle.
+    // 返回负值表示休眠，跳过连删前的等待间隔并让静止抬头态零帧耗。
     int advance(long now) {
         long age = Math.max(0,now-start);
         switch (state) {
@@ -101,8 +100,7 @@ final class BackspaceMotion {
     }
 
     private void chew(float t) {
-        // The pellet clears the lips before they meet. The next pellet
-        // grows in from the left only after the mouth starts opening.
+        // 圆点在闭嘴前进入口中，张口后再从左侧补入新圆点。
         jaw = smooth((t-.075f)/.335f)*(1f-smooth((t-.53f)/.41f));
         gone = smooth((t-.115f)/.195f)*(1f-smooth((t-.59f)/.36f));
         travel = t < .5f ? 19f*smooth(t/.38f) : -2.5f*gone;

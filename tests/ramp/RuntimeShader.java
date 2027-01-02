@@ -20,6 +20,8 @@ public final class RuntimeShader {
     public void setFloatUniform(String name,float x,float y,float z,float w) {
         setFloatUniform(name,new float[]{x,y,z,w});
     }
+    public void setInputBuffer(String name, BitmapShader shader) {}
+
     public void setFloatUniform(String name,float[] value) {
         if ("rampAxis".equals(name)) projections++;
         uniforms.put(name,value.clone());

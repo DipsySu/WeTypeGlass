@@ -19,13 +19,13 @@ import android.view.ViewOutlineProvider;
 
 /** 本地示例键盘实时预览控件，支持试按、退格动效、横拖调光与底排展开。 */
 final class KeyboardPreview extends View {
-    private static final int WIDTH = 1272;
-    private static final int HEIGHT = 1008;
+    private static final int WIDTH = KeyboardPreviewPainter.WIDTH;
+    private static final int HEIGHT = KeyboardPreviewPainter.HEIGHT;
     private static final int TOP = 36;
     private static final int COMPACT_CROP = 520;
     private static final int CROP = 716;
     private static final int EXPANDED_CROP = 910;
-    private static final String[] ROWS = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
+    private static final String[] ROWS = KeyboardPreviewPainter.ROWS;
 
     private final RenderNode wallpaper = new RenderNode("GlassPreviewBackdrop");
     private final RenderNode keyboard = new RenderNode("GlassPreviewKeys");
@@ -316,7 +316,7 @@ final class KeyboardPreview extends View {
                 ownsMaterial = true;
             }
             material.configure(WIDTH, HEIGHT, 0, 28f, true, light, style, backspaceIcon);
-            material.setHints(1f, -1f);
+            KeyboardPreviewPainter.bindPreviewKeys(material, compact, expanded);
             effectDirty = true;
             dirty = false;
         }
@@ -423,7 +423,7 @@ final class KeyboardPreview extends View {
         int paper = source ? 0xffe0e1e6 : light ? 0xffd9dce0 : 0xff0f1010;
         int cap = source ? 0xfffcfcfc : light ? 0xeaffffff : 0x2affffff;
         int ink = source || light ? 0xff191919 : 0xffededed;
-        int accent = source ? 0xff26a86b : style.accent;
+        int accent = source ? 0xff26a86b : GradientPalette.effectiveAccent(style, light);
         paint.setColor(paper);
         if (!source) paint.setAlpha(255 - Math.round(style.transmission() * (light ? 66f : 111f)));
         c.drawRect(0, 0, WIDTH, HEIGHT, paint);
@@ -482,7 +482,10 @@ final class KeyboardPreview extends View {
         for (int row = 0; row < count; row++) {
             String letters = ROWS[row];
             float y = rowY(row);
-            if (row == 2) drawFunctionKey(c, 90, y, true, source, ink, radius);
+            if (row == 2) {
+                KeyboardPreviewPainter.drawFunctionKey(
+                        c, paint, path, 90, y, true, source, light, trackingDelete, backspaceIcon, ink, radius);
+            }
             paint.setTextSize(67);
             for (int i = 0; i < letters.length(); i++) {
                 float x = keyX(row, i);
@@ -541,118 +544,20 @@ final class KeyboardPreview extends View {
                 c.drawText(letters, i, i + 1, x, y + 23, paint);
                 if (save >= 0) c.restoreToCount(save);
             }
-            if (row == 2) drawFunctionKey(c, 1182, y, false, source, ink, radius);
+            if (row == 2) {
+                KeyboardPreviewPainter.drawFunctionKey(
+                        c, paint, path, 1182, y, false, source, light, trackingDelete, backspaceIcon, ink, radius);
+            }
         }
-        if (expanded) drawBottomRow(c, source, cap, ink, radius);
+        if (expanded) KeyboardPreviewPainter.drawBottomRow(c, paint, source, light, cap, ink, radius);
     }
 
-    /** 独立胶囊样式的底排展开/收起按钮，与候选栏箭头明确区分。 */
     private void drawExpandBadge(Canvas c) {
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(light ? 0xccffffff : 0x55223042);
-        c.drawRoundRect(1122, 82, 1244, 174, 46, 46, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(3f);
-        paint.setColor(light ? 0x26182d37 : 0x38ffffff);
-        c.drawRoundRect(1122, 82, 1244, 174, 46, 46, paint);
-        drawExpandArrow(c, light ? 0xff182d37 : 0xffeff4fc);
+        KeyboardPreviewPainter.drawExpandBadge(c, paint, path, light, expanded);
     }
 
     private void drawExpandArrow(Canvas c, int ink) {
-        paint.setColor(ink);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(10);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        path.rewind();
-        if (expanded) {
-            path.moveTo(1157, 141);
-            path.lineTo(1183, 115);
-            path.lineTo(1209, 141);
-        } else {
-            path.moveTo(1157, 115);
-            path.lineTo(1183, 141);
-            path.lineTo(1209, 115);
-        }
-        c.drawPath(path, paint);
-        paint.setStyle(Paint.Style.FILL);
-    }
-
-    private void drawFunctionKey(Canvas c, float x, float y, boolean shift, boolean source, int ink, float radius) {
-        int face = !shift && trackingDelete ? 0xfffcfcfc : 0xffb7bcc4;
-        paint.setColor(source ? face : light ? 0xffdae1e9 : 0x48ffffff);
-        c.drawRoundRect(x - 76, y - 78, x + 76, y + 75, radius, radius, paint);
-        int save = c.save();
-        c.translate(x, y - 2);
-        paint.setColor(ink);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(5.5f);
-        path.rewind();
-        if (shift) {
-            path.moveTo(-30, 4);
-            path.lineTo(0, -26);
-            path.lineTo(30, 4);
-            path.lineTo(13, 4);
-            path.lineTo(13, 26);
-            path.lineTo(-13, 26);
-            path.lineTo(-13, 4);
-        } else if (!source && backspaceIcon) {
-            c.translate(-0.5f, 2f);
-            Paint.Join join = paint.getStrokeJoin();
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(5.4f);
-            path.addArc(-20.75f, -26.5f, 32.25f, 26.5f, 218f, 284f);
-            path.lineTo(5.75f, 0);
-            path.close();
-            c.drawPath(path, paint);
-            paint.setStrokeJoin(join);
-            paint.setStyle(Paint.Style.FILL);
-            c.drawCircle(-28.85f, 0, 6.35f, paint);
-            c.drawOval(2.85f, -18f, 10.85f, -9.3f, paint);
-            c.restoreToCount(save);
-            return;
-        } else {
-            path.moveTo(-33, 0);
-            path.lineTo(-14, -22);
-            path.lineTo(30, -22);
-            path.lineTo(30, 22);
-            path.lineTo(-14, 22);
-            c.drawLine(-3, -10, 17, 10, paint);
-            c.drawLine(-3, 10, 17, -10, paint);
-        }
-        path.close();
-        c.drawPath(path, paint);
-        paint.setStyle(Paint.Style.FILL);
-        c.restoreToCount(save);
-    }
-
-    private void drawBottomRow(Canvas c, boolean source, int cap, int ink, float radius) {
-        float y = 837f;
-        drawBottomKey(c, 100.5f, y, 167, "123", source, cap, ink, radius);
-        drawBottomKey(c, 256, y, 105, "☺", source, cap, ink, radius);
-        drawBottomKey(c, 381, y, 105, "，", source, cap, ink, radius);
-        drawBottomKey(c, 651.5f, y, 393, "空格", source, cap, ink, radius);
-        drawBottomKey(c, 928.5f, y, 121, "拼", source, cap, ink, radius);
-        drawBottomKey(c, 1132.5f, y, 247, "确定", source, cap, ink, radius);
-    }
-
-    private void drawBottomKey(Canvas c, float x, float y, float width, String label,
-                               boolean source, int cap, int ink, float radius) {
-        paint.setColor("空格".equals(label) ? cap : source ? 0xffb7bcc4 : light ? 0xffe7ebef : 0x42ffffff);
-        c.drawRoundRect(x - width / 2, y - 78, x + width / 2, y + 75, radius, radius, paint);
-        paint.setColor(ink);
-        if ("☺".equals(label)) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(5f);
-            c.drawCircle(x, y, 28f, paint);
-            c.drawArc(x - 17, y - 15, x + 17, y + 16, 25f, 130f, false, paint);
-            paint.setStyle(Paint.Style.FILL);
-            c.drawCircle(x - 9, y - 8, 3.4f, paint);
-            c.drawCircle(x + 9, y - 8, 3.4f, paint);
-            return;
-        }
-        paint.setTextSize(label.length() > 1 ? 42 : 54);
-        c.drawText(label, x, y + 20, paint);
+        KeyboardPreviewPainter.drawExpandArrow(c, paint, path, ink, expanded);
     }
 
     @Override
@@ -800,14 +705,10 @@ final class KeyboardPreview extends View {
     }
 
     private static float rowY(int row) {
-        return row == 0 ? 281f : row == 1 ? 466f : 651f;
+        return KeyboardPreviewPainter.rowY(row);
     }
 
     private static float keyX(int row, int index) {
-        return switch (row) {
-            case 0 -> 69f + 126f * index + Math.min(index, 1);
-            case 1 -> 131f + 126f * index;
-            default -> 256f + 126f * index + Math.min(index, 2);
-        };
+        return KeyboardPreviewPainter.keyX(row, index);
     }
 }

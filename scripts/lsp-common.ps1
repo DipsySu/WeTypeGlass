@@ -44,20 +44,13 @@ function Get-PublicReadme([string] $Path) {
 }
 
 function Assert-LspPermissions([string] $Tree, [string] $PackageName) {
-    # Keep each element's attributes together. A name or protection level on a
-    # neighbouring element must never satisfy the check for this permission.
+    # Pure libxposed API 102 uses RemotePreferences instead of custom broadcast permissions;
+    # the module APK must neither declare nor request any permissions.
     $nodes = $Tree -csplit '(?m)^[ \t]*E:[ \t]+'
     $declared = @($nodes -cmatch '^permission(?:\s|$)')
     $requested = @($nodes -cmatch '^uses-permission')
-    $android = '(?m)^[ \t]*A: (?:http://schemas\.android\.com/apk/res/)?android:'
-    $name = $android + 'name(?:\(0x01010003\))?="' + [regex]::Escape("$PackageName.permission.THEME_SYNC") + '"'
-    # Android's PROTECTION_SIGNATURE is exactly 2. Do not accept additional flags.
-    $signature = $android + 'protectionLevel(?:\(0x01010009\))?=(?:0x0*2|2|"signature"|signature)(?:[ \t]+\(Raw: [^\r\n]*\))?[ \t]*\r?$'
-    if ($declared.Count -ne 1 -or $requested.Count -ne 1 -or
-            $requested[0] -cnotmatch '^uses-permission(?:\s|$)' -or
-            $requested[0] -cnotmatch $name -or $declared[0] -cnotmatch $name -or
-            $declared[0] -cnotmatch $signature) {
-        throw 'Expected only the module signature permission for theme sync.'
+    if ($declared.Count -ne 0 -or $requested.Count -ne 0) {
+        throw 'Expected zero declared or requested permissions in the API 102 module manifest.'
     }
 }
 

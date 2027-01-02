@@ -1,11 +1,18 @@
 package android.content;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Model the immediate in-memory commit and count writes. No disk I/O. */
 public class SharedPreferences {
+    public interface OnSharedPreferenceChangeListener {
+        void onSharedPreferenceChanged(SharedPreferences prefs, String key);
+    }
+
     public final Map<String,Object> memory = new HashMap<>();
+    private final List<OnSharedPreferenceChangeListener> listeners = new ArrayList<>();
     public int applies;
 
     public boolean contains(String k) { return memory.containsKey(k); }
@@ -13,6 +20,12 @@ public class SharedPreferences {
     public String getString(String k, String d) { return (String)memory.getOrDefault(k,d); }
     public boolean getBoolean(String k, boolean d) { return (Boolean)memory.getOrDefault(k,d); }
     public long getLong(String k, long d) { return (Long)memory.getOrDefault(k,d); }
+    public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {
+        if (l != null && !listeners.contains(l)) listeners.add(l);
+    }
+    public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {
+        listeners.remove(l);
+    }
     public Editor edit() { return new Editor(); }
 
     public class Editor {
@@ -29,6 +42,9 @@ public class SharedPreferences {
                 if (v == null) memory.remove(k);
                 else memory.put(k,v);
             });
+            for (OnSharedPreferenceChangeListener l : new ArrayList<>(listeners)) {
+                for (String k : changes.keySet()) l.onSharedPreferenceChanged(SharedPreferences.this, k);
+            }
         }
     }
 }

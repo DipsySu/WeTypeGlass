@@ -155,7 +155,7 @@ public final class TryoutPanelTest {
 
     private void toolbar() {
         TryoutPanel trial = editor(LIGHT);
-        ToolPanel tools = new ToolPanel(() -> { throw new AssertionError("unexpected transition"); });
+        ToolPanel tools = new ToolPanel(() -> { throw new AssertionError("unexpected transition"); }, s -> {});
         View root = new View();
         root.pages = pages;
         page.children(new S9DoublePinQwertyKeyboard());

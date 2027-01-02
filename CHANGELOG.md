@@ -1,6 +1,11 @@
 # 版本记录
 
-## 开发中 · 2.7.0
+## 开发中 · 2.7.0（libxposed API 102 + 动态去硬编码 + 2.7.0 工作室升级）
+
+- **升级纯 libxposed API 102 与原生热重载**　彻底移除 Legacy Xposed API 82/93（`assets/xposed_init`、`MODE_WORLD_READABLE`、`XSharedPreferences` 及自定义签名广播权限，APK 回归零权限）。全面迁移至 `io.github.libxposed:api:102.0.0` + `service:102.0.0`、`META-INF/xposed/{module.prop,java_init.list,scope.list}`、`RemotePreferences` 跨进程实时同步、`staticScope=true` 锁定微信输入法作用域，以及 `autoHotReload=true` 原子替换 Hook（模块升级免重启微信输入法）。
+- **去版本锁与双表键帽查找图**　移除 `60201` 宿主版本锁与 300+ 行 1272 竖屏坐标硬编码，新增 `SelfDrawSchema`、`HostBridge`、`KeySpec` 与 `KeyLayoutMap`（API 33+ `FILTER_MODE_NEAREST` 双表查找图），全面支持自定义高度、九宫格、数字、符号、横屏、悬浮键盘与顶栏 `toolClip` 视口无缝玻璃裁切。
+- **每键局部纸色自适应与零闪烁快滑**　每键内部四角采样实时提取纸面底色与墨水并保护高纹理照片壁纸；通过垂直抗分割线 `edgeLuma()` 与安全走廊 `hostBase()`、`suggestion()` 连通性及自适应阈值彻底消除单行候选词、展开多行候选页与功能菜单页（`S10SettingsKeyboard`）快滑闪烁及首选词白条溢出。
+- **零权限「随壁纸」动态取色与跨设备截图原色隔离**　在「渐变」新增零权限 Android Material You「随壁纸」配色（`gradient = 19`），壁纸变更自动刷新且首选词强调色同步跟随壁纸主色；`ImeSurface` 新增 `S33ImagePreviewKeyboard` 及大尺寸位图预览结构识别（保留 96% 以下圆角卡片衬底），`HostBridge` 新增顶栏真实位图缩略图 `KIND_PASSTHROUGH` 原色直通，彻底消除跨设备同步截图偏色。
 
 - 旋转屏幕或切换系统外观时，工作室保留尚在保存的调整、退格开关和撤销历史。关闭旧窗口时取消试打延迟任务并释放弹窗。快速调双色松手后立即刷新自定义色卡。
 - 表情、贴纸与键盘切换时，在绘制前同步底板和键盘可见性。调高或调低键盘后，九宫格和全键盘在页面就绪时重新测量行高。上滑退格再滑回时，清空提示消失后图标也会复位。

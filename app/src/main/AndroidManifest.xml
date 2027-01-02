@@ -1,27 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.dipsysu.wetypeglass"
-    android:versionCode="15"
-    android:versionName="2.5.1">
+    android:versionCode="16"
+    android:versionName="2.6.0">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
-    <permission
-        android:name="io.github.dipsysu.wetypeglass.permission.THEME_SYNC"
-        android:protectionLevel="signature" />
-    <uses-permission android:name="io.github.dipsysu.wetypeglass.permission.THEME_SYNC" />
     <queries>
         <package android:name="com.tencent.wetype" />
     </queries>
     <application
+        android:name="io.github.wetypeglass.GlassApp"
         android:allowBackup="false"
+        android:description="@string/xposed_description"
         android:hasCode="true"
         android:icon="@drawable/ic_module"
         android:label="@string/app_name"
         android:supportsRtl="true">
-        <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposedminversion" android:value="93" />
-        <meta-data android:name="xposedsharedprefs" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="@string/xposed_description" />
-        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
         <activity android:name="io.github.wetypeglass.SettingsActivity" android:exported="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar"
             android:excludeFromRecents="true">
@@ -31,10 +24,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <provider
+            android:name="io.github.libxposed.service.XposedProvider"
+            android:authorities="io.github.dipsysu.wetypeglass.XposedService"
+            android:exported="true" />
         <provider android:name="io.github.wetypeglass.ThemeShareProvider"
             android:authorities="io.github.dipsysu.wetypeglass.share"
             android:exported="false" android:grantUriPermissions="true" />
-        <provider android:name="io.github.wetypeglass.StyleProvider" android:authorities="io.github.dipsysu.wetypeglass.style"
+        <provider android:name="io.github.wetypeglass.StyleProvider"
+            android:authorities="io.github.dipsysu.wetypeglass.style"
             android:exported="false">
             <grant-uri-permission android:path="/theme" />
         </provider>

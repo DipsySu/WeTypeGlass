@@ -60,8 +60,7 @@ final class StudioLibrary {
         if (library.migration == ThemeLibrary.Migration.READY) return false;
         StudioUi.Picker picker = ui.new Picker("暂时无法载入收藏");
         picker.note(library.migration == ThemeLibrary.Migration.TOO_LARGE
-                ? "旧收藏文件超过 " + (LegacyPrefsXml.LIBRARY_MAX_BYTES / 1024 / 1024)
-                        + " MiB。请先在原环境中备份并缩小收藏库，再重试。"
+                ? "旧收藏文件超过 4 MiB。请先在原环境中备份并缩小收藏库，再重试。"
                 : "未能迁移旧收藏。原文件已保留，暂时无法添加收藏。请检查可用存储空间后重试。");
         picker.primary("重新读取", () -> {
             picker.dismiss();

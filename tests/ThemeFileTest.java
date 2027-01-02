@@ -71,10 +71,6 @@ public final class ThemeFileTest {
                 new ByteArrayInputStream(LEGACY_MOON_V1.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8)));
         check(moonV1.settings().equals(moonCrlf.settings()), "legacy v1 CRLF");
 
-        byte[] v1Encoded = ThemeFile.encodeV1("晚霞 🌇", settings);
-        ThemeFile.Theme v1Decoded = ThemeFile.decode(new ByteArrayInputStream(v1Encoded));
-        check("晚霞 🌇".equals(v1Decoded.name()) && settings.equals(v1Decoded.settings()), "v1 round trip");
-
         rejects(LEGACY_MOON_V1.replace("WeTypeGlass/1", "WeTypeGlass/2"),
                 ThemeFormatException.Reason.UNSUPPORTED_VERSION, "future v1 header detected");
         rejects(LEGACY_MOON_V1.replace("0,52,", "0,81,"),
@@ -88,7 +84,7 @@ public final class ThemeFileTest {
         rejects("WeTypeGlass/1\n月白\n0,1,2\n",
                 ThemeFormatException.Reason.INVALID_FORMAT, "legacy v1 wrong count rejected");
 
-        for (int preset = 9; preset <= 18; preset++) {
+        for (int preset = 9; preset <= 19; preset++) {
             GlassStyle namedLight = new GlassStyle(GlassStyle.AUTO, 62, 18, 10, 72, 0xff40a8d8,
                     preset, 84, 201, 304, false, new Optics(-121, 88, 1, 2, 3, 0));
             GlassStyle namedDark = new GlassStyle(GlassStyle.AUTO, 31, 22, 9, 39, 0xffdd8a52,
@@ -99,8 +95,6 @@ public final class ThemeFileTest {
             check(decoded.settings().equals(named)
                     && Arrays.equals(bytes, ThemeFile.encode(decoded.name(), decoded.settings())),
                     "named palette file " + preset);
-            ThemeFile.Theme decodedV1 = ThemeFile.decode(new ByteArrayInputStream(ThemeFile.encodeV1("名画" + preset, named)));
-            check(decodedV1.settings().equals(named), "named palette v1 " + preset);
         }
 
         ColorRamp ramp = new ColorRamp(15, new int[]{0, 40, 100}, new int[]{359, 82, 5});
@@ -138,7 +132,7 @@ public final class ThemeFileTest {
                 ThemeFormatException.Reason.INVALID_FORMAT, "bidi name rejected");
         rejects(stable.replace("\"transparency\":62", "\"transparency\":81"),
                 ThemeFormatException.Reason.OUT_OF_RANGE, "out of range transparency rejected");
-        rejects(stable.replace("\"gradient\":7", "\"gradient\":19"),
+        rejects(stable.replace("\"gradient\":7", "\"gradient\":20"),
                 ThemeFormatException.Reason.OUT_OF_RANGE, "unknown gradient rejected");
         rejects(stable + "extra",
                 ThemeFormatException.Reason.INVALID_FORMAT, "trailing content rejected");

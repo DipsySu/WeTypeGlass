@@ -60,6 +60,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
     private boolean shortWindow;
     private boolean granted;
     private boolean dragHintDismissed;
+    private boolean userEdited;
     private long installed;
     private int previewHour;
 
@@ -90,6 +91,10 @@ public final class SettingsActivity extends Activity implements StudioHost {
     private final Runnable persist = this::writeTheme;
     private final SharedPreferences.OnSharedPreferenceChangeListener reportListener =
             (prefs, key) -> runOnUiThread(this::updateStatusBanner);
+    private final Runnable serviceListener = () -> runOnUiThread(() -> {
+        syncRemoteIfUnedited();
+        updateStatusBanner();
+    });
 
     @Override
     protected void onCreate(Bundle bundle) {
@@ -97,6 +102,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         Configuration config = getResources().getConfiguration();
         boolean daylight = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
         previewHour = DayCycle.localHour();
+        GradientPalette.refreshMonet(this);
         Object previous = getLastNonConfigurationInstance();
         Session session = previous instanceof Session prior ? prior : null;
         StudioSession settings = StudioSession.restore(session == null ? null : session.settings,
@@ -240,8 +246,9 @@ public final class SettingsActivity extends Activity implements StudioHost {
         else if (session != null && session.gradient != null) customGradient(session.gradient);
     }
 
-    /** 仅在初始化或浅/深色主题色板切换时重建框架与 Tab 实例；日常编辑走就地 bind。 */
+    /** 仅在初始化或浅/深色主题色板切换时重建框架与 Tab 实例，并保留滚动位置与自定义双色展开态。 */
     private void rebuildSurfaceForPalette() {
+        int savedScrollY = scroll != null ? scroll.getScrollY() : 0;
         if (ui.light != state.light) ui = new StudioUi(this, state.light, dense, pickers);
         int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -264,6 +271,37 @@ public final class SettingsActivity extends Activity implements StudioHost {
         updateProfiles();
         updateTools();
         selectTab(state.tab, false);
+        if (savedScrollY > 0 && scroll != null) {
+            scroll.post(() -> scroll.scrollTo(0, savedScrollY));
+        }
+    }
+
+    /** XposedService 异步绑定就绪后，若用户尚未编辑则回填远端已有配置，防止默认值反写覆盖。 */
+    private void syncRemoteIfUnedited() {
+        if (userEdited || history.canUndo()) return;
+        ThemeSettings remote = StyleProvider.readRemoteIfPresent();
+        boolean remoteIcon = StyleProvider.backspaceIcon(this);
+        boolean themeDiff = remote != null && !remote.equals(state.theme);
+        boolean iconDiff = remoteIcon != backspaceIcon;
+        if (!themeDiff && !iconDiff) return;
+        if (themeDiff) {
+            state.apply(remote);
+            themeSaves = new StudioSave<>(remote);
+            history = new StudioHistory(remote);
+        }
+        if (iconDiff) {
+            backspaceIcon = remoteIcon;
+            backspaceSaves = new StudioSave<>(remoteIcon);
+            preview.setBackspaceIcon(remoteIcon);
+        }
+        if (ui.light != state.light) {
+            rebuildSurfaceForPalette();
+        } else {
+            updateHistory();
+            updateProfiles();
+            bindActiveTab();
+            showPreview(true);
+        }
     }
 
     /** 固定顶栏：只保留品牌与全局入口，编辑态绝不挤压 Logo 或产生按钮漂移。 */
@@ -413,7 +451,9 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     private void cycleBackdrop() {
-        onBackdropChanged((state.backdrop + 1) % GlassTab.BACKGROUNDS.length);
+        state.backdrop = (state.backdrop + 1) % GlassTab.BACKGROUNDS.length;
+        updateBackdropButton();
+        showPreview(false);
         Toast.makeText(this, "预览背景：" + GlassTab.BACKGROUNDS[state.backdrop], Toast.LENGTH_SHORT).show();
     }
 
@@ -532,6 +572,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     private void recall(boolean back) {
+        userEdited = true;
         state.apply(back ? history.undo() : history.redo());
         writeTheme();
         if (ui.light != state.light) {
@@ -545,6 +586,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     private void save() {
+        userEdited = true;
         history.record(state.theme);
         updateHistory();
         writeTheme();
@@ -577,12 +619,12 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     private StudioLibrary library() {
-        save();
+        if (userEdited) save();
         return new StudioLibrary(this, ui, state.theme, state.light, this::setTheme, exchange::share);
     }
 
     private void tryKeyboard() {
-        save();
+        if (userEdited) save();
         granted = StyleProvider.grant(this);
         updateStatusBanner();
         ThemeSettings original = state.theme;
@@ -600,95 +642,32 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     private void modes() {
-        StudioUi.Picker picker = ui.new Picker("键盘配色");
-        for (int i = 0; i < MODES.length; i++) {
-            int option = i;
-            boolean active = state.theme.mode == i;
-            LinearLayout line = ui.row();
-            line.setSelected(active);
-            String hint = i == 0 ? "根据输入框切换浅色和深色" : "始终使用" + MODES[i].substring(2) + "键盘";
-            line.addView(ui.caption(MODES[i], hint), ui.flex(WRAP_CONTENT));
-            if (active) {
-                ImageView mark = new ImageView(this);
-                mark.setImageDrawable(ui.icon(Kind.CHECK, ui.sea, 21));
-                line.addView(mark, ui.size(22, 22));
-            }
-            ui.wire(line, () -> {
-                picker.dismiss();
-                setTheme(state.theme.withMode(option));
-            });
-            if (i > 0) ui.divider(picker.body);
-            line.setMinimumHeight(ui.dp(66));
-            ui.pad(line, 0, 9, 0, 9);
-            picker.body.addView(line, ui.full(WRAP_CONTENT));
-        }
-        picker.show();
+        StudioMoreSheet.showModes(this, ui, state.theme.mode, option -> setTheme(state.theme.withMode(option)));
     }
 
     private void more() {
-        StudioUi.Picker picker = ui.new Picker("更多设置");
         String destination = state.light ? "深色" : "浅色";
-        String source = state.light ? "浅色" : "深色";
-        TextView copy = ui.action("将" + source + "外观复制到" + destination, 15, ui.ink, () -> {
-            picker.dismiss();
-            StudioUi.Picker confirm = ui.new Picker("覆盖" + destination + "外观？");
-            confirm.note("用" + source + "的配色、光影、玻璃和按键设置替换" + destination + "外观。复制后可以撤销。");
-            confirm.primary("确认复制", () -> {
-                confirm.dismiss();
-                state.copyToOther();
-                save();
-                updateProfiles();
-                bindActiveTab();
-                Toast.makeText(this, "已复制到" + destination, Toast.LENGTH_SHORT).show();
-            });
-            confirm.show();
+        StudioMoreSheet.showMore(this, ui, state.light, granted, installed, () -> {
+            state.copyToOther();
+            save();
+            updateProfiles();
+            bindActiveTab();
+            Toast.makeText(this, "已复制到" + destination, Toast.LENGTH_SHORT).show();
+        }, () -> {
+            state.tab = StudioState.GRADIENT;
+            state.backdrop = 0;
+            state.light = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    != Configuration.UI_MODE_NIGHT_YES;
+            StudioPalette.reset(this);
+            history.reset();
+            backspaceIcon = false;
+            writeBackspaceIcon(false);
+            preview.setBackspaceIcon(false);
+            updateBackdropButton();
+            setTheme(ThemeSettings.DEFAULT);
+            selectTab(StudioState.GRADIENT, true);
+            Toast.makeText(this, "已恢复默认外观", Toast.LENGTH_SHORT).show();
         });
-        copy.setGravity(Gravity.CENTER_VERTICAL);
-        ui.glyph(copy, Kind.RIGHT, 18, true);
-        picker.body.addView(copy, ui.full(56));
-        ui.divider(picker.body);
-
-        TextView runtime = ui.action("运行状态", 15, ui.ink, () -> {
-            picker.dismiss();
-            RuntimeStatusDialog.show(this, ui, granted, installed);
-        });
-        runtime.setGravity(Gravity.CENTER_VERTICAL);
-        ui.glyph(runtime, Kind.RIGHT, 18, true);
-        picker.body.addView(runtime, ui.full(56));
-        ui.divider(picker.body);
-
-        TextView reset = ui.action("恢复默认", 15, ui.danger, () -> {
-            picker.dismiss();
-            StudioUi.Picker confirm = ui.new Picker("恢复默认外观？");
-            confirm.note("将还原两套外观、跟随应用、按压反馈和原生退格键。已收藏的主题会保留。");
-            confirm.primary("恢复默认", () -> {
-                confirm.dismiss();
-                state.tab = StudioState.GRADIENT;
-                state.backdrop = 0;
-                state.light = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                        != Configuration.UI_MODE_NIGHT_YES;
-                StudioPalette.reset(this);
-                history.reset();
-                backspaceIcon = false;
-                writeBackspaceIcon(false);
-                preview.setBackspaceIcon(false);
-                updateBackdropButton();
-                setTheme(ThemeSettings.DEFAULT);
-                selectTab(StudioState.GRADIENT, true);
-                Toast.makeText(this, "已恢复默认外观", Toast.LENGTH_SHORT).show();
-            });
-            confirm.show();
-        });
-        reset.setGravity(Gravity.CENTER_VERTICAL);
-        ui.glyph(reset, Kind.RESET, 18, true);
-        picker.body.addView(reset, ui.full(56));
-        String version = "";
-        try {
-            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception ignored) {
-        }
-        picker.note("雾光  " + version + "   ·   外观自动保存到本机");
-        picker.show();
     }
 
     // --- StudioHost 回调实现 ---
@@ -795,6 +774,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     @Override
     public void onPickRecent(RecentColors.Pick pick) {
+        userEdited = true;
         preview.discardDraft();
         pick.select(state);
         StudioPalette.remember(this, state);
@@ -822,6 +802,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     @Override
     public void onDialChanged(Dial dial, int value, boolean recolor) {
+        userEdited = true;
         preview.discardDraft();
         state.adjust(dial, value);
         showPreview(recolor);
@@ -832,6 +813,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     @Override
     public void onStyleMutated(boolean recolor, boolean refreshProfiles) {
+        userEdited = true;
         if (refreshProfiles) updateProfiles();
         bindActiveTab();
         showPreview(recolor);
@@ -847,17 +829,10 @@ public final class SettingsActivity extends Activity implements StudioHost {
     @Override
     public void onBackspaceIconToggled(boolean enabled) {
         if (backspaceIcon == enabled) return;
+        userEdited = true;
         backspaceIcon = enabled;
         preview.setBackspaceIcon(enabled);
         writeBackspaceIcon(enabled);
-    }
-
-    @Override
-    public void onBackdropChanged(int backdrop) {
-        state.backdrop = backdrop;
-        updateBackdropButton();
-        if (state.tab == StudioState.GLASS) glassTab.bind(state, ui);
-        showPreview(false);
     }
 
     @Override
@@ -945,22 +920,28 @@ public final class SettingsActivity extends Activity implements StudioHost {
         super.onResume();
         granted = StyleProvider.grant(this);
         StyleProvider.reports(this).registerOnSharedPreferenceChangeListener(reportListener);
+        StyleProvider.addServiceListener(serviceListener);
+        syncRemoteIfUnedited();
         updateStatusBanner();
         int hour = DayCycle.localHour();
-        if (previewHour != hour) {
+        boolean monetChanged = GradientPalette.refreshMonet(this);
+        if (previewHour != hour || monetChanged) {
             previewHour = hour;
             bindActiveTab();
-            showPreview(false);
+            showPreview(true);
         }
     }
 
     @Override
     protected void onPause() {
         StyleProvider.reports(this).unregisterOnSharedPreferenceChangeListener(reportListener);
+        StyleProvider.removeServiceListener(serviceListener);
         compare(false);
         preview.discardDraft();
-        save();
-        writeBackspaceIcon(backspaceIcon);
+        if (userEdited) {
+            save();
+            writeBackspaceIcon(backspaceIcon);
+        }
         super.onPause();
     }
 }

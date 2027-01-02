@@ -1,6 +1,5 @@
 package io.github.wetypeglass;
 
-import android.content.Context;
 import android.graphics.RenderEffect;
 import android.util.ArrayMap;
 import android.view.View;
@@ -9,15 +8,11 @@ import android.view.ViewTreeObserver;
 
 /**
  * 为微信输入法挂载在 decor 上的按键气泡应用一致的玻璃材质与按压彩光。
- * 优先匹配已验证的 4.0.2 类名；若宿主升级导致混淆类名变化，则按包名前缀与几何特征自动适配。
+ * 完全基于浮层包名前缀、非容器自绘特征与相对几何比例自动识别，不依赖任何宿主版本号或混淆类名。
  */
 final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.OnAttachStateChangeListener {
     private static final String FLOAT_PACKAGE = "com.tencent.wetype.plugin.hld.floatview.";
-    private static final String SINGLE_402 = FLOAT_PACKAGE + "A";
-    private static final String SYMBOLS_402 = FLOAT_PACKAGE + "D";
-    static final long VERIFIED_HOST_VERSION = 60201;
 
-    private static Boolean exactVersion;
     private final GlassPrograms programs;
     private final ArrayMap<View, RenderEffect> attached = new ArrayMap<>();
     private final ArrayMap<View, Boolean> isSingle = new ArrayMap<>();
@@ -28,12 +23,12 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     private PressPulse pulse;
     private GravityFlow flow;
     private View floated;
+    private boolean seenAnyBubble;
     private float appliedDepth = -1f;
     private GlassStyle style;
     private boolean light;
     private float tiltX;
     private float tiltY;
-    private float rowExtra;
     private final int[] pos = new int[2];
     private int sheetLeft;
     private int sheetTop;
@@ -75,7 +70,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     }
 
     void start(View root, View frame, int inset, boolean light, GlassStyle style,
-               PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY, float extra) {
+               PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY) {
         if (!(root instanceof ViewGroup group)) return;
         decor = group;
         this.light = light;
@@ -87,54 +82,32 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         sheetTop = pos[1] + inset;
         sheetWidth = frame.getWidth();
         sheetHeight = frame.getHeight() - inset;
-        rowExtra = extra;
-        // GlassSession has validated the stock or adjusted row geometry.
         pulse = feedback;
         flow = gravity;
         decor.getViewTreeObserver().addOnGlobalLayoutListener(this);
         onGlobalLayout();
     }
 
-    static boolean knownHost(View root) {
-        return root != null && isVerifiedHost(root.getContext());
-    }
-
-    static boolean isVerifiedHost(Context context) {
-        if (exactVersion == null) {
-            try {
-                exactVersion = context.getPackageManager()
-                        .getPackageInfo(context.getPackageName(), 0)
-                        .getLongVersionCode() == VERIFIED_HOST_VERSION;
-            } catch (Throwable ignored) {
-                exactVersion = false;
-            }
-        }
-        return exactVersion;
+    boolean seenBubble() {
+        return seenAnyBubble;
     }
 
     /**
      * 识别浮层是否为按键气泡：
-     * 返回 1 = 单键气泡，2 = 多符选词气泡，0 = 其他无关浮层（剪贴板、提示条等）。
+     * 返回 1 = 单键气泡，2 = 多符选词气泡，0 = 其他无关浮层（剪贴板、长按提示框等）。
      */
     private int classify(View v) {
         String name = v.getClass().getName();
         if (!name.startsWith(FLOAT_PACKAGE)) return 0;
-        if (isVerifiedHost(v.getContext())) {
-            Class<?> sup = v.getClass().getSuperclass();
-            if (SINGLE_402.equals(name) && sup != null && SYMBOLS_402.equals(sup.getName())) return 1;
-            if (SYMBOLS_402.equals(name)) return 2;
-            return 0;
-        }
-        // 跨版本兜底：仅匹配无子控件的自绘浮层，并按尺寸比例区分单键气泡与多符条。
         if (v instanceof ViewGroup) return 0;
         int w = v.getWidth();
         int h = v.getHeight();
         if (sheetWidth <= 0 || sheetHeight <= 0 || w <= 0 || h <= 0) return 0;
         float wr = w / (float) sheetWidth;
         float hr = h / (float) sheetHeight;
-        if (hr < 0.14f || hr > 0.55f) return 0;
-        if (wr >= 0.06f && wr <= 0.24f && h > w * 1.05f) return 1;
-        if (wr > 0.18f && wr <= 0.96f) return 2;
+        if (hr < 0.12f || hr > 0.60f) return 0;
+        if (wr >= 0.05f && wr <= 0.25f && h > w * 1.04f) return 1;
+        if (wr > 0.16f && wr <= 0.98f) return 2;
         return 0;
     }
 
@@ -148,6 +121,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 if (v.getWidth() <= 0 || v.getHeight() <= 0 || !v.isHardwareAccelerated()) continue;
                 int kind = classify(v);
                 if (kind == 0) continue;
+                seenAnyBubble = true;
                 Material material = kind == 1 ? single : symbols;
                 if (kind == 1 && v.isShown()) visible = v;
                 RenderEffect effect = material.get(v);
@@ -178,10 +152,11 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
             return;
         }
         bubble.getLocationInWindow(pos);
-        float scale = 1272f / sheetWidth;
-        float x = (pos[0] - sheetLeft + bubble.getWidth() * 0.5f) * scale;
-        float y = (pos[1] - sheetTop + bubble.getHeight()) * scale - 74f - rowExtra * 0.5f;
-        pulse.down(x, y);
+        float px = pos[0] - sheetLeft + bubble.getWidth() * 0.5f;
+        // 单键弹出气泡底边落在被按键帽底部附近，按键中心大约在气泡底边上方半个键高处。
+        float keyOffset = bubble.getHeight() * 0.22f;
+        float py = pos[1] - sheetTop + bubble.getHeight() - keyOffset;
+        pulse.down(px, py);
     }
 
     void tilt(float x, float y) {
