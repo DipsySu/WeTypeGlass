@@ -191,9 +191,18 @@ bool matchSymbol(bool ten, float dock, float s) {
 }
 
 bool matchNumber(bool five, float dock, float s) {
-    return five
-            && gap(column(767.0,428.0+rowExtra,dock,s)) && letterPaint(column(632.0,399.0+rowExtra,dock,s).r)
-            && gap(column(635.0,734.0+3.0*rowExtra,dock,s));
+    if (!five || !gap(column(767.0,428.0+rowExtra,dock,s))
+            || !gap(column(635.0,734.0+3.0*rowExtra,dock,s))) return false;
+    float middle = column(632.0,399.0+rowExtra,dock,s).r;
+    if (letterPaint(middle)) return true;
+    // JKL takes the modifier colour while held. Require both neighbouring
+    // letters, the other gutter and the wide space bar before keeping T9.
+    float y = 780.0+3.0*rowExtra;
+    return modifierPaint(middle) && gap(column(502.5,428.0+rowExtra,dock,s))
+            && letterPaint(column(370.0,408.0+rowExtra,dock,s).r)
+            && letterPaint(column(902.0,408.0+rowExtra,dock,s).r)
+            && gap(column(420.5,y,dock,s)) && gap(column(851.5,y,dock,s))
+            && letterPaint(column(502.5,y,dock,s).r) && letterPaint(column(768.5,y,dock,s).r);
 }
 
 float portrait(float s, out float dock) {

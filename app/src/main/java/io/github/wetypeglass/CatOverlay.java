@@ -10,10 +10,15 @@ import android.view.Display;
 import android.view.View;
 import android.view.ViewTreeObserver;
 
-import java.util.function.Supplier;
-
 /** Draw-only overlay. No window, input listener, touch target or always-running animation. */
 final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawListener {
+    /** Only a live keyboard supplies a page. Studio has no host hooks. */
+    interface Page {
+        CatLayout update(boolean ready);
+        boolean tucked();
+        void stop();
+    }
+
     private final KeyCat art = new KeyCat();
     private final CatMotion motion = new CatMotion();
     private final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
@@ -22,7 +27,9 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
     private final int[] position = new int[2];
     private View owner;
     private ViewTreeObserver tree;
-    private Supplier<CatMotion.Posture> page;
+    private Page page;
+    private CatLayout preview = CatLayout.QWERTY;
+    private float height;
     private boolean shown, light, tucked;
     private float extra, tuck, fromTuck;
 
@@ -38,7 +45,12 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
         });
     }
 
-    void start(View frame, int inset, float extra, boolean light, Supplier<CatMotion.Posture> page) {
+    void setPreviewLayout(CatLayout layout) {
+        preview = layout;
+        if (owner != null && page == null) onPreDraw();
+    }
+
+    void start(View frame, int inset, float extra, boolean light, Page page) {
         // The IME root sits outside the shader. Studio has its own local preview.
         View host = page == null ? frame : frame.getRootView();
         if (owner != host) stop();
@@ -56,8 +68,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
             this.light = light;
             this.page = page;
             setBounds(x, y, x + frame.getWidth(), y + frame.getHeight() - inset);
-            float height = getBounds().height()*1272f / Math.max(1,frame.getWidth());
-            motion.setRows(CatMotion.visibleRows(height,extra));
+            height = getBounds().height()*1272f / Math.max(1,frame.getWidth());
             if (owner == null) {
                 owner = host;
                 owner.getOverlay().add(this);
@@ -73,17 +84,20 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
 
     @Override public boolean onPreDraw() {
         try {
-            CatMotion.Posture state = !ready() ? CatMotion.Posture.HIDDEN
-                    : page == null ? CatMotion.Posture.PERCHED : page.get();
-            boolean visible = state != CatMotion.Posture.HIDDEN;
-            if (visible != shown) {
+            boolean visible = ready();
+            CatLayout layout = page == null ? preview : page.update(visible);
+            visible = visible && layout != null;
+            boolean nextTuck = visible && page != null && page.tucked();
+            boolean resized = visible && motion.setLayout(layout,layout.visibleRows(height,extra));
+            if (visible != shown || resized) {
                 shown = visible;
-                tucked = state == CatMotion.Posture.TUCKED;
-                cancel();
-            } else if (tucked != (state == CatMotion.Posture.TUCKED)) {
+                tucked = nextTuck;
+                if (!resized) motion.clear();
+                resetAnimations();
+            } else if (tucked != nextTuck) {
                 posture.cancel();
                 fromTuck = tuck;
-                tucked = state == CatMotion.Posture.TUCKED;
+                tucked = nextTuck;
                 posture.setDuration(tucked ? 90 : 180);
                 posture.start();
             }
@@ -104,11 +118,22 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
     void down(float x, float y) {
         // A new editor can reuse the visible IME between two traversals.
         onPreDraw();
-        if (!shown || !motion.down(x, y, extra)) return;
+        if (!shown || (page != null && motion.layout == CatLayout.T9) || !motion.down(x, y, extra)) return;
         play(motion.tapDuration());
     }
 
-    void up() { motion.up(); }
+    void up() { if (page == null || motion.layout != CatLayout.T9) motion.up(); }
+
+    void ninePaint(int index, boolean pressed) {
+        if (!shown || page == null || motion.layout != CatLayout.T9) return;
+        if (!pressed) {
+            motion.up();
+            return;
+        }
+        if (ready() && motion.down(CatLayout.T9.centerX(index/3,index%3),
+                CatLayout.T9.centerY(index/3,extra),extra))
+            play(motion.tapDuration());
+    }
 
     private void jump() {
         onPreDraw();
@@ -129,11 +154,15 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
     }
 
     void cancel() {
+        motion.clear();
+        resetAnimations();
+    }
+
+    private void resetAnimations() {
         if (owner != null) owner.removeCallbacks(hop);
         animator.cancel();
         posture.cancel();
         tuck = tucked ? 1f : 0f;
-        motion.clear();
         if (owner != null) {
             if (shown) owner.postDelayed(hop, motion.idleDelay());
             invalidateSelf();
@@ -142,6 +171,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
 
     void stop() {
         shown = false;
+        if (page != null) page.stop();
         cancel();
         if (tree != null && tree.isAlive()) tree.removeOnPreDrawListener(this);
         if (owner != null) owner.getOverlay().remove(this);

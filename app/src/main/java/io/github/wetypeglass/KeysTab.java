@@ -28,6 +28,7 @@ final class KeysTab {
     private final StudioUi.ToggleHandle pressToggle;
     private final StudioUi.ToggleHandle backspaceToggle;
     private final StudioUi.ToggleHandle catToggle;
+    private final StudioUi.SegmentHandle previewChoice;
 
     private record Swatch(int color, String name, FrameLayout target, ImageView dot, View ring) {}
 
@@ -80,11 +81,20 @@ final class KeysTab {
         ui.divider(root);
 
         // 全局共享行为单独置于底部，与上方浅深独立视觉项清晰区隔。
-        pressToggle = ui.toggle(root, "液态玻璃按压反馈", "浅深色共用，连点上方字母可预览彩光余晖",
+        pressToggle = ui.toggle(root, "液态玻璃按压反馈", "浅深色共用，连点全键盘字母可预览彩光余晖",
                 host.state().theme.press, host::onPressToggled);
         ui.divider(root);
-        catToggle = ui.toggle(root, "键帽小猫", "轻点上方字母试试伸爪，支持竖屏全宽 26 键",
+        catToggle = ui.toggle(root, "键帽小猫", "支持竖屏全宽 26 键和拼音九键，轻点试试伸爪",
                 host.keyCat(), host::onKeyCatToggled);
+        LinearLayout layouts = host.narrow() ? ui.column() : ui.row();
+        ui.pad(layouts, 0, 2, 0, 12);
+        TextView label = ui.text("预览键盘", 14, ui.muted);
+        ui.pad(label, 0, 0, 18, host.narrow() ? 8 : 0);
+        layouts.addView(label, ui.size(WRAP_CONTENT, WRAP_CONTENT));
+        previewChoice = ui.segments(new String[]{"全键盘", "九宫格"}, 0,
+                index -> host.onPreviewLayoutChanged(index == 0 ? CatLayout.QWERTY : CatLayout.T9));
+        layouts.addView(previewChoice.view, host.narrow() ? ui.full(WRAP_CONTENT) : ui.flex(WRAP_CONTENT));
+        root.addView(layouts, ui.full(WRAP_CONTENT));
         ui.divider(root);
         backspaceToggle = ui.toggle(root, "吃豆人退格键（实验）", "仅限竖屏 26 键，动效跟随按压反馈开关",
                 host.backspaceIcon(), host::onBackspaceIconToggled);
@@ -94,7 +104,7 @@ final class KeysTab {
         return root;
     }
 
-    void bind(StudioState state, StudioUi ui, boolean backspaceIcon, boolean keyCat) {
+    void bind(StudioState state, StudioUi ui, boolean backspaceIcon, boolean keyCat, CatLayout preview) {
         GlassStyle s = state.current();
         radiusSlider.bind(s.roundness, true);
         String activeName = "主题色";
@@ -109,5 +119,6 @@ final class KeysTab {
         pressToggle.setChecked(state.theme.press);
         backspaceToggle.setChecked(backspaceIcon);
         catToggle.setChecked(keyCat);
+        previewChoice.setSelected(preview == CatLayout.T9 ? 1 : 0);
     }
 }

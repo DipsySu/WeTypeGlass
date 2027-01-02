@@ -26,6 +26,10 @@ final class KeyboardPreview extends View {
     private static final int CROP = 716;
     private static final int EXPANDED_CROP = 910;
     private static final String[] ROWS = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
+    private static final String[][] NINE_KEYS = {
+            {"@#", "ABC", "DEF"}, {"GHI", "JKL", "MNO"}, {"PQRS", "TUV", "WXYZ"}
+    };
+    private static final String[] PUNCTUATION = {"，", "。", "？", "！"};
 
     private final RenderNode wallpaper = new RenderNode("GlassPreviewBackdrop");
     private final RenderNode keyboard = new RenderNode("GlassPreviewKeys");
@@ -49,6 +53,7 @@ final class KeyboardPreview extends View {
     private boolean dragTilt;
     private boolean expandDown;
     private boolean backspaceIcon;
+    private CatLayout previewLayout = CatLayout.QWERTY;
     private CatOverlay cat;
     private boolean trackingDelete;
     private boolean showChrome = true;
@@ -77,7 +82,7 @@ final class KeyboardPreview extends View {
     KeyboardPreview(Context context) {
         super(context);
         touchSlop = android.view.ViewConfiguration.get(context).getScaledTouchSlop();
-        setContentDescription("键盘效果预览，横拖调光，点右上角展开或收起底排");
+        describePreview();
         setClickable(true);
         setFocusable(true);
         setForceDarkAllowed(false);
@@ -149,7 +154,7 @@ final class KeyboardPreview extends View {
     }
 
     private void animateKey() {
-        effectDirty = true;
+        if (previewLayout == CatLayout.QWERTY) effectDirty = true;
         postInvalidateOnAnimation();
     }
 
@@ -188,10 +193,24 @@ final class KeyboardPreview extends View {
         if (onDraft != null) onDraft.run();
     }
 
+    CatLayout previewLayout() { return previewLayout; }
+
+    void setPreviewLayout(CatLayout layout) {
+        if (layout == previewLayout) return;
+        cancelPress();
+        previewLayout = layout;
+        describePreview();
+        if (cat != null) cat.setPreviewLayout(layout);
+        keyboard.discardDisplayList();
+        dirty = true;
+        invalidate();
+    }
+
     void setKeyCat(boolean enabled) {
         if (enabled == (cat != null)) return;
         if (cat != null) cat.stop();
         cat = enabled ? new CatOverlay() : null;
+        if (cat != null) cat.setPreviewLayout(previewLayout);
         updateCat();
         keyboard.discardDisplayList();
         dirty = true;
@@ -277,9 +296,14 @@ final class KeyboardPreview extends View {
         postInvalidateOnAnimation();
     }
 
+    private void describePreview() {
+        String name = previewLayout == CatLayout.T9 ? "九宫格" : "全键盘";
+        setContentDescription("键盘效果预览，" + name + "，横拖调光，" + (expanded ? "收起底排" : "展开底排"));
+    }
+
     private void geometryChanged() {
         cancelPress();
-        setContentDescription(expanded ? "键盘效果预览，横拖调光，收起底排" : "键盘效果预览，横拖调光，展开底排");
+        describePreview();
         wallpaper.discardDisplayList();
         keyboard.discardDisplayList();
         dirty = true;
@@ -331,18 +355,20 @@ final class KeyboardPreview extends View {
                 keyboard.endRecording();
             }
         }
+        boolean nine = previewLayout == CatLayout.T9;
         if (dirty || material == null) {
             if (material == null) {
                 material = new GlassMaterial();
                 ownsMaterial = true;
             }
-            material.configure(WIDTH, HEIGHT, 0, 28f, true, light, style, backspaceIcon);
-            material.setHints(1f, -1f);
+            material.configure(WIDTH, HEIGHT, 0, 28f, true, light, style, backspaceIcon && !nine);
+            material.setHints(nine ? 2f : 1f, -1f);
             effectDirty = true;
             dirty = false;
         }
         if (effectDirty) {
-            keyboard.setRenderEffect(material.effect(pulse.motion, shownX(), shownY(), bite.motion));
+            keyboard.setRenderEffect(material.effect(nine ? null : pulse.motion, shownX(), shownY(),
+                    nine ? null : bite.motion));
             effectDirty = false;
         }
     }
@@ -383,6 +409,15 @@ final class KeyboardPreview extends View {
             }
             canvas.translate(0, -TOP);
             drawSample(canvas, false);
+        }
+        // The shader's moving lens is exclusive to QWERTY. Nine-key presses
+        // use a fixed cap with a short tint, as in the input method.
+        if (previewLayout == CatLayout.T9 && pulse.motion.depth > 0f) {
+            float x = pulse.motion.x, y = pulse.motion.y;
+            float r = style.roundness * 3.5f;
+            paint.setColor(light ? Color.BLACK : Color.WHITE);
+            paint.setAlpha(Math.round(48f * pulse.motion.depth));
+            canvas.drawRoundRect(x - 121.5f, y - 78, x + 121.5f, y + 78, r, r, paint);
         }
         if (showChrome) {
             if (cat != null) canvas.translate(0,-23);
@@ -492,6 +527,10 @@ final class KeyboardPreview extends View {
         if (!showChrome) drawExpandArrow(c, ink);
         paint.setStyle(Paint.Style.FILL);
         float radius = source ? 17f : style.roundness * 3.5f;
+        if (previewLayout == CatLayout.T9) {
+            drawNineKeys(c, source, cap, ink, radius);
+            return;
+        }
         LinearGradient edge = !source && style.shine > 0 && (tiltX != 0 || tiltY != 0)
                 ? new LinearGradient(-tiltX * 255, -tiltY * 400, tiltX * 255, tiltY * 400,
                 0x70334a60, 0xe0ffffff, Shader.TileMode.CLAMP) : null;
@@ -508,11 +547,11 @@ final class KeyboardPreview extends View {
         int count = compact && !expanded ? 2 : ROWS.length;
         for (int row = 0; row < count; row++) {
             String letters = ROWS[row];
-            float y = rowY(row);
+            float y = previewLayout.centerY(row, 0f);
             if (row == 2) drawFunctionKey(c, 90, y, true, source, ink, radius);
             paint.setTextSize(67);
             for (int i = 0; i < letters.length(); i++) {
-                float x = keyX(row, i);
+                float x = previewLayout.centerX(row, i);
                 float amount = source ? 0f : pressAmount(x, y);
                 int save = amount == 0f ? -1 : c.save();
                 if (save >= 0) {
@@ -573,6 +612,45 @@ final class KeyboardPreview extends View {
         if (expanded) drawBottomRow(c, source, cap, ink, radius);
     }
 
+    private void drawNineKeys(Canvas c, boolean source, int cap, int ink, float radius) {
+        int rows = compact && !expanded ? 2 : NINE_KEYS.length;
+        float bottom = previewLayout.centerY(rows - 1, 0f) + 78;
+        paint.setColor(source ? 0xffb7bcc4 : light ? 0xffe7ebef : 0x42ffffff);
+        c.drawRoundRect(15, 203, 226, bottom, radius, radius, paint);
+        paint.setColor(ink);
+        paint.setTextSize(52);
+        for (int i = 0; i < PUNCTUATION.length; i++) {
+            float y = 203 + (i + .5f) * (bottom - 203) / PUNCTUATION.length;
+            c.drawText(PUNCTUATION[i], 120, y + 18, paint);
+            if (i > 0) {
+                float edge = 203 + i * (bottom - 203) / PUNCTUATION.length;
+                paint.setAlpha(38);
+                c.drawRect(18, edge - 1, 223, edge + 1, paint);
+                paint.setColor(ink);
+            }
+        }
+        for (int row = 0; row < rows; row++) {
+            float y = previewLayout.centerY(row, 0f);
+            paint.setTextSize(56);
+            for (int col = 0; col < previewLayout.columns(row); col++) {
+                float x = previewLayout.centerX(row, col);
+                paint.setColor(cap);
+                c.drawRoundRect(x - 123, y - 81, x + 122, y + 78, radius, radius, paint);
+                paint.setColor(ink);
+                c.drawText(NINE_KEYS[row][col], x, y + 19, paint);
+            }
+            if (row == 0) drawFunctionKey(c, 1150.5f, y, false, source, ink, radius);
+            else drawBottomKey(c, 1150.5f, y, 211, row == 1 ? "重输" : "☺", source, cap, ink, radius);
+        }
+        if (expanded) {
+            drawBottomKey(c, 120.5f, 827, 211, "符号", source, cap, ink, radius);
+            drawBottomKey(c, 328.5f, 827, 163, "123", source, cap, ink, radius);
+            drawBottomKey(c, 636, 827, 410, "空格", source, cap, ink, radius);
+            drawBottomKey(c, 943, 827, 162, "拼", source, cap, ink, radius);
+            drawBottomKey(c, 1150.5f, 827, 211, "确定", source, cap, ink, radius);
+        }
+    }
+
     /** 独立胶囊样式的底排展开/收起按钮，与候选栏箭头明确区分。 */
     private void drawExpandBadge(Canvas c) {
         paint.setStyle(Paint.Style.FILL);
@@ -608,7 +686,8 @@ final class KeyboardPreview extends View {
     private void drawFunctionKey(Canvas c, float x, float y, boolean shift, boolean source, int ink, float radius) {
         int face = !shift && trackingDelete ? 0xfffcfcfc : 0xffb7bcc4;
         paint.setColor(source ? face : light ? 0xffdae1e9 : 0x48ffffff);
-        c.drawRoundRect(x - 76, y - 78, x + 76, y + 75, radius, radius, paint);
+        float half = previewLayout == CatLayout.T9 ? 105.5f : 76f;
+        c.drawRoundRect(x - half, y - 78, x + half, y + 75, radius, radius, paint);
         int save = c.save();
         c.translate(x, y - 2);
         paint.setColor(ink);
@@ -623,7 +702,7 @@ final class KeyboardPreview extends View {
             path.lineTo(13, 26);
             path.lineTo(-13, 26);
             path.lineTo(-13, 4);
-        } else if (!source && backspaceIcon) {
+        } else if (!source && backspaceIcon && previewLayout == CatLayout.QWERTY) {
             c.translate(-0.5f, 2f);
             Paint.Join join = paint.getStrokeJoin();
             paint.setStrokeJoin(Paint.Join.ROUND);
@@ -665,7 +744,9 @@ final class KeyboardPreview extends View {
 
     private void drawBottomKey(Canvas c, float x, float y, float width, String label,
                                boolean source, int cap, int ink, float radius) {
-        paint.setColor("空格".equals(label) ? cap : source ? 0xffb7bcc4 : light ? 0xffe7ebef : 0x42ffffff);
+        boolean plain = "空格".equals(label) || (previewLayout == CatLayout.T9
+                && ("123".equals(label) || "拼".equals(label)));
+        paint.setColor(plain ? cap : source ? 0xffb7bcc4 : light ? 0xffe7ebef : 0x42ffffff);
         c.drawRoundRect(x - width / 2, y - 78, x + width / 2, y + 75, radius, radius, paint);
         paint.setColor(ink);
         if ("☺".equals(label)) {
@@ -788,20 +869,26 @@ final class KeyboardPreview extends View {
         float u = x * WIDTH / getWidth();
         float v = y * crop() / getHeight() + TOP;
         int count = compact && !expanded ? 2 : ROWS.length;
+        if (previewLayout == CatLayout.T9) {
+            int slot = previewLayout.slot(u, v, 0f);
+            if (slot < 0 || slot / 10 >= count) return false;
+            return pressKey(slot / 10, slot % 10);
+        }
         for (int row = 0; row < count; row++) {
-            float cy = rowY(row);
+            float cy = previewLayout.centerY(row, 0f);
             if (Math.abs(v - cy) > 77f) continue;
-            String letters = ROWS[row];
-            for (int i = 0; i < letters.length(); i++) {
-                float cx = keyX(row, i);
-                if (Math.abs(u - cx) <= 55f) {
-                    if (pressEnabled) pulse.down(cx, cy);
-                    if (cat != null) cat.down(cx, cy);
-                    return true;
-                }
+            for (int i = 0; i < previewLayout.columns(row); i++) {
+                if (Math.abs(u - previewLayout.centerX(row, i)) <= 55f) return pressKey(row, i);
             }
         }
         return false;
+    }
+
+    private boolean pressKey(int row, int column) {
+        float x = previewLayout.centerX(row, column), y = previewLayout.centerY(row, 0f);
+        if (pressEnabled) pulse.down(x, y);
+        if (cat != null) cat.down(x, y);
+        return true;
     }
 
     private float pressAmount(float x, float y) {
@@ -810,8 +897,8 @@ final class KeyboardPreview extends View {
     }
 
     private boolean backspaceAt(float x, float y) {
-        if (!backspaceIcon || !pressEnabled || !useShader || (compact && !expanded)
-                || getWidth() <= 0 || getHeight() <= 0) return false;
+        if (previewLayout != CatLayout.QWERTY || !backspaceIcon || !pressEnabled || !useShader
+                || (compact && !expanded) || getWidth() <= 0 || getHeight() <= 0) return false;
         return Math.abs(x * WIDTH / getWidth() - 1182f) <= 76f
                 && Math.abs(y * crop() / getHeight() + TOP - 651f) <= 76f;
     }
@@ -830,13 +917,5 @@ final class KeyboardPreview extends View {
         bite.cancel();
         setPressed(false);
         pulse.cancel();
-    }
-
-    private static float rowY(int row) {
-        return row == 0 ? 281f : row == 1 ? 466f : 651f;
-    }
-
-    private static float keyX(int row, int index) {
-        return CatMotion.keyX(row,index);
     }
 }

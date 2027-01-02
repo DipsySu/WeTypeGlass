@@ -37,7 +37,7 @@ final class CatRoute {
     // A tap keeps the in-flight arc and discards only the later, unstarted jumps.
     void landNext() { count = leg; }
 
-    void plan(Random random, int rows) {
+    void plan(Random random, int rows, CatLayout layout) {
         Point origin = points[0];
         origin.x = to.x;
         origin.row = to.row;
@@ -58,7 +58,7 @@ final class CatRoute {
             } else {
                 end.row = random.nextBoolean() ? start.row-1 : start.row+1;
             }
-            end.x = destination(random, rows, start, end.row, avoid);
+            end.x = destination(random, layout, rows, start, end.row, avoid);
             float dx = end.x - start.x;
             end.facing = Math.signum(dx) * .48f;
             int length = rows == 1 ? CatMotion.HOP_MS
@@ -71,18 +71,21 @@ final class CatRoute {
 
     private static int id(Point point) { return 1272*point.row + (int)point.x; }
 
-    private static float destination(Random random, int rows, Point start, int row, int avoid) {
-        int width = row == 0 ? 10 : row == 1 ? 9 : 7;
-        int margin = rows == 1 ? 1 : 0;
+    private static float destination(Random random, CatLayout layout, int rows, Point start, int row, int avoid) {
+        int width = layout.columns(row);
+        int margin = rows == 1 && layout == CatLayout.QWERTY ? 1 : 0;
         int weights = 0;
         float target = start.x;
         for (int i = margin; i < width-margin; i++) {
-            float x = CatMotion.keyX(row,i);
+            float x = layout.centerX(row,i);
             float dx = x-start.x;
-            if (Math.abs(dx) < (row == start.row ? 120 : 50) || Math.abs(dx) > 378
-                    || 1272*row + (int)x == avoid) continue;
+            if (1272*row + (int)x == avoid) continue;
+            if (layout == CatLayout.T9) {
+                // Aligned columns permit a vertical hop. Never jump in place.
+                if (row == start.row ? dx == 0f : Math.abs(dx) > 266f) continue;
+            } else if (Math.abs(dx) < (row == start.row ? 120 : 50) || Math.abs(dx) > 378) continue;
             // Prefer to keep running in one direction; leave room for an occasional turn.
-            int weight = dx*start.facing > 0 ? 3 : 2;
+            int weight = dx == 0f || Math.abs(dx) > 378f ? 1 : dx*start.facing > 0 ? 3 : 2;
             weights += weight;
             if (random.nextInt(weights) < weight) target = x;
         }

@@ -26,6 +26,7 @@ interface StudioHost {
     void onStyleMutated(boolean recolor, boolean updateProfiles);
     boolean backspaceIcon();
     boolean keyCat();
+    void onPreviewLayoutChanged(CatLayout layout);
     void onKeyCatToggled(boolean enabled);
     void onPressToggled(boolean enabled);
     void onBackspaceIconToggled(boolean enabled);

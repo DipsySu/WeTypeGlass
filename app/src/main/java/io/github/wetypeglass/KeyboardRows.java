@@ -4,6 +4,10 @@ package io.github.wetypeglass;
 final class KeyboardRows {
     private KeyboardRows() {}
 
+    static boolean pinyinNine(String name) {
+        return "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S1ChineseT9Keyboard".equals(name);
+    }
+
     static boolean qwerty(String name) {
         final String prefix = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.";
         return (prefix+"S2ChineseQwertyKeyboard").equals(name) || (prefix+"S3EnglishQwertyKeyboard").equals(name)

@@ -5,12 +5,11 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /** Finite poses in the same 1272-wide design space as the glass and key bubbles. */
 final class CatMotion {
-    enum Posture { HIDDEN, PERCHED, TUCKED }
-
     static final float X = 636f, Y = 215f;
     static final int TAP_MS = 366, HOP_MS = 506;
     static final float REST = 27f;
     final CatRoute route = new CatRoute();
+    CatLayout layout = CatLayout.QWERTY;
     private final Random random;
     // Until the overlay has measured the available space only the top ledge is safe.
     private int rows = 1;
@@ -24,30 +23,24 @@ final class CatMotion {
     int idleDelay() { return 2300 + random.nextInt(2101); }
 
     static int visibleRows(float height, float extra) {
-        for (int row=2; row>0; row--) {
-            if (height >= centerY(row,extra)+58f+.22f*extra) return row+1;
-        }
-        return 1;
+        return CatLayout.QWERTY.visibleRows(height,extra);
     }
 
     void setRows(int visible) {
+        setLayout(layout,visible);
+    }
+
+    boolean setLayout(CatLayout next, int visible) {
         if (visible < 1 || visible > 3) throw new IllegalArgumentException("letter rows");
-        if (rows != visible) {
-            rows = visible;
-            clear();
-        }
+        if (layout == next && rows == visible) return false;
+        layout = next;
+        rows = visible;
+        clear();
+        return true;
     }
 
     static float keyX(int row, int column) {
-        return switch (row) {
-            case 0 -> 69f + 126f*column + Math.min(column,1);
-            case 1 -> 131f + 126f*column;
-            default -> 256f + 126f*column + Math.min(column,2);
-        };
-    }
-
-    static float centerY(int row, float extra) {
-        return 281f + 185f*row + (row+.5f)*extra;
+        return CatLayout.QWERTY.centerX(row,column);
     }
 
     static final class Paw {
@@ -63,12 +56,17 @@ final class CatMotion {
             rest();
         }
 
-        void begin(float destX, float destY, int row, float extra, float origin, int sourceRow) {
+        void begin(float destX, float destY, int row, float extra, float origin, int sourceRow,
+                   CatLayout layout, float offset) {
             System.arraycopy(guides, 0, start, 0, guides.length);
             float side = destX < home ? 1f : -1f;
             boolean up = row < sourceRow;
             float edge = destX + side*(up ? 39f : 53f);
-            if (row == sourceRow-1 && row >= 0 && Math.abs(destX) < 85f) {
+            if (layout == CatLayout.T9) {
+                // All three T9 rows share a gutter. Keep the long sleeve clear
+                // of wide legends such as PQRS, even on a two-floor reach.
+                edge = destX-offset + 133f*(offset == 0f ? side : Math.signum(offset));
+            } else if (row == sourceRow-1 && row >= 0 && Math.abs(destX) < 85f) {
                 // The letter directly overhead needs an elbow around the outside ear.
                 edge = Math.copySign(76f,home);
             }
@@ -81,11 +79,14 @@ final class CatMotion {
                 // Walk the actual rows between the shoulder and the target. When
                 // reaching up, curl around the lower rim instead of crossing its letter.
                 int i = up ? Math.max(sourceRow-1-r,row) : Math.min(sourceRow+r,row);
-                float gap = i == 0 ? 133f : 194f;
-                float ideal = edge + side*Math.min(Math.abs(home-edge),62f*Math.abs(row-i));
-                float via = gap + 126f*Math.round((ideal+origin-gap)/126f) - origin;
-                end[2*r] = i == row ? edge : via;
-                end[2*r+1] = centerY(i,extra)-Y + (up ? (i == row ? 69f : 8f) : -8f);
+                float via = edge;
+                if (i != row && layout == CatLayout.QWERTY) {
+                    float gap = i == 0 ? 133f : 194f;
+                    float ideal = edge + side*Math.min(Math.abs(home-edge),62f*Math.abs(row-i));
+                    via = gap + 126f*Math.round((ideal+origin-gap)/126f) - origin;
+                }
+                end[2*r] = via;
+                end[2*r+1] = layout.centerY(i,extra)-Y + (up ? (i == row ? 69f : 8f) : -8f);
             }
             fromStretch = stretch;
             fromX = x;
@@ -143,25 +144,24 @@ final class CatMotion {
     final Paw left = new Paw(-REST), right = new Paw(REST);
     float lift, lean, look, pitch, roll, blink, squash, tail, duck;
     private float fromLean, fromLift, fromLook, fromPitch, fromRoll, fromDuck;
-    private float reachOrigin, targetX, targetY, rowPitch;
+    private float reachOrigin, targetX, targetY, rowExtra;
     private int held = -1;
     private boolean tapping;
 
     // Only recognised letter positions can move a paw. Menus, the bottom row and
     // unrecognised popups have no target. Keep no label or history of positions.
     boolean down(float x, float y, float extra) {
-        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(extra)
-                || extra < -21f || extra > 33f) return false;
-        int row = Math.round((y - 281f - extra * .5f) / (185f + extra));
-        if (row < 0 || row > 2) return false;
-        float center = centerY(row,extra);
-        float first = row == 0 ? 69f : row == 1 ? 131f : 256f;
-        int column = Math.round((x - first) / 126f);
-        if (column < 0 || column >= (row == 0 ? 10 : row == 1 ? 9 : 7)) return false;
-        float key = keyX(row,column);
-        if (Math.abs(x - key) > 55f || Math.abs(y - center) > 68f) return false;
-        int slot = row * 10 + column;
-        if (held == slot) return false; // layout pass for a bubble already shown
+        int slot = layout.slot(x,y,extra);
+        if (slot < 0 || held == slot) return false;
+        int row = slot/10, column = slot%10;
+        float center = layout.centerY(row,extra);
+        float key = layout.centerX(row,column);
+        int sourceRow = Math.round(route.row() - .40f*route.air);
+        // On T9 the key directly overhead lines up with both ears. Land the
+        // mitten beside them, still well inside the same wide key.
+        float offset = layout == CatLayout.T9 && row == sourceRow-1 && Math.abs(key-perchX)<76f
+                ? (key < perchX || (key == perchX && column == 2) ? -82f : 82f) : 0f;
+        key += offset;
         held = slot;
         // Restart the finite tap clock without restarting or truncating a hop in flight.
         tapping = true;
@@ -170,7 +170,7 @@ final class CatMotion {
         reachOrigin = perchX;
         targetX = key;
         targetY = center;
-        rowPitch = 185f + extra;
+        rowExtra = extra;
         fromLean = lean;
         fromLift = lift - 17f*route.air;
         fromLook = look;
@@ -180,9 +180,9 @@ final class CatMotion {
         Paw reach = key < perchX ? left : right;
         Paw retract = reach == left ? right : left;
         // The pads land on the lower half of the cap, leaving the legend readable.
-        int sourceRow = Math.round(route.row() - .40f*route.air);
-        reach.begin(key - perchX, center - Y + 38f + .22f*extra, row, extra, perchX,sourceRow);
-        retract.begin(retract.home, 0f, -1, 0f, perchX,sourceRow);
+        float pad = layout == CatLayout.T9 ? 42f : 38f;
+        reach.begin(key-perchX,center-Y+pad+.22f*extra,row,extra,perchX,sourceRow,layout,offset);
+        retract.begin(retract.home,0f,-1,0f,perchX,sourceRow,layout,0f);
         return true;
     }
 
@@ -192,7 +192,7 @@ final class CatMotion {
 
     boolean jump() {
         if (held >= 0 || tapping || route.active()) return false;
-        route.plan(random, rows);
+        route.plan(random, rows, layout);
         flightOffset = 0;
         return true;
     }
@@ -215,7 +215,8 @@ final class CatMotion {
         float in = smooth(ms / 84f);
         float hold = 1f - smooth((ms - 140f) / 226f);
         float dx = targetX-perchX;
-        float dy = targetY-Y - route.row()*rowPitch + route.air*65f;
+        float a = layout.rise(route.from.row,rowExtra), b = layout.rise(route.to.row,rowExtra);
+        float dy = targetY-Y - (a+(b-a)*route.progress) + route.air*65f;
         float aim = signed(dx/230f);
         float vertical = signed((dy+18f)/165f);
         look = follow(fromLook,aim,in,hold,route.gaze);
@@ -236,7 +237,7 @@ final class CatMotion {
 
     void clear() {
         up();
-        perchX = rows == 1 ? X : keyX(0,random.nextBoolean() ? 4 : 5);
+        perchX = rows == 1 || layout == CatLayout.T9 ? X : keyX(0,random.nextBoolean() ? 4 : 5);
         route.clear(perchX);
         settle();
     }

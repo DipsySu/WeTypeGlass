@@ -2503,6 +2503,31 @@ def check_adjusted_five_columns():
             assert np.all((-gutters if t9 else gutters)>12), (step,night,t9,gutters)
 
 
+def check_t9_held_middle():
+    # The middle cap is also a layout probe. Its pressed paint must leave
+    # the eight neighbours intact, without accepting a broken column gutter.
+    for step,night in product((-16,0,28),(False,True)):
+        gap,modifier,paper = ([32]*3,65,95) if night else ([215,217,223],[183,188,196],252)
+        board = np.full((1008+4*step,1272,4),gap+[255],np.uint8)
+        board[203:725+3*step,15:226,:3] = modifier
+        for i,base in enumerate((203,383,565)):
+            y = base+i*step
+            for a,b in ((247,492),(513,758),(779,1024)):
+                board[y:y+159+step,a:b,:3] = paper
+        for a,b in ((247,410),(431,841),(862,1024)):
+            board[746+3*step:905+4*step,a:b,:3] = paper
+
+        def neighbour():
+            return render(board,True,0,3.5,(234,200,401,292),not night,
+                          row_extra=step,panel_hint=2.)[200:292,234:401]
+
+        idle = neighbour()
+        board[383+step:542+2*step,513:758,:3] = modifier
+        assert np.array_equal(idle,neighbour()), (step,night,"JKL flattened its neighbours")
+        board[400+step:450+step,761:774,:3] = paper
+        assert not np.array_equal(idle,neighbour()), (step,night,"missing column gutter accepted")
+
+
 def check_adjusted_candidates():
     # Each expanded delete key is the final fifth of the resized page.
     for step,day,pinyin in product((-16,28),(False,True),(False,True)):

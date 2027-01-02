@@ -93,27 +93,38 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
         if (verified && pages != null) tryout.bind(service);
     }
 
-    /** Only the fully visible, full-width letter page. Hide during transitions. */
+    /** The two pages have different paint signals. A number pad is neither. */
     boolean fullLetterPage() {
-        if (!verified || pages == null || !pages.isShown() || pages.getWidth() != frame.getWidth()) return false;
-        boolean found = false;
+        View keys = catKeyboard();
+        return keys != null && KeyboardRows.qwerty(keys.getClass().getName());
+    }
+
+    View nineKeyPage() {
+        View keys = catKeyboard();
+        return keys != null && KeyboardRows.pinyinNine(keys.getClass().getName()) ? keys : null;
+    }
+
+    View catKeyboard() {
+        if (!verified || pages == null || !pages.isShown() || pages.getWidth() != frame.getWidth()) return null;
+        View found = null;
         for (int i = 0; i < pages.getChildCount(); i++) {
             View layer = pages.getChildAt(i);
             if (layer.getVisibility() != View.VISIBLE || layer.getAlpha() == 0f) continue;
-            if (found || layer.getAlpha() != 1f || layer.getTranslationY() != 0f
-                    || !(layer instanceof ViewGroup group) || group.getChildCount() != 1) return false;
+            if (found != null || layer.getAlpha() != 1f || layer.getTranslationX() != 0f
+                    || layer.getTranslationY() != 0f
+                    || !(layer instanceof ViewGroup group) || group.getChildCount() != 1) return null;
             View keys = group.getChildAt(0);
             if (!keys.isShown() || keys.getWidth() != frame.getWidth() || keys.getHeight() <= 0
-                    || !KeyboardRows.qwerty(keys.getClass().getName())) return false;
-            found = true;
+                    || keys.getAlpha() != 1f || keys.getTranslationX() != 0f
+                    || keys.getTranslationY() != 0f) return null;
+            String name = keys.getClass().getName();
+            if (!KeyboardRows.qwerty(name) && !KeyboardRows.pinyinNine(name)) return null;
+            found = keys;
         }
         return found;
     }
 
-    CatMotion.Posture catPosture() {
-        if (!fullLetterPage()) return CatMotion.Posture.HIDDEN;
-        return outgoingHeader(true) ? CatMotion.Posture.PERCHED : CatMotion.Posture.TUCKED;
-    }
+    boolean catTucked() { return !outgoingHeader(true); }
 
     private void finishToolbarEdit() {
         ViewGroup row = toolbar;

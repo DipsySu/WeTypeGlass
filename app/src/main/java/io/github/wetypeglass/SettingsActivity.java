@@ -156,6 +156,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         stage.addView(statusBanner, bannerLp);
 
         preview = new KeyboardPreview(this);
+        if (bundle != null && bundle.getBoolean("previewNine")) preview.setPreviewLayout(CatLayout.T9);
         preview.setBackspaceIcon(backspaceIcon);
         preview.setKeyCat(keyCat);
         preview.setElevation(ui.dp(6));
@@ -392,7 +393,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
             case StudioState.THEMES -> themesTab.bind(state, ui);
             case StudioState.GRADIENT -> gradientTab.bind(state, ui);
             case StudioState.GLASS -> glassTab.bind(state, ui);
-            case StudioState.KEYS -> keysTab.bind(state, ui, backspaceIcon, keyCat);
+            case StudioState.KEYS -> keysTab.bind(state, ui, backspaceIcon, keyCat, preview.previewLayout());
         }
     }
 
@@ -682,6 +683,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
                 backspaceIcon = false;
                 writeBackspaceIcon(false);
                 preview.setBackspaceIcon(false);
+                preview.setPreviewLayout(CatLayout.QWERTY);
                 onKeyCatToggled(false);
                 updateBackdropButton();
                 setTheme(ThemeSettings.DEFAULT);
@@ -852,6 +854,12 @@ public final class SettingsActivity extends Activity implements StudioHost {
     public boolean keyCat() { return keyCat; }
 
     @Override
+    public void onPreviewLayoutChanged(CatLayout layout) {
+        preview.setPreviewLayout(layout);
+        bindActiveTab();
+    }
+
+    @Override
     public void onKeyCatToggled(boolean enabled) {
         if (enabled == keyCat) return;
         keyCat = enabled;
@@ -942,6 +950,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         out.putInt("tab", state.tab);
         out.putInt("backdrop", state.backdrop);
         out.putBoolean("expanded", preview.isExpanded());
+        out.putBoolean("previewNine", preview.previewLayout() == CatLayout.T9);
         super.onSaveInstanceState(out);
     }
 

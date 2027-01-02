@@ -11,7 +11,7 @@ public class View {
     public View pages, strip, parent;
     public Runnable pending;
     public final ViewTreeObserver tree = new ViewTreeObserver();
-    private float alpha = 1f, translationY;
+    private float alpha = 1f, translationX, translationY;
 
     public View findViewById(int id) { return id == Resources.PAGES ? pages : strip; }
     public int getWidth() { return w; }
@@ -22,6 +22,8 @@ public class View {
     public int getLayoutDirection() { return LAYOUT_DIRECTION_LTR; }
     public float getAlpha() { return alpha; }
     public void setAlpha(float value) { alpha = value; }
+    public float getTranslationX() { return translationX; }
+    public void setTranslationX(float value) { translationX = value; }
     public float getTranslationY() { return translationY; }
     public void setTranslationY(float value) { translationY = value; }
     public boolean isShown() {

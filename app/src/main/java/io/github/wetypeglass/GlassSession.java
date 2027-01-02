@@ -144,10 +144,6 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         return tone.daylight(service, editor, systemLight);
     }
 
-    private CatMotion.Posture catPosture() {
-        return allowCat() ? tools.catPosture() : CatMotion.Posture.HIDDEN;
-    }
-
     private boolean allowCat() {
         EditorInfo editor = service.getCurrentInputEditorInfo();
         if (editor == null) return false;
@@ -155,6 +151,35 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 && ("wetypeglass.test.light".equals(editor.privateImeOptions)
                 || "wetypeglass.test.dark".equals(editor.privateImeOptions));
         return EditorTone.allowTextEffects(editor.inputType, editor.imeOptions, trial);
+    }
+
+    /** Host-specific page and paint checks stay outside the standalone preview. */
+    private final class CatPage implements CatOverlay.Page {
+        private final NineKeyFeedback nine = new NineKeyFeedback(this::paint);
+        private View active;
+
+        @Override public CatLayout update(boolean ready) {
+            View keys = ready && allowCat() ? tools.catKeyboard() : null;
+            if (active != null && keys != null && active != keys) cat.cancel();
+            active = keys;
+            boolean t9 = keys != null && KeyboardRows.pinyinNine(keys.getClass().getName());
+            boolean verified = nine.update(t9 ? keys : null,frame,top,rowExtra);
+            if (t9) return verified ? CatLayout.T9 : null;
+            return keys == null ? null : CatLayout.QWERTY;
+        }
+
+        private void paint(View keys, int index, boolean pressed) {
+            // A short tap can arrive between traversals, including after an editor switch.
+            if (keys != active || (pressed && (!allowCat() || tools.nineKeyPage() != keys))) return;
+            cat.ninePaint(index,pressed);
+        }
+
+        @Override public boolean tucked() { return tools.catTucked(); }
+
+        @Override public void stop() {
+            active = null;
+            nine.stop();
+        }
     }
 
     private float detectPanelHint(View root, int depth) {
@@ -411,7 +436,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 }
                 if (showCat) {
                     cat = new CatOverlay();
-                    cat.start(frame, inset, extra, daylight, this::catPosture);
+                    cat.start(frame, inset, extra, daylight, new CatPage());
                 }
                 bubbles.start(root, frame, inset, daylight, style, ordinary && pressEnabled ? pulse : null,
                         style.gravityActive() ? flow : null, tiltX, tiltY, extra, cat);

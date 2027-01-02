@@ -35,18 +35,18 @@ final class KeyCat {
 
     private float size, feet, bodyX, air, heading, tailSide, padScale;
 
-    private static float ledge(int row, float extra, float tuck) {
-        return row*(185f+extra) + (row == 0 ? 16f+5f*tuck : 5f) + Math.min(0f,extra*.5f);
+    private static float ledge(CatLayout layout, int row, float extra, float tuck) {
+        return layout.rise(row,extra) + (row == 0 ? 16f+5f*tuck : 5f) + Math.min(0f,extra*.5f);
     }
 
     void draw(Canvas c, CatMotion m, boolean light, float tuck, float rowExtra) {
         CatRoute trip = m.route;
-        float ground = ledge(0,rowExtra,tuck);
-        float a = ledge(trip.from.row,rowExtra,tuck);
-        float b = ledge(trip.to.row,rowExtra,tuck);
+        float ground = ledge(m.layout,0,rowExtra,tuck);
+        float a = ledge(m.layout,trip.from.row,rowExtra,tuck);
+        float b = ledge(m.layout,trip.to.row,rowExtra,tuck);
         float upper = 139f + 28f*tuck;
         float headroom = 14f - tuck*10f;
-        float lowerSpace = CatMotion.Y + ledge(1,rowExtra,tuck) - CatMotion.centerY(0,rowExtra) - 32f;
+        float lowerSpace = CatMotion.Y + ledge(m.layout,1,rowExtra,tuck) - m.layout.centerY(0,rowExtra) - 32f;
         float lowerRise = Math.min(29f,lowerSpace*.27f);
         float apex = Math.min(trip.from.row,trip.to.row) == 0 ? headroom : lowerRise;
         // Choose the apex above the higher of two roofs. Even a long drop starts
@@ -65,7 +65,7 @@ final class KeyCat {
         feet += 4f*m.duck - Math.min(9f,bounce)*(1f-.70f*tuck*(1f-below));
         float ceiling = upper;
         if (trip.from.row == trip.to.row && trip.from.row > 0)
-            ceiling = CatMotion.centerY(trip.to.row-1,rowExtra)+32f;
+            ceiling = m.layout.centerY(trip.to.row-1,rowExtra)+32f;
         float squash = m.squash + .22f*m.duck;
         float stretch = Math.min(1f-squash,(CatMotion.Y+feet-ceiling)/(92f*size));
         bodyX = m.lean + heading*(5f*air-4f*trip.windup+3f*trip.impact);
