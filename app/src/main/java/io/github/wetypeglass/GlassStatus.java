@@ -3,12 +3,10 @@ package io.github.wetypeglass;
 /** 键盘最近一次绘制的尺寸、模糊方式、模块版本与动态探测命中快照。 */
 final class GlassStatus {
     static final int SOLID = 0, CLEAR = 1, BLURRED = 2;
-    /** A keyboard came up and was left as the host drew it: floating, full screen or too short. */
+    /** 键盘弹出但未套用玻璃（全屏或过矮布局保持原样）。 */
     static final int SKIPPED = 3;
-    /** A keyboard came up and the glass could not be drawn on it at all. */
+    /** 键盘弹出但玻璃渲染初始化失败。 */
     static final int FAILED = 4;
-    /** 兼容旧版比例范围常量（无动态键帽时使用）。 */
-    static final float MIN_TALL = 960f, MAX_TALL = 1060f;
     static final String SELECTION = "status";
     static final long SETTLED = 1000;
     /** 运行时动态探测命中位掩码。 */
@@ -44,19 +42,8 @@ final class GlassStatus {
         return declined && (!drew || without >= SETTLED) ? SKIPPED : -1;
     }
 
-    float tall() {
-        return sheet * 1272f / width;
-    }
-
     boolean hasProbe(int bit) {
         return (probes & bit) != 0;
-    }
-
-    /** 命中动态键帽几何探测或处于经典比例内即视为完整键帽匹配。 */
-    boolean fits() {
-        if (hasProbe(PROBE_KEY_MAP)) return true;
-        float tall = tall();
-        return tall >= MIN_TALL && tall <= MAX_TALL;
     }
 
     String[] encode() {

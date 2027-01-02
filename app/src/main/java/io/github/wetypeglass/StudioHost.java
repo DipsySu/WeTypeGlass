@@ -23,7 +23,6 @@ interface StudioHost {
     boolean backspaceIcon();
     void onPressToggled(boolean enabled);
     void onBackspaceIconToggled(boolean enabled);
-    void onBackdropChanged(int backdrop);
     void onPlaceLight(boolean reset);
     void onCommit();
     void onScrollHint(int deltaDp);

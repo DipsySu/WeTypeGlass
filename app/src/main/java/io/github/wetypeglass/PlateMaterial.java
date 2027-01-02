@@ -19,11 +19,6 @@ final class PlateMaterial {
     private RenderEffect rest;
 
     RenderEffect resting(int width, int height, int top, float radius,
-                         boolean blur, boolean light, GlassStyle style) {
-        return resting(width, height, top, radius, blur, light, style, false);
-    }
-
-    RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style, boolean roundBottom) {
         if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light

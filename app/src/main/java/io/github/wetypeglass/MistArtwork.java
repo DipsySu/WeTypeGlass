@@ -12,7 +12,7 @@ import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
-/** Classic tiles use illustrated landscapes. Painting tiles use the actual palette. */
+/** 经典色卡绘制风景插画，名画渐变色卡直接渲染对应色板。 */
 final class MistArtwork extends Drawable {
     private static final int[][] ART = {
             {0xfffbfcff,0xffe6ebf3,0xffbac8d7,0xff8b98a6},

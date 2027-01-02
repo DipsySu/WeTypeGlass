@@ -71,10 +71,6 @@ public final class ThemeFileTest {
                 new ByteArrayInputStream(LEGACY_MOON_V1.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8)));
         check(moonV1.settings().equals(moonCrlf.settings()), "legacy v1 CRLF");
 
-        byte[] v1Encoded = ThemeFile.encodeV1("晚霞 🌇", settings);
-        ThemeFile.Theme v1Decoded = ThemeFile.decode(new ByteArrayInputStream(v1Encoded));
-        check("晚霞 🌇".equals(v1Decoded.name()) && settings.equals(v1Decoded.settings()), "v1 round trip");
-
         rejects(LEGACY_MOON_V1.replace("WeTypeGlass/1", "WeTypeGlass/2"),
                 ThemeFormatException.Reason.UNSUPPORTED_VERSION, "future v1 header detected");
         rejects(LEGACY_MOON_V1.replace("0,52,", "0,81,"),
@@ -99,8 +95,6 @@ public final class ThemeFileTest {
             check(decoded.settings().equals(named)
                     && Arrays.equals(bytes, ThemeFile.encode(decoded.name(), decoded.settings())),
                     "named palette file " + preset);
-            ThemeFile.Theme decodedV1 = ThemeFile.decode(new ByteArrayInputStream(ThemeFile.encodeV1("名画" + preset, named)));
-            check(decodedV1.settings().equals(named), "named palette v1 " + preset);
         }
 
         rejects(stable.replace("\"version\":2", "\"version\":3"),

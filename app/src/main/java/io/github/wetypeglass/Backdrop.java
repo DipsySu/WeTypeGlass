@@ -19,10 +19,6 @@ final class Backdrop extends Drawable {
         this.failed = failed;
     }
 
-    static boolean available(View frame) {
-        return available(frame, false);
-    }
-
     static boolean available(View frame, boolean floating) {
         View host = resolveHost(frame, floating);
         return host != null && host.getBackground() == null;
@@ -36,10 +32,6 @@ final class Backdrop extends Drawable {
             return frame.getBackground() == null ? frame : null;
         }
         return frame.getParent() instanceof View host ? host : null;
-    }
-
-    static Backdrop attach(View frame, int inset, float radius, int blurPx, Runnable failed) {
-        return attach(frame, inset, radius, blurPx, false, failed);
     }
 
     static Backdrop attach(View frame, int inset, float radius, int blurPx, boolean floating, Runnable failed) {

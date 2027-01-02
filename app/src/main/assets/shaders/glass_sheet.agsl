@@ -377,7 +377,7 @@ half4 main(float2 p) {
     float2 q = p - float2(0.0, origin);
     if (q.y < 0.0 || inputColor.a < 0.012) return inputColor;
     float2 uv = q / max(size, float2(1.0));
-    // 物理光学缩放比例（按实际尺寸自适应，不再锁死 1272 竖屏坐标）。
+    // 光学缩放因子，随键盘实际尺寸自适应。
     float scale = clamp(min(size.x, size.y * 1.25) / 1272.0, 0.48, 1.90);
     float3 c = float3(inputColor.rgb) / max(float(inputColor.a), 0.001);
     float day = daylight;
@@ -441,7 +441,7 @@ half4 main(float2 p) {
                 if (isTool && day > 0.5 && luma(paint) < 0.45 && photoBlend > 0.35) {
                     hasLens = false;
                 }
-                // 动态吃豆人退格图标：按宿主真实 delete 键尺寸等比绘制，不受 1272 坐标与竖屏限制。
+                // 退格键吃豆人图标：按真实退格键尺寸等比绘制。
                 if (backspaceIcon > 0.5 && keyKind == 5 && box.z > 4.0) {
                     float iconScale = min(box.z, box.w) / 74.0;
                     if (all(lessThan(abs(q - box.xy), float2(44.0, 36.0) * iconScale))) {

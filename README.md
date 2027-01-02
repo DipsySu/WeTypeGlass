@@ -6,9 +6,9 @@
 
 为微信输入法换上磨砂玻璃键帽，六套主题随应用切换浅色和深色。
 
-**[下载 2.5.1 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/15-2.5.1/WeTypeGlass-2.5.1.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [主题画廊](https://github.com/DipsySu/WeTypeGlass/blob/main/gallery/README.md) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
+**[下载 2.6.0 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/16-2.6.0/WeTypeGlass-2.6.0.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [主题画廊](https://github.com/DipsySu/WeTypeGlass/blob/main/gallery/README.md) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
 
-<sub>Android 13+　·　LSPosed（libxposed API 102）　·　微信输入法（动态键帽几何与自适应纸色）</sub>
+<sub>Android 13+　·　LSPosed（libxposed API 102）　·　零权限　·　动态键帽几何与自适应纸色</sub>
 
 <p>
   <img src="docs/images/light-green.png" width="48%" alt="浅色键盘，原色玻璃，微信绿首选词">
@@ -19,23 +19,21 @@
 
 </div>
 
-## 2.5.1 有什么新变化
+## 2.6.0 有什么新变化
 
-- **单手键盘**　左右单手模式下，玻璃键帽贴合缩窄后的键位，侧栏图标与底色的对比更清晰。
-- **工具栏与功能区**　调整工具栏配色，提亮深色功能区内图标下方的说明文字。
-- **退格键**　在「按键」中可选「吃豆人退格键（实验）」，默认关闭。支持微信输入法 4.0.2（60201）默认皮肤的竖屏全宽 26 键。开启「液态玻璃按压反馈」和系统动画后，退格图标随按压变化，切换功能区时取消动效。删除手势仍由输入法处理。
-
-**已知限制**　功能区沿用 2.5.0 的切换逻辑。展开或收起时，顶栏与下方键区偶尔仍会短暂不同步。
+- **纯 libxposed API 102 与热重载**　基于 `io.github.libxposed:api:102.0.0` 与 `service:102.0.0` 重构，APK 零权限，静态锁定微信输入法作用域；通过 `RemotePreferences` 实现免重载实时换肤，支持 `autoHotReload` 模块更新免重启微信输入法。
+- **动态去硬编码架构**　运行时自动探测自绘键帽几何、退格键位置与按压状态，支持任意自定义高度、26 键、九宫格、数字、符号、横屏、悬浮键盘与顶栏圆形/胶囊工具按钮；选词态与展开候选网格自动隔离，工具栏横滑逐帧同步。
+- **自适应局部纸色与表情隔离**　每键实时提取纸面底色与文字墨水，兼容官方皮肤与彩色/渐变皮肤并对高纹理壁纸自动保护；表情、贴纸与剪贴板等富媒体面板自动分层，底板保持氛围毛玻璃而上层图片 100% 原色输出。
 
 ## 快速上手
 
-**从正式版升级**　直接覆盖安装，按第 3 步重载输入法。原有外观和收藏会保留。
+**从旧版升级**　需先确保 LSPosed 已支持 **API 102**；直接覆盖安装后首次切入 API 102 需重启一次微信输入法，后续模块更新支持自动热重载。
 
 **从预览版切换**　先导出要保留的 `.wtg` 主题，再停用预览版。正式版有独立的设置和收藏，请只启用一个版本。
 
-1. **安装 APK**　下载并安装上方的 APK。微信输入法选用默认皮肤，另保留一个备用输入法。
-2. **启用模块**　在 LSPosed 启用「微信键盘·雾光」，作用域只勾选 **微信输入法**（`com.tencent.wetype`）。
-3. **重载输入法**　保存正在输入的内容，切到备用输入法。在系统应用设置里强行停止微信输入法，再切回来。
+1. **安装 APK**　下载并安装上方的 APK，保留一个备用输入法。
+2. **启用模块**　在支持 API 102 的 LSPosed 中启用「微信键盘·雾光」，模块已静态锁定作用域为 **微信输入法**（`com.tencent.wetype`）。
+3. **生效**　首次启用时重启一次微信输入法（或强行停止后切回）；后续调整主题实时生效，升级模块自动热重载。
 4. **打开设置**　从 **LSPosed → 模块 → 微信键盘·雾光 → Run（运行）** 进入。雾光没有桌面图标。
 
 ## 自定义外观
@@ -101,9 +99,9 @@
 <details>
 <summary>安装后没变化，或者看不到背景模糊？</summary>
 
-确认只启用了一个雾光版本，作用域只勾选了微信输入法。微信和系统框架无需勾选。按上面的步骤重载输入法，打开一次雾光设置，再调出键盘。
+确认 LSPosed 版本支持 **API 102** 且只启用了一个雾光版本（作用域已静态锁定为微信输入法）。首次启用后重启一次微信输入法，再调出键盘。
 
-回到设置页，点 **右上角 ⋯ → 运行状态**，查看最近一次键盘上报的键位比例、背景模糊和气泡适配情况。系统未开启或不支持跨窗口模糊时，雾光会使用不透明底板。悬浮、全屏等布局可能保留原样。
+回到设置页，点 **右上角 ⋯ → 运行状态**，查看框架连接（`API 102 · RemotePreferences`）、键盘尺寸、背景模糊与五项动态探测状态。系统未开启或不支持跨窗口模糊时，雾光会使用不透明底板；全屏或过矮布局保留原样。
 
 </details>
 

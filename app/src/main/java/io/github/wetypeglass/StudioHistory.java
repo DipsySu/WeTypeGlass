@@ -20,14 +20,13 @@ final class StudioHistory {
 
     ThemeSettings current() { return snapshots.get(position); }
 
-    /** Adds a completed edit. Repeating the current value preserves the redo branch. */
+    /** 记录一次已完成编辑；重复写入当前值时不清空重做分支。 */
     void record(ThemeSettings next) {
         if (next == null || current().equals(next)) return;
         while (snapshots.size() > position + 1) snapshots.remove(snapshots.size() - 1);
         snapshots.add(next);
         position = snapshots.size() - 1;
-        // Keep the most recent 30 reversible edits. original() is intentionally
-        // retained separately for the hold-to-compare interaction.
+        // 仅保留最近 30 步可撤销编辑，original() 独立保存供按住对比使用。
         if (snapshots.size() > MAX_STEPS + 1) {
             snapshots.remove(0);
             position--;

@@ -43,10 +43,6 @@ final class EditorTone {
         checked = pending = false;
     }
 
-    void clearMemory() {
-        packageTones.clear();
-    }
-
     private static boolean eligible(EditorInfo e) {
         if (e == null || e.inputType == InputType.TYPE_NULL
                 || "com.heytap.quicksearchbox".equals(e.packageName)
@@ -129,10 +125,6 @@ final class EditorTone {
             return hostSurfaceTone > 0;
         }
         return systemLight;
-    }
-
-    boolean daylight(InputMethodService service, EditorInfo editor, boolean fallback) {
-        return daylight(service, editor, 0, fallback);
     }
 
     boolean daylight(InputMethodService service, EditorInfo editor, int hostSurfaceTone, boolean fallback) {

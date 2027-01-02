@@ -229,6 +229,14 @@ final class GradientTab {
         return root;
     }
 
+    boolean isCustomExpanded() {
+        return customExpanded;
+    }
+
+    void setCustomExpanded(boolean expanded) {
+        customExpanded = expanded;
+    }
+
     void bind(StudioState state, StudioUi ui) {
         GlassStyle s = state.current();
         collectionSeg.setSelected(state.paintings ? 1 : 0);

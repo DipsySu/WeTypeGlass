@@ -18,13 +18,12 @@ final class TiltFilter {
     void typing(long nanos) {
         holdUntil = nanos + HOLD_NS;
         response = 0f;
-        // Discard any pending, undrawn tilt. Preserve the original grip.
+        // 丢弃尚未绘制的倾角增量，保留原始握持基准。
         x = drawnX;
         y = drawnY;
     }
 
-    // Android's accelerometer axes are fixed to the device's natural orientation.
-    // Express downhill motion in the current display's right/down coordinates.
+    // 将设备自然坐标系加速度映射到当前屏幕方向的右/下位移分量。
     void sample(long nanos, float ax, float ay, float az, int rotation) {
         if (nanos <= last) return;
         if (last != 0 && nanos <= holdUntil) {
@@ -32,7 +31,7 @@ final class TiltFilter {
             return;
         }
         float length = (float)Math.sqrt(ax*ax + ay*ay + az*az);
-        if (!(length > 6f && length < 14f)) return; // free fall, knocks or invalid data
+        if (!(length > 6f && length < 14f)) return; // 过滤跌落、敲击与异常采样
         float right = switch (rotation) {
             case 1 -> ay;
             case 2 -> ax;
@@ -53,14 +52,13 @@ final class TiltFilter {
             last = nanos;
             return;
         }
-        // Pitch stays responsive even when the phone starts nearly upright.
+        // 近乎竖握时俯仰轴仍保持线性响应。
         float dx = clamp((right - baseX) * 0.56f, 0.22f);
         float dy = clamp((down * baseZ - out * baseY) * 0.45f, 0.18f);
         float dt = (nanos - Math.max(last,holdUntil)) * 1e-6f;
         last = nanos;
         if (response < 1f) {
-            // Ease back in on sensor deliveries alone. Even a gap in the
-            // stream contributes at most one 20 Hz step to the recovery.
+            // 仅随传感器事件平滑恢复响应，单次间隔最多计 50ms。
             dt = Math.min(dt,50f);
             response = Math.min(1f,response + dt/240f);
         }

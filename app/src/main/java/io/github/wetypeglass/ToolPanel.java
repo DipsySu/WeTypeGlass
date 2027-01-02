@@ -7,11 +7,7 @@ import android.widget.FrameLayout;
 
 import java.util.function.IntConsumer;
 
-/**
- * 抑制微信输入法展开/收起功能区时字母与功能图标重叠引发的明暗闪动，
- * 并同步向着色器报告功能区双区过渡态（1 = 展开/功能区，-1 = 收起回键盘，0 = 常规）。
- * 纯按页面容器结构识别，不依赖写死的 rl 资源 ID 或 S10SettingsKeyboard 类名。
- */
+/** 抑制功能区展开/收起时的双页重叠闪动，并向着色器同步过渡态（1 展开 / -1 收起 / 0 常规）。 */
 final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
     private static final String KEYBOARD_PREFIX = "com.tencent.wetype.plugin.hld.keyboard.";
     private final PanelMotion motion = new PanelMotion();

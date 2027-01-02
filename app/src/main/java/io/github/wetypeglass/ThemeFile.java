@@ -51,28 +51,6 @@ final class ThemeFile {
         return result;
     }
 
-    /** 供测试和画廊校验使用的旧版 WeTypeGlass/1 规范编码。 */
-    static byte[] encodeV1(String name, ThemeSettings settings) throws IOException {
-        String clean = checkedName(name);
-        if (settings == null) {
-            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Missing theme settings");
-        }
-        int[] values = settings.encode();
-        if (values.length != V1_VALUE_COUNT) {
-            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Unsupported v1 layout");
-        }
-        StringBuilder text = new StringBuilder(V1_MAGIC).append('\n').append(clean).append('\n');
-        for (int index = 0; index < values.length; index++) {
-            if (index != 0) text.append(',');
-            text.append(values[index]);
-        }
-        byte[] result = text.append('\n').toString().getBytes(StandardCharsets.UTF_8);
-        if (result.length > V1_MAX_BYTES) {
-            throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Theme file too large");
-        }
-        return result;
-    }
-
     @SuppressWarnings("unchecked")
     static Theme decode(InputStream stream) throws IOException {
         if (stream == null) {

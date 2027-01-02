@@ -1,6 +1,6 @@
 package io.github.wetypeglass;
 
-/** Project WeType's three-layer crossfade onto one visible page at a time. */
+/** 将功能区三层交叉淡入淡出投影为单页可见切换，避免双页重叠闪烁。 */
 final class PanelMotion {
     private float previous = -1f;
     private int direction;
@@ -9,8 +9,7 @@ final class PanelMotion {
 
     void reset() { previous = -1f; direction = 0; fresh = true; }
 
-    // A second traversal before the next animation tick sees our opaque result,
-    // not a reversal. The host's real endpoints also reset the translation.
+    // 同一帧内重复回调会看到已改写的不透明值，需识别为自有状态而非方向反转。
     boolean owns(float grid, float mask, float keys, float y) {
         return direction != 0 && grid == (direction > 0 ? 1f : 0f)
                 && mask == 1f-grid && keys == mask && y == offset;
@@ -18,21 +17,16 @@ final class PanelMotion {
 
     int sample(float grid, float mask, float keys, float y, int height) {
         if (owns(grid,mask,keys,y)) return 0;
-        // The grid travels about one tenth of the page height. Leave unrelated
-        // fades and horizontal navigation alone.
+        // 仅接管纵向位制约 10% 页高的功能区切换，放行横向翻页与其他淡入淡出。
         if (!(height > 0 && grid >= 0f && grid <= 1f && keys >= 0f && keys <= 1f
                 && Math.abs(grid+keys-1f) < 0.001f && mask == keys
                 && y <= 0f && Math.abs(y+0.10f*height*keys) < 0.03f*height*keys+1f)) {
-            // A later endpoint may finish this unrecognised animation.
-            // Only a newly attached trio can start at an endpoint again.
             fresh = false;
             previous = -1f;
             direction = 0;
             return 0;
         }
-        // On 4.0.2 both pages and the scrim are visible together only
-        // during the handoff. Its first endpoint already tells us which
-        // surface to show. Don't spend a frame redrawing the outgoing page.
+        // 双页与遮罩仅在切页期间同时可见，首端点即可确定切换方向。
         if (grid == 0f || grid == 1f) {
             if (fresh) direction = grid == 0f ? 1 : -1;
             else if (previous != grid) direction = 0;
@@ -41,8 +35,7 @@ final class PanelMotion {
         fresh = false;
         previous = grid;
         originalY = y;
-        // Keep the first row clear of the toolbar and settle early on the
-        // host curve. No extra animator, frame requests or captured content.
+        // 保持首行不顶到工具栏，沿宿主动画曲线提前收稳。
         offset = direction > 0 ? y * keys * keys / 3f : y;
         return direction;
     }

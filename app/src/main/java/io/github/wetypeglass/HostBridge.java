@@ -21,12 +21,7 @@ import java.util.function.Consumer;
 
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * 统一的动态宿主桥接层（纯 libxposed API 102、零版本锁、零混淆名硬编码）：
- * 1. 动态发现可见自绘键盘的键集合与精确绘制 Rect，以及常态顶栏工具按钮 Rect；
- * 2. 通过 XposedInterface 观察键对象绘制状态切换（normal <-> press），支持多会话（贴底+悬浮）并发与热重载清理；
- * 3. 对无 Map 字段的非键盘大视图做结构级负缓存，避免非自绘面板每帧重复反射扫描。
- */
+/** 宿主自绘键盘与顶栏按钮的动态几何采集器及按压状态桥接。 */
 final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     static final int PROBE_KEY_MAP = GlassStatus.PROBE_KEY_MAP;
     static final int PROBE_PRESS_HOOK = GlassStatus.PROBE_PRESS_HOOK;
@@ -128,7 +123,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         int originLeft = framePos[0];
         int originTop = framePos[1] + inset;
 
-        View kb = findVisibleSelfDrawKeyboard(frame, sheetW, sheetH);
+        View kb = findVisibleSelfDrawKeyboard(frame, currentKeyboard, sheetW, sheetH);
         SelfDrawSchema schema = null;
         if (kb != null) {
             schema = resolveSchema(kb);
@@ -342,7 +337,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             if (frame.isShown()) {
                 int sheetW = frame.getWidth();
                 int sheetH = frame.getHeight() - inset;
-                View kb = findVisibleSelfDrawKeyboard(frame, sheetW, sheetH);
+                View kb = findVisibleSelfDrawKeyboard(frame, currentKeyboard, sheetW, sheetH);
                 if (needsSnapshotRefresh(kb, sheetW, sheetH)) {
                     refreshSnapshot(true);
                 }
@@ -459,10 +454,39 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         }
     }
 
-    /** 查找当前可见的自绘键盘 View（带无 Map 字段结构级负缓存，避免非自绘面板每帧全量反射）。 */
-    private static View findVisibleSelfDrawKeyboard(View root, int sheetW, int sheetH) {
+    /** 查找当前可见的自绘键盘 View（优先 O(1) 复用当前顶层可见键盘，失效时再做带负缓存的树扫描）。 */
+    private static View findVisibleSelfDrawKeyboard(View root, View cached, int sheetW, int sheetH) {
         if (root == null || !root.isShown() || root.getAlpha() < 0.5f) return null;
+        if (cached != null && cached.isAttachedToWindow() && cached.isShown()
+                && cached.getVisibility() == View.VISIBLE && cached.getAlpha() >= 0.5f
+                && cached.getWidth() >= sheetW * 0.55f && cached.getHeight() >= sheetH * 0.42f
+                && SCHEMAS.containsKey(cached.getClass())
+                && isTopVisibleUnder(cached, root)) {
+            return cached;
+        }
         return searchSelfDraw(root, sheetW, sheetH, 0);
+    }
+
+    private static boolean isTopVisibleUnder(View child, View ancestor) {
+        View cur = child;
+        for (android.view.ViewParent p = child.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof ViewGroup g) {
+                int idx = g.indexOfChild(cur);
+                for (int i = idx + 1; i < g.getChildCount(); i++) {
+                    View above = g.getChildAt(i);
+                    if (above.isShown() && above.getVisibility() == View.VISIBLE
+                            && above.getAlpha() >= 0.5f
+                            && above.getWidth() >= cur.getWidth() * 0.8f
+                            && above.getHeight() >= cur.getHeight() * 0.8f) {
+                        return false;
+                    }
+                }
+            }
+            if (p == ancestor) return true;
+            if (!(p instanceof View v)) return false;
+            cur = v;
+        }
+        return false;
     }
 
     private static View searchSelfDraw(View v, int sheetW, int sheetH, int depth) {

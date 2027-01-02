@@ -41,25 +41,7 @@ final class KeySpec {
         return Math.max(0, bottom - top);
     }
 
-    float centerX() {
-        return (left + right) * 0.5f;
-    }
-
-    float centerY() {
-        return (top + bottom) * 0.5f;
-    }
-
-    float halfWidth() {
-        return (right - left) * 0.5f;
-    }
-
-    float halfHeight() {
-        return (bottom - top) * 0.5f;
-    }
-
-    /**
-     * 按键 ID、宿主 KeyData.type、动作键标记与几何比例归类键帽语义，避免硬编码位置或像素尺寸。
-     */
+    /** 按键 ID、宿主 KeyData.type、动作键标记与几何比例归类键帽语义。 */
     static int classifyKey(String rawId, Integer dataType, boolean isAction,
                            int keyWidth, int keyHeight, int keyboardWidth) {
         String id = rawId == null ? "" : rawId.toLowerCase(Locale.ROOT);

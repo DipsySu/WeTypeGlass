@@ -7,9 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
-import android.database.MatrixCursor;
 import android.net.Uri;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -24,15 +22,13 @@ import io.github.libxposed.service.XposedServiceHelper;
 
 /**
  * 主题配置存储与 libxposed API 102 服务桥接：
- * - 通过 XposedServiceHelper 接收 LSPosed 服务端连接，直接使用 RemotePreferences 实现免重载实时跨进程同步；
- * - 同步写入本机私有 SharedPreferences 备份，未激活或框架暂未连接时仍完整保留本地设置并在连接后自动回填远端；
- * - ContentProvider 仅保留给微信输入法回传诊断状态（status-v1）及极简只读回退。
+ * - 绑定 XposedService 后通过 RemotePreferences 实现免重载实时同步，并镜像备份到本机私有目录；
+ * - ContentProvider 仅接收微信输入法回传的有界运行状态快照（status-v1）。
  */
 public final class StyleProvider extends ContentProvider {
     static final Uri URI = Uri.parse("content://" + ModuleIdentity.AUTHORITY + "/theme");
     static final String TARGET = "com.tencent.wetype";
     static final String FILE = "theme-json-v2";
-    static final String COL_JSON = "json";
     static final String KEY_JSON = "payload";
     // 本机实验开关，不写入可分享的 ThemeSettings 与 .wtg 文件。
     static final String BACKSPACE_ICON = "backspace_icon";
@@ -61,9 +57,13 @@ public final class StyleProvider extends ContentProvider {
                 xposedService = service;
                 Context app = appContext;
                 if (app != null) {
-                    IO.execute(() -> syncLocalToRemoteIfNeeded(app, service));
+                    IO.execute(() -> {
+                        syncLocalToRemoteIfNeeded(app, service);
+                        notifyServiceListeners();
+                    });
+                } else {
+                    notifyServiceListeners();
                 }
-                notifyServiceListeners();
             }
 
             @Override
@@ -189,11 +189,14 @@ public final class StyleProvider extends ContentProvider {
     }
 
     static ThemeSettings read(Context context) {
-        return read(themePrefs(context));
+        return ThemeSettings.fromJson(themePrefs(context).getString(KEY_JSON, null));
     }
 
-    static ThemeSettings read(SharedPreferences prefs) {
-        return ThemeSettings.fromJson(prefs.getString(KEY_JSON, null));
+    /** 仅在已绑定 RemotePreferences 且远端存有有效配置时返回，供设置页异步绑定后同步远端状态。 */
+    static ThemeSettings readRemoteIfPresent() {
+        SharedPreferences remote = remotePrefs(xposedService);
+        if (remote == null || !remote.contains(KEY_JSON)) return null;
+        return ThemeSettings.fromStoredPayload(remote.getString(KEY_JSON, null));
     }
 
     static boolean backspaceIcon(Context context) {
@@ -283,17 +286,8 @@ public final class StyleProvider extends ContentProvider {
                         .putLong("time", System.currentTimeMillis())
                         .apply();
             }
-            return null;
         }
-        SharedPreferences prefs = themePrefs(getContext());
-        ThemeSettings settings = ThemeSettings.fromStoredPayload(prefs.getString(KEY_JSON, null));
-        if (settings == null) return null;
-        MatrixCursor row = new MatrixCursor(new String[]{COL_JSON}, 1);
-        row.addRow(new Object[]{settings.toJson()});
-        Bundle extras = new Bundle();
-        extras.putBoolean(BACKSPACE_ICON, prefs.getBoolean(BACKSPACE_ICON, false));
-        row.setExtras(extras);
-        return row;
+        return null;
     }
 
     @Override

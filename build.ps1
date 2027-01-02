@@ -203,7 +203,6 @@ try {
             "$app\java\io\github\wetypeglass\ThemeFormatException.java",
             "$app\java\io\github\wetypeglass\ThemeCodec.java",
             "$app\java\io\github\wetypeglass\ThemeSettings.java", "$tests\ThemeSettingsTest.java",
-            "$app\java\io\github\wetypeglass\LegacyPrefsXml.java",
             "$app\java\io\github\wetypeglass\ThemeLibrary.java", "$tests\ThemeLibraryTest.java",
             "$app\java\io\github\wetypeglass\CuratedThemes.java", "$tests\CuratedThemesTest.java",
             "$app\java\io\github\wetypeglass\ThemeFile.java", "$tests\ThemeFileTest.java", "$tests\GalleryTest.java",

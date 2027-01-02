@@ -19,7 +19,7 @@ final class StudioTryout {
 
     static void show(Activity host, StudioUi ui) {
         StudioUi.Picker picker = ui.new Picker("键盘试打");
-        picker.note((ui.light ? "浅色" : "深色")+"试打 · 使用当前输入法，关闭后清空。雾光不会保存试打内容。");
+        picker.note((ui.light ? "浅色" : "深色") + "试打 · 关闭后清空，不保存输入内容");
 
         LinearLayout label = ui.row();
         TextView title = ui.bold("试试输入", 15, ui.ink);
@@ -46,7 +46,7 @@ final class StudioTryout {
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        // Never request an editor snapshot from this private field.
+        // 私有试打框直接通过 privateImeOptions 指定明暗，不触发输入框取色。
         field.setPrivateImeOptions(ui.light ? "wetypeglass.test.light" : "wetypeglass.test.dark");
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         field.setSaveEnabled(false);

@@ -4,7 +4,7 @@ import android.animation.ValueAnimator;
 import android.os.SystemClock;
 import android.view.View;
 
-/** Drives the same short icon animation in the studio and on the real keyboard. */
+/** 驱动预览与真实键盘共用的退格键短动效节拍。 */
 final class BackspacePulse implements Runnable {
     final BackspaceMotion motion = new BackspaceMotion();
     private final View view;
@@ -39,7 +39,7 @@ final class BackspacePulse implements Runnable {
         boolean visible = motion.visible();
         int delay = motion.advance(SystemClock.uptimeMillis());
         if (delay >= 0) {
-            // Do not shade a full sheet at the display's peak refresh rate.
+            // 限频避免以屏幕峰值刷新率反复重绘整张玻璃键盘。
             pending = true;
             view.postOnAnimationDelayed(this,Math.max(21,delay));
         }

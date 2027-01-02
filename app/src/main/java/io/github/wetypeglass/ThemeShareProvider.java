@@ -18,13 +18,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-/**
- * Short-lived, read-only theme files for Android's standard share sheet.
- *
- * <p>The manifest owns access control. It must declare this provider as not
- * exported and grant URI permissions. The on-disk filename is deliberately
- * unrelated to the display name supplied by the user.</p>
- */
+/** 系统分享面板使用的短期只读主题文件 Provider（非导出，仅按随机 UUID 临时授权）。 */
 public final class ThemeShareProvider extends ContentProvider {
     static final String THEME = "application/vnd.wetypeglass.wtg";
     private static final String ROOT = "theme-share";
