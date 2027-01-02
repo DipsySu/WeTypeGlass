@@ -21,23 +21,6 @@ final class KeyCat {
     KeyCat() {
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
-        face.moveTo(-44,-41);
-        face.cubicTo(-45,-53,-45,-76,-38,-79);
-        face.quadTo(-33,-82,-14,-65);
-        face.quadTo(0,-69,14,-65);
-        face.quadTo(33,-82,38,-79);
-        face.cubicTo(44,-77,46,-54,44,-42);
-        face.cubicTo(58,-12,31,-6,0,-6);
-        face.cubicTo(-31,-6,-57,-12,-44,-41);
-        face.close();
-        patch.moveTo(-44,-41);
-        patch.cubicTo(-45,-53,-45,-76,-38,-79);
-        patch.quadTo(-33,-82,-14,-65);
-        patch.quadTo(-7,-67,5,-67);
-        patch.cubicTo(11,-52,-2,-44,-9,-37);
-        patch.cubicTo(-21,-26,-34,-31,-47,-26);
-        patch.quadTo(-48,-34,-44,-41);
-        patch.close();
         paw.moveTo(-15,-1);
         paw.cubicTo(-15,-14,-6,-15,-3,-12);
         paw.quadTo(3,-18,8,-11);
@@ -50,47 +33,81 @@ final class KeyCat {
         star.close();
     }
 
-    private float size, perch, rise;
+    private float size, feet, bodyX, air, heading, tailSide, padScale;
 
-    void draw(Canvas c, CatMotion m, boolean light, boolean tucked, float rowExtra) {
-        // Leave room for the rotated ears (88 units including the outline) along the
-        // entire jump. A shortened key row brings the legends closer to the header.
-        perch = (tucked ? 21f : 16f) + Math.min(0f, rowExtra * .5f);
-        float ceiling = tucked ? 167f : 139f;
-        float height = tucked ? 4f : 14f;
-        size = Math.min(tucked ? .80f : .92f, (CatMotion.Y + perch - ceiling - height) / 88f);
-        rise = height * Math.min(1f, m.lift / 17f);
-        float stretch = Math.min(1f - m.squash, (CatMotion.Y + perch - ceiling - rise) / (88f * size));
+    private static float ledge(int row, float extra, float tuck) {
+        return row*(185f+extra) + (row == 0 ? 16f+5f*tuck : 5f) + Math.min(0f,extra*.5f);
+    }
+
+    void draw(Canvas c, CatMotion m, boolean light, float tuck, float rowExtra) {
+        CatRoute trip = m.route;
+        float ground = ledge(0,rowExtra,tuck);
+        float a = ledge(trip.from.row,rowExtra,tuck);
+        float b = ledge(trip.to.row,rowExtra,tuck);
+        float upper = 139f + 28f*tuck;
+        float headroom = 14f - tuck*10f;
+        float lowerSpace = CatMotion.Y + ledge(1,rowExtra,tuck) - CatMotion.centerY(0,rowExtra) - 32f;
+        float lowerRise = Math.min(29f,lowerSpace*.27f);
+        float apex = Math.min(trip.from.row,trip.to.row) == 0 ? headroom : lowerRise;
+        // Choose the apex above the higher of two roofs. Even a long drop starts
+        // with a little kick upwards, while a climb crests before the landing.
+        float k = (float) (Math.sqrt(apex) + Math.sqrt(apex+Math.abs(b-a)));
+        air = trip.air;
+        heading = Math.signum(trip.to.x-trip.from.x);
+        float platform = a + (b-a)*trip.progress;
+        feet = platform - .25f*k*k*air;
+        float below = CatRoute.smooth((feet-ground)/108f);
+        float topSize = (CatMotion.Y+ground-upper-headroom)/92f;
+        float lowerSize = Math.min(.93f,lowerSpace/92f);
+        size = topSize + (lowerSize-topSize)*below;
+        padScale = 1f + Math.min(rowExtra,0f)*.006f;
+        float bounce = m.lift-17f*air;
+        feet += 4f*m.duck - Math.min(9f,bounce)*(1f-.70f*tuck*(1f-below));
+        float ceiling = upper;
+        if (trip.from.row == trip.to.row && trip.from.row > 0)
+            ceiling = CatMotion.centerY(trip.to.row-1,rowExtra)+32f;
+        float squash = m.squash + .22f*m.duck;
+        float stretch = Math.min(1f-squash,(CatMotion.Y+feet-ceiling)/(92f*size));
+        bodyX = m.lean + heading*(5f*air-4f*trip.windup+3f*trip.impact);
+        float edge = CatRoute.smooth((m.perchX-1080f)/105f);
+        tailSide = 1f-2f*CatRoute.smooth((trip.gaze+.04f)/.5f);
+        tailSide += (1f-tailSide)*CatRoute.smooth((174f-m.perchX)/92f);
+        tailSide += (-1f-tailSide)*edge;
+
         int save = c.save();
-        c.translate(m.perchX, CatMotion.Y);
-        float floor = 1f - .017f*Math.min(19f, m.lift);
-        oval(c,0,5+perch,51*floor*size,6*size,light ? 0x302a1826 : 0x5021151e);
+        c.translate(m.perchX,CatMotion.Y);
+        // The shadow remains on the key. It does not float across the letters.
+        float weight = 1f-air;
+        float shadowX = (trip.progress < .5f ? trip.from.x : trip.to.x) - m.perchX;
+        float shadowY = trip.progress < .5f ? a : b;
+        int shade = Math.round((light ? 52f : 84f)*weight*weight);
+        oval(c,shadowX,shadowY+5f,(42+11*weight)*size,6*size,(shade<<24)|0x281829);
         int body = c.save();
-        c.translate(m.lean,perch-rise);
-        c.scale(size,size);
-        c.scale(1f + m.squash*.6f, stretch);
+        c.translate(bodyX,feet);
+        c.scale(size*(1f+.52f*squash),size*stretch);
         tail(c,m.tail);
         oval(c,0,-14,37,17,INK);
         oval(c,0,-15,34,15,GINGER);
         c.restoreToCount(body);
 
-        arm(c,m,m.left,-1);
-        arm(c,m,m.right,1);
+        arm(c,m.left,-1);
+        arm(c,m.right,1);
         int head = c.save();
-        c.translate(m.lean,perch-rise);
-        c.scale(size,size);
-        c.scale(1f + m.squash*.6f, stretch);
-        c.rotate(5f*m.look,0,-27);
+        c.translate(bodyX,feet);
+        c.scale(size*(1f+.45f*squash),size*stretch);
+        c.translate(4f*m.look,0f);
+        c.rotate(m.roll,0,-21);
         head(c,m);
         c.restoreToCount(head);
-        mitten(c,m,m.left,-1);
-        mitten(c,m,m.right,1);
+        mitten(c,m.left,-1);
+        mitten(c,m.right,1);
         c.restoreToCount(save);
     }
 
     private void tail(Canvas c,float wave) {
         int save = c.save();
-        c.rotate(11f*wave,32,-10);
+        c.scale(tailSide,1f);
+        c.rotate(12f*wave - air*13f,32,-10);
         line.rewind();
         line.moveTo(23,-10);
         line.cubicTo(56,-3,72,-10,69,-25);
@@ -105,64 +122,108 @@ final class KeyCat {
     }
 
     private void head(Canvas c,CatMotion m) {
+        // The far ear folds, the muzzle travels over the nearer cheek, and the
+        // eyes lead the turn. Keep the two coat markings on their original sides.
+        float yaw = m.look, nod = m.pitch;
+        float fold = 5f*air + 4f*m.route.windup;
+        float l = -79f + fold + 7f*Math.max(0,-yaw);
+        float r = -79f + fold + 7f*Math.max(0,yaw);
+        float lx = -38f-5f*yaw*air, rx = 38f-5f*yaw*air;
+        face.rewind();
+        face.moveTo(-44,-41);
+        face.cubicTo(-45,-53,lx-7,l+3,lx,l);
+        face.quadTo(lx+5,l-3,-14,-65);
+        face.quadTo(0,-69,14,-65);
+        face.quadTo(rx-5,r-3,rx,r);
+        face.cubicTo(rx+7,r+3,46,-54,44,-42);
+        face.cubicTo(58,-12,31,-6,0,-6);
+        face.cubicTo(-31,-6,-57,-12,-44,-41);
+        face.close();
+        patch.rewind();
+        patch.moveTo(-44,-41);
+        patch.cubicTo(-45,-53,lx-7,l+3,lx,l);
+        patch.quadTo(lx+5,l-3,-14,-65);
+        patch.quadTo(-7,-67,5+4*yaw,-67);
+        patch.cubicTo(11+5*yaw,-52,-2+6*yaw,-44,-9+7*yaw,-37+3*nod);
+        patch.cubicTo(-21+5*yaw,-26+3*nod,-34,-31,-47,-26);
+        patch.close();
         stroke(c,face,RIM,7.5f);
         fill(c,face,FUR);
         fill(c,patch,GINGER);
         line.rewind();
-        line.moveTo(15,-65);
-        line.quadTo(34,-81,38,-78); line.quadTo(44,-74,44,-45);
-        line.quadTo(26,-44,15,-65);
+        line.moveTo(14,-65);
+        line.quadTo(rx-5,r-3,rx,r);
+        line.cubicTo(rx+7,r+3,46,-54,44,-42);
+        line.quadTo(26+4*yaw,-44,14,-65);
         fill(c,line,0xff735557);
         stroke(c,face,INK,3.8f);
-        segment(c,-17,-63,-14,-56,TABBY,5);
-        segment(c,-7,-64,-5,-59,TABBY,4);
+        segment(c,-17+4*yaw,-63,-14+5*yaw,-56,TABBY,5);
+        segment(c,-7+4*yaw,-64,-5+5*yaw,-59,TABBY,4);
         for (int side=-1;side<=1;side+=2) {
             int save=c.save();
             c.scale(side,1);
+            float far=side*yaw;
+            float ear=side==1 ? r : l;
+            float tip=side==1 ? rx : -lx;
             line.rewind();
-            line.moveTo(26,-62); line.quadTo(34,-71,36,-70);
-            line.quadTo(39,-66,38,-53); line.close();
+            line.moveTo(26,-62); line.quadTo(tip-4,ear+7,tip,ear+10);
+            line.quadTo(41,-60,38,-53); line.close();
             fill(c,line,PINK);
-            oval(c,30,-25,7,3.8f,0xffffb6a6);
-            segment(c,39,-30,51,-33,INK,2.4f);
-            segment(c,40,-25,50,-22,INK,2.4f);
-            float x=19f+side*m.look*3.5f;
-            if (m.blink>.77f) {
+            float cheek = 30f + 5.5f*far;
+            oval(c,cheek,-25+3*nod,7-1.6f*far,3.8f,0xffffb6a6);
+            segment(c,cheek+9,-30+3*nod,51+3*far,-33+5*nod,INK,2.4f);
+            segment(c,cheek+10,-25+3*nod,50+3*far,-22+4*nod,INK,2.4f);
+            float x=19f+far*10f;
+            float y=-35f+5f*nod;
+            if (m.blink>.82f) {
                 line.rewind();
-                line.moveTo(x-5,-34); line.quadTo(x,-29,x+5,-34);
+                line.moveTo(x-5,y); line.quadTo(x,y+5,x+5,y);
                 stroke(c,line,INK,3.5f);
             } else {
-                float open=1f-.9f*m.blink;
-                oval(c,x,-35,5.6f,7.6f*open,INK);
-                oval(c,x-1.5f*side,-37.8f,1.9f,2f*open,RIM);
+                float open=1f-.90f*m.blink;
+                oval(c,x,y,5.6f-1.3f*far,7.6f*open,INK);
+                oval(c,x-1.5f*side,y-2.8f*open,1.9f,2f*open,RIM);
             }
             c.restoreToCount(save);
         }
+        int muzzle = c.save();
+        c.translate(12f*yaw,5f*nod);
         line.rewind();
         line.moveTo(-8,-25); line.quadTo(-5,-19,0,-26); line.quadTo(5,-19,8,-25);
         stroke(c,line,INK,2.8f);
         oval(c,0,-29,3.6f,2.7f,0xff9b4c46);
+        c.restoreToCount(muzzle);
         segment(c,-15,-7,15,-7,INK,8);
         segment(c,-14,-7,14,-7,0xff36bdad,4);
         oval(c,0,-2,6.5f,6.5f,INK);
         oval(c,0,-2,4,4,0xffffd258);
     }
 
-    private void arm(Canvas c,CatMotion m,CatMotion.Paw p,int side) {
+    private float pawX(CatMotion.Paw p,int side) {
+        float lead = heading*air*(side == heading ? 9f : 4f);
+        return p.x + (bodyX+lead+p.home*(size-1f))*(1f-p.stretch);
+    }
+
+    private float pawY(CatMotion.Paw p,int side) {
+        float tuck = air*(side == heading ? -8f : 3f);
+        return p.y + (feet+tuck)*(1f-p.stretch) + 12f*p.stretch;
+    }
+
+    private void arm(Canvas c,CatMotion.Paw p,int side) {
         float amount=p.stretch;
         if (amount<=0f) return;
-        float x0=m.lean+side*26f*size, y0=perch-13f*size-rise;
-        float x1=p.x + (m.lean+p.home*(size-1))*(1f-amount);
-        float y1=p.y + (perch-rise)*(1f-amount) + 8f*amount;
+        float x0=bodyX+side*26f*size, y0=feet-13f*size;
+        float x1=pawX(p,side), y1=pawY(p,side);
         float[] via=p.guides;
-        float x=via[0], y=via[1];
+        float offset=feet*(1f-amount);
+        float x=via[0], y=via[1]+offset;
         line.rewind();
         line.moveTo(x0,y0);
-        float bow=Math.min(24f,Math.abs(x-x0)*.20f);
+        float bow=Math.min(y<y0 ? 11f : 24f,Math.abs(x-x0)*.20f);
         line.cubicTo(x0+(x-x0)*.35f,y0-bow,x,y0-bow,x,y);
         for (int i=2;i<6;i+=2) {
-            float next=via[i], below=via[i+1], bend=(below-y)*.44f;
-            if (bend>0) line.cubicTo(x,y+bend,next,below-bend,next,below);
+            float next=via[i], below=via[i+1]+offset, bend=(below-y)*.44f;
+            if (bend!=0f) line.cubicTo(x,y+bend,next,below-bend,next,below);
             x=next;
             y=below;
         }
@@ -189,18 +250,18 @@ final class KeyCat {
             stroke(c,marking,color,14);
     }
 
-    private void mitten(Canvas c,CatMotion m,CatMotion.Paw p,int side) {
+    private void mitten(Canvas c,CatMotion.Paw p,int side) {
         int save=c.save();
         float tucked=1f-p.stretch;
-        c.translate(p.x+(m.lean+p.home*(size-1))*tucked,p.y+(perch-rise)*tucked+8f*p.stretch);
+        c.translate(pawX(p,side),pawY(p,side));
         if (p.hit>0f) {
-            spark(c,26,-12,p.hit);
-            spark(c,-24,-17,p.hit*.76f);
-            spark(c,20,18,p.hit*.65f);
+            spark(c,29,-9,p.hit);
+            spark(c,-29,-11,p.hit*.76f);
+            spark(c,22,15,p.hit*.65f);
         }
-        float size=.92f*(this.size*tucked+p.stretch)+p.stretch*.28f+p.hit*.15f;
+        float size=.92f*this.size*tucked + (p.stretch*1.20f+p.hit*.15f)*padScale;
         c.scale(size,size);
-        c.rotate(side*(9f+16f*p.stretch));
+        c.rotate(side*(9f+16f*p.stretch)+heading*air*12f*tucked);
         stroke(c,paw,RIM,5f);
         fill(c,paw,FUR);
         stroke(c,paw,INK,3f);

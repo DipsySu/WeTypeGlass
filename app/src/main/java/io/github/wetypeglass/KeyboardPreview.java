@@ -385,6 +385,7 @@ final class KeyboardPreview extends View {
             drawSample(canvas, false);
         }
         if (showChrome) {
+            if (cat != null) canvas.translate(0,-23);
             drawExpandBadge(canvas);
         }
         canvas.restoreToCount(save);
@@ -836,10 +837,6 @@ final class KeyboardPreview extends View {
     }
 
     private static float keyX(int row, int index) {
-        return switch (row) {
-            case 0 -> 69f + 126f * index + Math.min(index, 1);
-            case 1 -> 131f + 126f * index;
-            default -> 256f + 126f * index + Math.min(index, 2);
-        };
+        return CatMotion.keyX(row,index);
     }
 }

@@ -10,12 +10,12 @@ final class CatMotion {
     static final float X = 636f, Y = 215f;
     static final int TAP_MS = 366, HOP_MS = 506;
     static final float REST = 27f;
-    // The eight inner caps leave space for whiskers and a curled tail at both edges.
-    private static final int[] PERCHES = {196, 322, 448, 574, 700, 826, 952, 1078};
+    final CatRoute route = new CatRoute();
     private final Random random;
+    // Until the overlay has measured the available space only the top ledge is safe.
+    private int rows = 1;
     float perchX = X;
-    private float takeoffX = X, landingX = X;
-    private int flightMs = HOP_MS, flightOffset = HOP_MS;
+    private int flightOffset;
 
     CatMotion() { this(ThreadLocalRandom.current()); }
 
@@ -23,10 +23,37 @@ final class CatMotion {
 
     int idleDelay() { return 2300 + random.nextInt(2101); }
 
+    static int visibleRows(float height, float extra) {
+        for (int row=2; row>0; row--) {
+            if (height >= centerY(row,extra)+58f+.22f*extra) return row+1;
+        }
+        return 1;
+    }
+
+    void setRows(int visible) {
+        if (visible < 1 || visible > 3) throw new IllegalArgumentException("letter rows");
+        if (rows != visible) {
+            rows = visible;
+            clear();
+        }
+    }
+
+    static float keyX(int row, int column) {
+        return switch (row) {
+            case 0 -> 69f + 126f*column + Math.min(column,1);
+            case 1 -> 131f + 126f*column;
+            default -> 256f + 126f*column + Math.min(column,2);
+        };
+    }
+
+    static float centerY(int row, float extra) {
+        return 281f + 185f*row + (row+.5f)*extra;
+    }
+
     static final class Paw {
         final float home;
         float x, y, stretch, hit;
-        private float fromX, fromY, toX, toY;
+        private float fromX, fromY, toX, toY, fromStretch;
         // One guide per letter row. Retargeting blends from the visible curve.
         final float[] guides = new float[6];
         private final float[] start = new float[6], end = new float[6];
@@ -36,19 +63,31 @@ final class CatMotion {
             rest();
         }
 
-        void begin(float destX, float destY, int row, float extra, float origin) {
+        void begin(float destX, float destY, int row, float extra, float origin, int sourceRow) {
             System.arraycopy(guides, 0, start, 0, guides.length);
             float side = destX < home ? 1f : -1f;
-            float edge = destX + side * 53f;
-            for (int r=0; r<3; r++) {
-                int i = Math.min(r, row);
-                // Travel in the gutters. On the target row turn around the letter.
-                float gap = i == 0 ? 133f : 194f;
-                float ideal = edge + side * Math.min(Math.abs(home-edge), 62f * (row-i));
-                float via = gap + 126f * Math.round((ideal + origin - gap) / 126f) - origin;
-                end[2*r] = row < 0 ? home : i == row ? edge : via;
-                end[2*r+1] = row < 0 ? 0f : 281f + 185f * i + (i+.5f) * extra - Y - 8f;
+            boolean up = row < sourceRow;
+            float edge = destX + side*(up ? 39f : 53f);
+            if (row == sourceRow-1 && row >= 0 && Math.abs(destX) < 85f) {
+                // The letter directly overhead needs an elbow around the outside ear.
+                edge = Math.copySign(76f,home);
             }
+            for (int r=0; r<3; r++) {
+                if (row < 0) {
+                    end[2*r] = home;
+                    end[2*r+1] = 0;
+                    continue;
+                }
+                // Walk the actual rows between the shoulder and the target. When
+                // reaching up, curl around the lower rim instead of crossing its letter.
+                int i = up ? Math.max(sourceRow-1-r,row) : Math.min(sourceRow+r,row);
+                float gap = i == 0 ? 133f : 194f;
+                float ideal = edge + side*Math.min(Math.abs(home-edge),62f*Math.abs(row-i));
+                float via = gap + 126f*Math.round((ideal+origin-gap)/126f) - origin;
+                end[2*r] = i == row ? edge : via;
+                end[2*r+1] = centerY(i,extra)-Y + (up ? (i == row ? 69f : 8f) : -8f);
+            }
+            fromStretch = stretch;
             fromX = x;
             fromY = y;
             toX = destX;
@@ -57,7 +96,7 @@ final class CatMotion {
 
         void rest() {
             fromX = toX = x = home;
-            fromY = toY = y = stretch = hit = 0f;
+            fromY = toY = y = stretch = fromStretch = hit = 0f;
             for (int i=0; i<6; i++)
                 guides[i] = start[i] = end[i] = i%2 == 0 ? home : 0f;
         }
@@ -76,6 +115,7 @@ final class CatMotion {
                 interpolate(f, 0f);
                 x = fromX + (home - fromX) * f;
                 y = fromY * (1f - f);
+                stretch = fromStretch * (1f-f);
                 hit = 0f;
             } else if (ms < 146) {
                 float t = clamp(ms / 80f);
@@ -84,6 +124,7 @@ final class CatMotion {
                 interpolate(reach, shift);
                 x = fromX + (toX + shift - fromX) * reach;
                 y = fromY + (toY - fromY) * reach;
+                stretch = fromStretch + (1f-fromStretch)*reach;
                 hit = bump((ms - 45f) / 120f);
             } else {
                 float f = smooth((ms - 146f) / (TAP_MS - 146f));
@@ -93,15 +134,16 @@ final class CatMotion {
                 }
                 x = toX + shift + (home - toX - shift) * f;
                 y = toY * (1f - f);
+                stretch = 1f-f;
                 hit = bump((ms - 45f) / 120f);
             }
-            stretch = clamp((Math.abs(x - home) + y) / 66f);
         }
     }
 
     final Paw left = new Paw(-REST), right = new Paw(REST);
-    float lift, lean, look, blink, squash, tail;
-    private float fromLean, fromLift, fromLook, reachOrigin, targetX, hopLift;
+    float lift, lean, look, pitch, roll, blink, squash, tail, duck;
+    private float fromLean, fromLift, fromLook, fromPitch, fromRoll, fromDuck;
+    private float reachOrigin, targetX, targetY, rowPitch;
     private int held = -1;
     private boolean tapping;
 
@@ -112,93 +154,106 @@ final class CatMotion {
                 || extra < -21f || extra > 33f) return false;
         int row = Math.round((y - 281f - extra * .5f) / (185f + extra));
         if (row < 0 || row > 2) return false;
-        float center = 281f + 185f * row + (row + .5f) * extra;
+        float center = centerY(row,extra);
         float first = row == 0 ? 69f : row == 1 ? 131f : 256f;
         int column = Math.round((x - first) / 126f);
         if (column < 0 || column >= (row == 0 ? 10 : row == 1 ? 9 : 7)) return false;
-        float key = first + 126f * column + (row == 0 ? Math.min(column, 1) : row == 2 ? Math.min(column, 2) : 0);
+        float key = keyX(row,column);
         if (Math.abs(x - key) > 55f || Math.abs(y - center) > 68f) return false;
         int slot = row * 10 + column;
         if (held == slot) return false; // layout pass for a bubble already shown
         held = slot;
         // Restart the finite tap clock without restarting or truncating a hop in flight.
         tapping = true;
-        flightOffset = flightMs;
+        route.landNext();
+        flightOffset = route.time();
         reachOrigin = perchX;
         targetX = key;
+        targetY = center;
+        rowPitch = 185f + extra;
         fromLean = lean;
-        fromLift = lift - hopLift;
+        fromLift = lift - 17f*route.air;
         fromLook = look;
+        fromPitch = pitch;
+        fromRoll = roll;
+        fromDuck = duck;
         Paw reach = key < perchX ? left : right;
         Paw retract = reach == left ? right : left;
         // The pads land on the lower half of the cap, leaving the legend readable.
-        reach.begin(key - perchX, center - Y + 38f + .22f * extra, row, extra, perchX);
-        retract.begin(retract.home, 0f, -1, 0f, perchX);
+        int sourceRow = Math.round(route.row() - .40f*route.air);
+        reach.begin(key - perchX, center - Y + 38f + .22f*extra, row, extra, perchX,sourceRow);
+        retract.begin(retract.home, 0f, -1, 0f, perchX,sourceRow);
         return true;
     }
 
     void up() { held = -1; }
 
-    int tapDuration() { return Math.max(TAP_MS, HOP_MS - flightOffset); }
+    int tapDuration() { return Math.max(TAP_MS, route.duration() - flightOffset); }
 
     boolean jump() {
-        if (held >= 0 || tapping || flightMs < HOP_MS) return false;
-        // Sample without allocating or retrying, and avoid shuttling back and forth.
-        int choices = 0;
-        for (int x : PERCHES) {
-            float distance = Math.abs(x - perchX);
-            if (distance < 120 || distance > 378 || x == takeoffX) continue;
-            choices++;
-            if (random.nextInt(choices) == 0) landingX = x;
-        }
-        takeoffX = perchX;
-        flightMs = flightOffset = 0;
+        if (held >= 0 || tapping || route.active()) return false;
+        route.plan(random, rows);
+        flightOffset = 0;
         return true;
     }
 
     void advance(int ms) {
-        flightMs = Math.min(HOP_MS, flightOffset + ms);
-        float t = flightMs / (float) HOP_MS;
-        float travel = (t - .15f) / .56f;
-        perchX = takeoffX + (landingX - takeoffX) * smooth(travel);
-        if (flightMs == HOP_MS && (!tapping || ms >= TAP_MS)) { settle(); return; }
-        hopLift = 17f * bump(travel);
-        lift = hopLift;
-        squash = .12f * bump(t / .20f) + .12f * bump((t - .68f) / .25f) - .07f * hopLift / 17f;
-        blink = bump((t - .66f) / .28f);
-        tail = flightMs == HOP_MS ? 0f : (float) Math.sin(t * Math.PI * 2);
-        look = .8f * Math.signum(landingX - takeoffX) * bump(t / .85f);
+        route.sample(flightOffset + ms);
+        perchX = route.x();
+        if (!route.active() && (!tapping || ms >= TAP_MS)) { settle(); return; }
+        lift = 17f*route.air;
+        squash = .15f*route.windup + .17f*route.impact - .065f*route.air;
+        blink = route.blink;
+        tail = route.tail;
+        look = route.gaze;
+        pitch = route.pitch;
+        roll = route.roll;
         if (!tapping) return;
         float shift = reachOrigin - perchX;
         left.sample(ms, shift);
         right.sample(ms, shift);
         float in = smooth(ms / 84f);
         float hold = 1f - smooth((ms - 140f) / 226f);
-        float direction = Math.max(-1f, Math.min(1f, (targetX - perchX) / 544f));
-        look = (fromLook + (direction - fromLook) * in) * hold + look * (1f - hold);
-        lean = (fromLean + (direction * 13f - fromLean) * in) * hold;
-        float bounce = fromLift * (1f - in) + 9f * bump(ms / 145f) + 4f * bump((ms - 187f) / 164f);
+        float dx = targetX-perchX;
+        float dy = targetY-Y - route.row()*rowPitch + route.air*65f;
+        float aim = signed(dx/230f);
+        float vertical = signed((dy+18f)/165f);
+        look = follow(fromLook,aim,in,hold,route.gaze);
+        pitch = follow(fromPitch,vertical,in,hold,route.pitch);
+        roll = follow(fromRoll,6f*aim*vertical,in,hold,route.roll);
+        lean = follow(fromLean,12f*signed(dx/390f),in,hold,0);
+        // Make room for the mitten when reaching just above our own ears.
+        duck = follow(fromDuck,clamp((-dy-40f)/60f)*clamp((108f-Math.abs(dx))/76f),in,hold,0);
+        float bounce = fromLift*(1f-in) + 8f*bump(ms/145f) + 3f*bump((ms-187f)/164f);
         lift += bounce;
-        squash += .09f * bump((ms - 104f) / 100f) - .05f * bounce / 9f;
-        tail += bump(ms / 194f) - .42f * bump((ms - 185f) / 181f);
+        squash += .09f*bump((ms-104f)/100f) - .05f*bounce/9f;
+        tail += bump(ms/194f) - .42f*bump((ms-185f)/181f);
+    }
+
+    private static float follow(float from, float aim, float in, float hold, float idle) {
+        return (from + (aim-from)*in)*hold + idle*(1f-hold);
     }
 
     void clear() {
         up();
-        perchX = takeoffX = landingX = X;
+        perchX = rows == 1 ? X : keyX(0,random.nextBoolean() ? 4 : 5);
+        route.clear(perchX);
         settle();
     }
 
     private void settle() {
         left.rest();
         right.rest();
-        fromLean = fromLook = fromLift = reachOrigin = targetX = hopLift = 0f;
-        lean = look = squash = blink = lift = tail = 0f;
-        flightMs = flightOffset = HOP_MS;
+        fromLean = fromLook = fromLift = fromPitch = fromRoll = fromDuck = 0f;
+        reachOrigin = targetX = targetY = 0f;
+        lean = pitch = roll = squash = blink = lift = tail = duck = 0f;
+        look = route.gaze;
+        flightOffset = route.time();
         tapping = false;
     }
 
-    private static float clamp(float t) { return Math.max(0f, Math.min(1f, t)); }
-    private static float smooth(float t) { t = clamp(t); return t * t * (3f - 2f * t); }
+    private static float signed(float t) { return Math.max(-1f, Math.min(1f,t)); }
+    private static float clamp(float t) { return Math.max(0f, Math.min(1f,t)); }
+    private static float smooth(float t) { return CatRoute.smooth(t); }
     private static float bump(float t) { t = clamp(t); return 4f * t * (1f - t); }
 }

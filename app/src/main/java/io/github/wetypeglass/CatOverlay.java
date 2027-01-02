@@ -17,18 +17,23 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
     private final KeyCat art = new KeyCat();
     private final CatMotion motion = new CatMotion();
     private final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+    private final ValueAnimator posture = ValueAnimator.ofFloat(0f, 1f);
     private final Runnable hop = this::jump;
     private final int[] position = new int[2];
     private View owner;
     private ViewTreeObserver tree;
     private Supplier<CatMotion.Posture> page;
     private boolean shown, light, tucked;
-    private float extra;
+    private float extra, tuck, fromTuck;
 
     CatOverlay() {
         animator.setInterpolator(null);
         animator.addUpdateListener(a -> {
             motion.advance(Math.round(a.getAnimatedFraction() * a.getDuration()));
+            invalidateSelf();
+        });
+        posture.addUpdateListener(a -> {
+            tuck = fromTuck + ((tucked ? 1f : 0f)-fromTuck)*a.getAnimatedFraction();
             invalidateSelf();
         });
     }
@@ -51,6 +56,8 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
             this.light = light;
             this.page = page;
             setBounds(x, y, x + frame.getWidth(), y + frame.getHeight() - inset);
+            float height = getBounds().height()*1272f / Math.max(1,frame.getWidth());
+            motion.setRows(CatMotion.visibleRows(height,extra));
             if (owner == null) {
                 owner = host;
                 owner.getOverlay().add(this);
@@ -69,13 +76,16 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
             CatMotion.Posture state = !ready() ? CatMotion.Posture.HIDDEN
                     : page == null ? CatMotion.Posture.PERCHED : page.get();
             boolean visible = state != CatMotion.Posture.HIDDEN;
-            if (tucked != (state == CatMotion.Posture.TUCKED)) {
-                tucked = state == CatMotion.Posture.TUCKED;
-                invalidateSelf();
-            }
             if (visible != shown) {
                 shown = visible;
+                tucked = state == CatMotion.Posture.TUCKED;
                 cancel();
+            } else if (tucked != (state == CatMotion.Posture.TUCKED)) {
+                posture.cancel();
+                fromTuck = tuck;
+                tucked = state == CatMotion.Posture.TUCKED;
+                posture.setDuration(tucked ? 90 : 180);
+                posture.start();
             }
         } catch (RuntimeException unsupported) {
             stop();
@@ -107,7 +117,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
             owner.postDelayed(hop, motion.idleDelay());
             return;
         }
-        play(CatMotion.HOP_MS);
+        play(motion.route.duration());
     }
 
     private void play(int duration) {
@@ -121,6 +131,8 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
     void cancel() {
         if (owner != null) owner.removeCallbacks(hop);
         animator.cancel();
+        posture.cancel();
+        tuck = tucked ? 1f : 0f;
         motion.clear();
         if (owner != null) {
             if (shown) owner.postDelayed(hop, motion.idleDelay());
@@ -146,7 +158,7 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
         canvas.clipRect(bounds);
         canvas.translate(bounds.left, bounds.top);
         canvas.scale(scale, scale);
-        art.draw(canvas, motion, light, tucked, extra);
+        art.draw(canvas, motion, light, tuck, extra);
         canvas.restoreToCount(save);
     }
 
