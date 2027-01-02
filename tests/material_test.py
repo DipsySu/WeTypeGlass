@@ -548,6 +548,25 @@ def check_candidate_no_ghost_and_tool_anti_black():
         f"expanded candidate panel flashed white on glyph/divider crossing: ref={exp_ref}, scr={exp_scr}"
     )
 
+    # 3e. Primary suggestion halo/white-bar bleed regression:
+    #     A slightly brighter composing-bar background strip (+8 luma above base) extending across y=50..76
+    #     must NEVER leave a faint rectangular white bar to the left/top/right of the primary suggestion pill.
+    halo_cand = cand.copy()
+    draw_rect(halo_cand, 0, 50, w, 76, [240, 243, 247, 255])  # slightly brighter upper strip
+    draw_rect(halo_cand, 20, 62, 220, 142, [252, 252, 252, 255])  # primary suggestion pill on top
+    draw_rect(halo_cand, 70, 86, 170, 118, [7, 193, 96, 255])
+    halo_out = render(
+        halo_cand, True, 0, keys=[kb_key], daylight=True, gradient=4, accent=0xFF07C160,
+        clip=[(240, 52, 290, 74), (420, 52, 470, 74), (105, 85, 135, 115)],
+    )
+    # Right beside the pill (x=265, y=64) must match far-right clean background (x=445, y=64)
+    assert abs(luma(halo_out[64, 265]) - luma(halo_out[64, 445])) < 3.0, (
+        f"white bar bled right of primary suggestion pill: near={halo_out[64, 265]}, far={halo_out[64, 445]}"
+    )
+    assert int(halo_out[100, 120][1]) > int(halo_out[100, 120][0]) + 80, (
+        "primary suggestion accent must remain intact after halo suppression"
+    )
+
     # 4. Toolbar seamless viewport clip regression:
     #    A scrolled capsule [80..336] clipped to toolClip=(154, 1080) must render frosted glass at x=240
     #    while leaving the margin outside toolClip (x=135, next to left logo) completely untouched!

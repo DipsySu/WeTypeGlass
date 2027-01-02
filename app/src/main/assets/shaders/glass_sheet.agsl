@@ -353,7 +353,13 @@ float4 suggestion(float2 q, float3 c, float lum, float base, float night, float4
                      luma(float3(content.eval(float2(x0, yBot)).rgb)));
     // 首选词底块始终亮于背景底板；若被黑字压暗或对比不足则跳过，彻底消除横滑闪白。
     if (tile <= bg + 0.036) return sheet;
-    // 校验当前像素与最左首选词胶囊水平连通（沿上下无字留白带抽检），防止手指按压右侧候选词起滑时被误画成纯白胶囊。
+    // 校验当前列 q.x 及其与最左锚点之间均位于首选词胶囊内（沿上下无字留白带抽检），
+    // 既防止手指按压右侧候选词起滑闪白，又防止胶囊左右/上缘的拼音栏微亮带溢出一截白条。
+    float span = tile - bg;
+    float colThresh = bg + span * 0.60;
+    float curL = max(luma(float3(content.eval(float2(q.x, yTop)).rgb)),
+                     luma(float3(content.eval(float2(q.x, yBot)).rgb)));
+    if (curL <= colThresh) return sheet;
     if (q.x > x0 + 8.0) {
         float xm = 0.5 * (x0 + q.x);
         float xq = mix(x0, q.x, 0.75);
@@ -361,7 +367,7 @@ float4 suggestion(float2 q, float3 c, float lum, float base, float night, float4
                          luma(float3(content.eval(float2(xm, yBot)).rgb)));
         float qtrL = max(luma(float3(content.eval(float2(xq, yTop)).rgb)),
                          luma(float3(content.eval(float2(xq, yBot)).rgb)));
-        if (min(midL, qtrL) <= bg + 0.030) return sheet;
+        if (min(midL, qtrL) <= colThresh) return sheet;
     }
 
     float excess = min(c.g - c.r, (c.g - c.b) * 2.40);
@@ -369,8 +375,9 @@ float4 suggestion(float2 q, float3 c, float lum, float base, float night, float4
     float color = chromaOf(c);
     bool tint = excess > 0.004 && teal > 0.0 && teal < 1.25 * (c.g - c.r);
     if (!tint && color > 0.05) return sheet;
-    if (!tint && lum <= bg + 0.025) return sheet;
-    float chip = clamp((lum - bg) / (tile - bg), 0.0, 1.0);
+    float rawChip = (lum - bg) / span;
+    if (!tint && rawChip <= 0.52) return sheet;
+    float chip = smoothstep(0.52, 0.90, rawChip);
     if (!tint && ((night < 0.5 && lum < 0.76) || (night > 0.5 && lum > tile + 0.06))) return sheet;
 
     float t = clamp((q.y / row - 0.33) / 0.60, 0.0, 1.0);
