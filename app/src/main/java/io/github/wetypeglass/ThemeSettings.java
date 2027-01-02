@@ -109,7 +109,8 @@ final class ThemeSettings {
         GlassStyle style = value == null ? GlassStyle.DEFAULT : value;
         if (style.mode == mode) return style;
         return new GlassStyle(mode, style.transparency, style.blur, style.roundness, style.shine,
-                style.accent, style.gradient, style.strength, style.hue1, style.hue2, style.gravity, style.optics);
+                style.accent, style.gradient, style.strength, style.hue1, style.hue2, style.gravity,
+                style.optics, style.ramp, style.photo);
     }
 
     private static void putOptics(int[] row, int i, Optics o) {

@@ -1,0 +1,2 @@
+-sourcepath app/src/main/java
+tests/android/MaterialBench.java

@@ -27,13 +27,13 @@ final class ImeSurface {
     private final ArrayMap<View, Drawable> clearedBackgrounds = new ArrayMap<>();
     private final ArrayMap<View, Float> hiddenSiblings = new ArrayMap<>();
 
-    Inspection inspect(View inputArea) {
+    Inspection inspect(View inputArea, boolean verifiedHost) {
         if (!(inputArea instanceof ViewGroup root)) {
             return new Inspection(Mode.KEYS, null, null);
         }
         ViewGroup imeRoot = findImeRoot(root, 0);
         View bgLayer = findBackgroundLayer(imeRoot);
-        View richOverlay = findVisibleRichMedia(imeRoot != null ? imeRoot : root, 0);
+        View richOverlay = findVisibleRichMedia(imeRoot != null ? imeRoot : root, 0, verifiedHost);
         if (richOverlay == null) {
             return new Inspection(Mode.KEYS, bgLayer, null);
         }
@@ -130,15 +130,15 @@ final class ImeSurface {
         return bg;
     }
 
-    private static View findVisibleRichMedia(View view, int depth) {
+    private static View findVisibleRichMedia(View view, int depth, boolean verifiedHost) {
         if (depth > 6 || !view.isShown() || view.getWidth() <= 0 || view.getHeight() <= 0) return null;
         String name = view.getClass().getName();
-        if (isRichMediaClass(name)) return view;
+        if (isRichMediaClass(name, verifiedHost)) return view;
         if (view instanceof ViewGroup group) {
             for (int i = group.getChildCount() - 1; i >= 0; i--) {
                 View child = group.getChildAt(i);
                 if (child.getClass().getName().endsWith(".ImeCandidateView")) continue;
-                View hit = findVisibleRichMedia(child, depth + 1);
+                View hit = findVisibleRichMedia(child, depth + 1, verifiedHost);
                 if (hit != null) return hit;
             }
         }
@@ -146,7 +146,20 @@ final class ImeSurface {
     }
 
     static boolean isRichMediaClass(String className) {
+        return isRichMediaClass(className, false);
+    }
+
+    static boolean isRichMediaClass(String className, boolean verifiedHost) {
         if (className == null || !className.startsWith("com.tencent.wetype.")) return false;
+        // Only these measured 60201 keyboards have a matching hand-drawn key mask.
+        // Unknown handwriting panels still require isolated foreground rendering.
+        if (verifiedHost && switch (className) {
+            case "com.tencent.wetype.plugin.hld.keyboard.selfdraw.HandWriteKeyboard",
+                 "com.tencent.wetype.plugin.hld.keyboard.selfdraw.HandWriteFullScreenKeyboard",
+                 "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S28HandwriteT26Keyboard",
+                 "com.tencent.wetype.plugin.hld.keyboard.S28HandwriteT26Keyboard" -> true;
+            default -> false;
+        }) return false;
         String lower = className.toLowerCase(Locale.ROOT);
         return lower.contains("emoji") || lower.contains("sticker") || lower.contains("emoticon")
                 || lower.contains("emotion") || lower.contains("clipboard") || lower.contains("handwrite")

@@ -238,7 +238,15 @@ final class ThemeLibrary {
                         }
                     }
                     if (ok && names.add(name)) {
-                        items.add(new Stored(new Entry(name, ThemeSettings.decode(values)), null));
+                        ThemeSettings theme = ThemeSettings.decode(values);
+                        if (size == ThemeSettings.SIZE && item.get("ramps_v1") instanceof String ramps) {
+                            try {
+                                theme = ThemeRamps.attach(theme, ramps);
+                            } catch (IllegalArgumentException ignored) {
+                                // 旧版将扩展和基础外观分开保存。扩展损坏时仍可恢复基础外观。
+                            }
+                        }
+                        items.add(new Stored(new Entry(name, theme), null));
                     }
                 } catch (ThemeFormatException | RuntimeException ignored) {
                 }

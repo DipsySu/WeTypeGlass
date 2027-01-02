@@ -92,7 +92,7 @@ final class StudioLibrary {
         title.setEllipsize(TextUtils.TruncateAt.END);
         copy.addView(title, ui.full(WRAP_CONTENT));
         TextView caption = ui.text(description(target), 12, ui.muted);
-        caption.setSingleLine();
+        caption.setMaxLines(2);
         caption.setEllipsize(TextUtils.TruncateAt.END);
         ui.pad(caption, 0, 4, 0, 0);
         copy.addView(caption, ui.full(WRAP_CONTENT));
@@ -172,8 +172,8 @@ final class StudioLibrary {
     }
 
     private String description(ThemeSettings settings) {
-        return MODES[settings.mode] + "  ·  浅 " + GradientPalette.NAMES[settings.light.gradient]
-                + "  /  深 " + GradientPalette.NAMES[settings.dark.gradient];
+        return MODES[settings.mode] + "  ·  浅 " + GradientPalette.label(settings.light)
+                + "  /  深 " + GradientPalette.label(settings.dark);
     }
 
     void nameTheme(Runnable onSaved) {
@@ -188,8 +188,8 @@ final class StudioLibrary {
         StudioUi.Picker picker = ui.new Picker(original != null ? "重命名收藏"
                 : imported == null ? "收藏当前主题" : "收藏导入的主题");
         if (original == null) {
-            picker.note("浅色用 " + GradientPalette.NAMES[current.light.gradient]
-                    + "，深色用 " + GradientPalette.NAMES[current.dark.gradient] + "。两套外观和动效会一起保存。");
+            picker.note("浅色用 " + GradientPalette.label(current.light)
+                    + "，深色用 " + GradientPalette.label(current.dark) + "。两套外观和动效会一起保存。");
         }
         EditText input = new EditText(host);
         input.setSingleLine(true);
@@ -200,8 +200,8 @@ final class StudioLibrary {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ThemeLibrary.MAX_NAME)});
-        String lightName = GradientPalette.NAMES[current.light.gradient];
-        String darkName = GradientPalette.NAMES[current.dark.gradient];
+        String lightName = GradientPalette.label(current.light);
+        String darkName = GradientPalette.label(current.dark);
         String title = CuratedThemes.title(current);
         input.setText(original != null ? original.name : imported != null ? imported
                 : !title.equals("我的雾光") ? title

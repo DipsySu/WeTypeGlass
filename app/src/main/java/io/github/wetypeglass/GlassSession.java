@@ -71,6 +71,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private int blurPx;
     private float appliedDensity;
     private float appliedPanelHint;
+    private float rowExtra;
     private ViewTreeObserver beforeDraw;
     private ViewTreeObserver layoutTree;
     private Backdrop backdrop;
@@ -172,7 +173,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     @Override
     public void onGlobalLayout() {
         if (closed || !frame.isShown()) return;
-        ImeSurface.Inspection next = surface.inspect(frame);
+        ImeSurface.Inspection next = surface.inspect(frame, KeyBubbles.knownHost(frame));
         if (next.mode() != appliedMode) {
             schedule();
             return;
@@ -259,7 +260,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             }
 
             // 探测当前是否处于表情/贴纸/剪贴板等富媒体面板。
-            ImeSurface.Inspection inspection = surface.inspect(frame);
+            ImeSurface.Inspection inspection = surface.inspect(frame, KeyBubbles.knownHost(frame));
             if (inspection.mode() == ImeSurface.Mode.RICH_SKIP) {
                 appliedMode = ImeSurface.Mode.RICH_SKIP;
                 releaseMaterial();
@@ -285,6 +286,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             int blur = enabled && style.transparency > 0 ? Math.min(120, Math.round(style.blur * density)) : 0;
             boolean richIsolated = inspection.mode() == ImeSurface.Mode.RICH_ISOLATED;
             float panelHint = richIsolated ? 0f : detectPanelHint(frame, 0);
+            float extra = richIsolated ? 0f : tools.rowExtra(frame, sheet, pos[0], pos[1] + inset, pos);
 
             boolean sameSurface = applied && width == w && appliedDensity == density
                     && supportsBlur == enabled && blurPx == blur
@@ -292,11 +294,13 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                     && (!richIsolated || (plateTarget == inspection.backgroundLayer()
                             && appliedRichOverlay == inspection.richOverlay()))
                     && (backdrop == null || backdrop.installedOn(frame));
-            boolean sameBounds = height == h && top == inset && left == frame.getLeft() && frameTop == frame.getTop();
+            boolean sameBounds = height == h && top == inset && left == frame.getLeft()
+                    && frameTop == frame.getTop() && rowExtra == extra;
             boolean retryBlur = waitingForBackdrop && Backdrop.available(frame);
             if (sameSurface && sameBounds && !retryBlur && daylight == light
                     && appliedPanelHint == panelHint && style.equals(appliedStyle)
                     && pressEnabled == theme.press && backspaceIcon == icon) {
+                if (!richIsolated) tools.bindTrial(service);
                 if (style.gravityActive() && (material != null || plateMaterial != null)) flow.start();
                 return;
             }
@@ -333,6 +337,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             frameTop = frame.getTop();
             appliedDensity = density;
             appliedPanelHint = panelHint;
+            rowExtra = extra;
             appliedMode = inspection.mode();
             supportsBlur = enabled;
             blurPx = blur;
@@ -377,16 +382,21 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 surface.restore();
                 plateMaterial = null;
                 material = programs.sheet();
-                resting = material.resting(w, h, inset, radius, transmit, daylight, style, icon, panelHint, -1f);
+                resting = material.resting(w, h, inset, radius, transmit, daylight, style, icon, extra, panelHint, -1f);
                 frame.setRenderEffect(tiltX == baseX && tiltY == baseY
                         ? resting : material.effect(null, tiltX, tiltY));
-                bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null,
-                        style.gravityActive() ? flow : null, tiltX, tiltY);
                 float tall = sheet * 1272f / w;
-                if (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) tools.start(frame);
-                else tools.stop();
-                if (icon && pressEnabled && tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) {
-                    backspace.start(inset);
+                boolean ordinary = extra != 0f || (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL);
+                bubbles.start(root, frame, inset, daylight, style, ordinary && pressEnabled ? pulse : null,
+                        style.gravityActive() ? flow : null, tiltX, tiltY, extra);
+                if (ordinary || PanelMotion.handwritingHeight(tall)) {
+                    tools.start(frame);
+                    tools.bindTrial(service);
+                } else {
+                    tools.stop();
+                }
+                if (ordinary && icon && pressEnabled) {
+                    backspace.start(inset, extra);
                 } else {
                     backspace.stop();
                 }

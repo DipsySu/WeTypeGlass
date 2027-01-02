@@ -5,6 +5,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.UriPermission;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
@@ -35,6 +36,8 @@ public final class StyleProvider extends ContentProvider {
     static final String KEY_JSON = "payload";
     // 本机实验开关，不写入可分享的 ThemeSettings 与 .wtg 文件。
     static final String BACKSPACE_ICON = "backspace_icon";
+    // 旧版偏好、输入法的独立缓存和 35 列兼容查询共用的可选扩展。
+    static final String RAMPS = "ramps_v1";
     private static final String LEGACY_FILE = "theme-v2";
     private static final String PROBE_FILE = "lsposed-probe";
     private static final String REPORT = "status-v1";
@@ -113,7 +116,7 @@ public final class StyleProvider extends ContentProvider {
             // 2. 尝试从当前偏好目录读取 2.5.x 的 theme-v2。
             SharedPreferences legacy = app.getSharedPreferences(LEGACY_FILE, Context.MODE_PRIVATE);
             if (legacy.contains("mode") || legacy.contains(BACKSPACE_ICON)) {
-                ThemeSettings theme = legacy.contains("mode") ? readLegacy(legacy) : ThemeSettings.DEFAULT;
+                ThemeSettings theme = legacy.contains("mode") ? read(legacy) : ThemeSettings.DEFAULT;
                 boolean icon = legacy.getBoolean(BACKSPACE_ICON, false);
                 if (target.edit().putString(KEY_JSON, theme.toJson()).putBoolean(BACKSPACE_ICON, icon).commit()) {
                     migrated = true;
@@ -137,7 +140,7 @@ public final class StyleProvider extends ContentProvider {
     }
 
     /** 读取 2.5.x 格式的 SharedPreferences（供模块升级迁移与输入法旧缓存迁移共用）。 */
-    static ThemeSettings readLegacy(SharedPreferences prefs) {
+    static ThemeSettings readBase(SharedPreferences prefs) {
         int count = prefs.contains(LEGACY_KEYS[ThemeSettings.DARK_OFFSET])
                 ? LEGACY_KEYS.length : ThemeSettings.DARK_OFFSET;
         int[] values = ThemeSettings.DEFAULT.encode();
@@ -153,7 +156,15 @@ public final class StyleProvider extends ContentProvider {
             Object raw = map.get(LEGACY_KEYS[i]);
             if (raw instanceof Integer n) values[i] = n;
         }
-        return ThemeSettings.decode(count == values.length ? values : Arrays.copyOf(values, count));
+        ThemeSettings base = ThemeSettings.decode(count == values.length ? values : Arrays.copyOf(values, count));
+        if (count == values.length && map.get(RAMPS) instanceof String encoded) {
+            try {
+                return ThemeRamps.attach(base, encoded);
+            } catch (IllegalArgumentException ignored) {
+                // 扩展损坏时仍保留旧主题可用的两个色相。
+            }
+        }
+        return base;
     }
 
     /** 仅用于允许微信输入法通过 ContentProvider 回退读取和回传诊断状态数字。 */
@@ -168,12 +179,47 @@ public final class StyleProvider extends ContentProvider {
         }
     }
 
+    /**
+     * True once the IME has read the theme and kept the grant. Until then a
+     * force stop of either app silently drops it, so the page must say so.
+     */
+    static boolean linked(Context context) {
+        try {
+            for (UriPermission p : context.getContentResolver().getOutgoingPersistedUriPermissions())
+                if (URI.equals(p.getUri()) && p.isReadPermission()) return true;
+        } catch (RuntimeException ignored) { /* treat as not linked */ }
+        return false;
+    }
+
     static ThemeSettings read(Context context) {
         return read(themePrefs(context));
     }
 
     static ThemeSettings read(SharedPreferences prefs) {
-        return ThemeSettings.fromJson(prefs.getString(KEY_JSON, null));
+        if (prefs.contains(KEY_JSON)) {
+            // 现有 JSON 已包含扩展，绝不把陈旧的旁路色点附到当前主题。
+            if (prefs.contains(RAMPS)) prefs.edit().remove(RAMPS).apply();
+            return ThemeSettings.fromJson(prefs.getString(KEY_JSON, null));
+        }
+        if (!prefs.contains("mode")) return ThemeSettings.DEFAULT;
+        ThemeSettings base = readBase(prefs);
+        if (!prefs.contains(RAMPS)) return base;
+        try {
+            if (prefs.contains(LEGACY_KEYS[ThemeSettings.DARK_OFFSET]))
+                return ThemeRamps.attach(base, prefs.getString(RAMPS, null));
+        } catch (IllegalArgumentException | ClassCastException ignored) {
+        }
+        prefs.edit().remove(RAMPS).apply();
+        return base;
+    }
+
+    /** 输入法缓存延续原来的按授权地址隔离的格式，旧进程也能读取两端色相。 */
+    static SharedPreferences.Editor editTheme(SharedPreferences prefs, ThemeSettings settings) {
+        int[] values = settings.encode();
+        SharedPreferences.Editor edit = prefs.edit();
+        for (int i=0;i<LEGACY_KEYS.length;i++) edit.putInt(LEGACY_KEYS[i],values[i]);
+        String ramps = ThemeRamps.encode(settings);
+        return ramps == null ? edit.remove(RAMPS) : edit.putString(RAMPS,ramps);
     }
 
     static boolean backspaceIcon(Context context) {
@@ -271,9 +317,21 @@ public final class StyleProvider extends ContentProvider {
         ThemeSettings settings = ThemeSettings.fromStoredPayload(prefs.getString(KEY_JSON, null));
         // 输入法会缓存查询结果，解码失败时保留它上次成功读取的外观。
         if (settings == null) return null;
-        MatrixCursor row = new MatrixCursor(new String[]{COL_JSON}, 1);
-        row.addRow(new Object[]{settings.toJson()});
         Bundle extras = new Bundle();
+        MatrixCursor row;
+        if (projection != null && projection.length == 1 && COL_JSON.equals(projection[0])) {
+            row = new MatrixCursor(new String[]{COL_JSON}, 1);
+            row.addRow(new Object[]{settings.toJson()});
+        } else {
+            // 已在运行的旧输入法不传 projection，仍按位置读取全部 35 列。
+            row = new MatrixCursor(LEGACY_KEYS, 1);
+            int[] values = settings.encode();
+            Object[] cells = new Object[values.length];
+            for (int i = 0; i < cells.length; i++) cells[i] = values[i];
+            row.addRow(cells);
+            String ramps = ThemeRamps.encode(settings);
+            if (ramps != null) extras.putString(RAMPS, ramps);
+        }
         extras.putBoolean(BACKSPACE_ICON, prefs.getBoolean(BACKSPACE_ICON, false));
         row.setExtras(extras);
         return row;

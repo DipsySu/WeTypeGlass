@@ -45,6 +45,10 @@ public final class SettingsActivity extends Activity implements StudioHost {
     private StudioSave<Boolean> backspaceSaves;
     private StudioHistory history;
     private StudioExchange exchange;
+    private StudioImage image;
+    private StudioGradient gradient;
+    private boolean editingHues;
+    private record Session(StudioHistory history, ImageDraft draft, StudioGradient.Draft gradient) {}
     private StudioUi ui;
     private SharedPreferences uiPrefs;
 
@@ -97,17 +101,18 @@ public final class SettingsActivity extends Activity implements StudioHost {
         backspaceIcon = StyleProvider.backspaceIcon(this);
         backspaceSaves = new StudioSave<>(backspaceIcon);
         Object previous = getLastNonConfigurationInstance();
-        history = previous instanceof StudioHistory h && h.current().equals(persisted)
-                ? h : new StudioHistory(persisted);
+        Session session = previous instanceof Session prior ? prior : null;
+        history = session != null && session.history.current().equals(persisted)
+                ? session.history : new StudioHistory(persisted);
         state = new StudioState(persisted, bundle == null ? daylight : bundle.getBoolean("light", daylight));
         state.tab = StudioState.THEMES;
-        uiPrefs = getSharedPreferences("studio-ui", MODE_PRIVATE);
+        uiPrefs = StudioPreferences.open(this, StyleProvider.isModuleActivated(this));
         dragHintDismissed = uiPrefs.getBoolean("dragHintSeen", false);
 
         if (bundle != null) {
             fineGlass = bundle.getBoolean("fineGlass");
             fineColor = bundle.getBoolean("fineColor");
-            state.paintings = bundle.getBoolean("paintings", state.paintings);
+            state.browse(bundle.getInt("collection", state.collection()));
             state.tab = bundle.getInt("tab", StudioState.THEMES);
             state.backdrop = bundle.getInt("backdrop");
         }
@@ -195,6 +200,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         });
 
         exchange = new StudioExchange(this, this::setTheme, () -> ui, bundle);
+        image = new StudioImage(this, state, () -> ui, this::setTheme);
 
         desk = ui.column();
         LinearLayout.LayoutParams panel = ui.full(shortWindow ? WRAP_CONTENT : 0);
@@ -221,14 +227,16 @@ public final class SettingsActivity extends Activity implements StudioHost {
         }
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(i.left, 0, i.right, 0);
+            v.setPadding(i.left, shortWindow ? i.top : 0, i.right, shortWindow ? i.bottom : 0);
             int pad = ui.dp(narrow ? 12 : 16);
-            stage.setPadding(pad, i.top, pad, ui.dp(26));
-            desk.setPadding(0, 0, 0, i.bottom);
+            stage.setPadding(pad, shortWindow ? 0 : i.top, pad, ui.dp(26));
+            desk.setPadding(0, 0, 0, shortWindow ? 0 : i.bottom);
             return insets;
         });
         setContentView(root);
         rebuildSurfaceForPalette();
+        if (session != null && session.draft != null) image.preview(session.draft);
+        else if (session != null && session.gradient != null) customGradient(session.gradient);
     }
 
     /** 仅在初始化或浅/深色主题色板切换时重建框架与 Tab 实例；日常编辑走就地 bind。 */
@@ -466,7 +474,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
             boolean light = n == 0;
             boolean active = state.light == light;
             String label = light ? "浅色" : "深色";
-            String name = GradientPalette.NAMES[state.theme.forLight(light).gradient];
+            String name = GradientPalette.label(state.theme.forLight(light));
             LinearLayout button = ui.row();
             ui.pad(button, narrow ? 7 : 10, 0, narrow ? 7 : 10, 0);
             button.setGravity(Gravity.CENTER);
@@ -576,7 +584,18 @@ public final class SettingsActivity extends Activity implements StudioHost {
         save();
         granted = StyleProvider.grant(this);
         updateStatusBanner();
-        StudioTryout.show(this, ui);
+        ThemeSettings original = state.theme;
+        StudioTryout.show(this, ui, state, customStyle(), this::writeTheme, this::save, () -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (original.equals(state.theme)) {
+                // A → B → A still changes recency. Leave the tab and scroll position intact.
+                if (state.tab == StudioState.GRADIENT) bindActiveTab();
+                return;
+            }
+            state.revealSelection();
+            updateProfiles();
+            selectTab(StudioState.GRADIENT, true);
+        });
     }
 
     private void modes() {
@@ -647,6 +666,8 @@ public final class SettingsActivity extends Activity implements StudioHost {
                 state.backdrop = 0;
                 state.light = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                         != Configuration.UI_MODE_NIGHT_YES;
+                StudioPalette.reset(this);
+                history.reset();
                 backspaceIcon = false;
                 writeBackspaceIcon(false);
                 preview.setBackspaceIcon(false);
@@ -749,18 +770,53 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     @Override
-    public void onGradientSelected(int id, int hue1, int hue2, boolean commit) {
+    public GlassStyle customStyle() {
+        return history.customStyle(state.light);
+    }
+
+    @Override
+    public void onEditGradient() {
+        customGradient(null);
+    }
+
+    private void customGradient(StudioGradient.Draft saved) {
+        StudioGradient editor = new StudioGradient(this, ui, customStyle(), state.theme.press, this::onPickRecent);
+        gradient = editor;
+        editor.show(saved, () -> {
+            if (gradient == editor) gradient = null;
+        });
+    }
+
+    @Override
+    public void onPickImage() {
+        image.open();
+    }
+
+    @Override
+    public void onPickRecent(RecentColors.Pick pick) {
         preview.discardDraft();
-        state.gradient(id, hue1, hue2);
+        pick.select(state);
+        StudioPalette.remember(this, state);
+        save();
         updateProfiles();
         bindActiveTab();
         showPreview(true);
+    }
+
+    @Override
+    public void onGradientSelected(int id, int hue1, int hue2, boolean commit) {
+        preview.discardDraft();
         if (commit) {
-            save();
-        } else {
-            preview.removeCallbacks(persist);
-            preview.postDelayed(persist, 180);
+            onPickRecent(new RecentColors.Pick(id, hue1, hue2));
+            return;
         }
+        state.gradient(id, hue1, hue2);
+        editingHues = true;
+        updateProfiles();
+        bindActiveTab();
+        showPreview(true);
+        preview.removeCallbacks(persist);
+        preview.postDelayed(persist, 180);
     }
 
     @Override
@@ -818,6 +874,11 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     @Override
     public void onCommit() {
+        if (editingHues) {
+            editingHues = false;
+            StudioPalette.remember(this, state);
+            bindActiveTab();
+        }
         save();
     }
 
@@ -836,7 +897,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     @Override
     public Object onRetainNonConfigurationInstance() {
-        return history;
+        return new Session(history, image.previewDraft(), gradient == null ? null : gradient.draft());
     }
 
     @Override
@@ -852,7 +913,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
     protected void onSaveInstanceState(Bundle out) {
         out.putBoolean("fineGlass", fineGlass);
         out.putBoolean("fineColor", fineColor);
-        out.putBoolean("paintings", state.paintings);
+        out.putInt("collection", state.collection());
         exchange.saveState(out);
         out.putBoolean("light", state.light);
         out.putInt("tab", state.tab);
@@ -864,7 +925,15 @@ public final class SettingsActivity extends Activity implements StudioHost {
     @Override
     protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
-        exchange.result(request, result, data);
+        if (request == StudioImage.PICK) image.result(result, data);
+        else exchange.result(request, result, data);
+    }
+
+    @Override
+    protected void onDestroy() {
+        image.close();
+        if (gradient != null) gradient.close();
+        super.onDestroy();
     }
 
     @Override

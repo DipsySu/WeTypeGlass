@@ -7,7 +7,7 @@ final class GlassStatus {
     static final int SKIPPED = 3;
     /** A keyboard came up and the glass could not be drawn on it at all. */
     static final int FAILED = 4;
-    /** The sheet heights, in the 1272-wide design space, on which caps are drawn. Mirrors portrait() in GlassMaterial. */
+    /** The sheet heights, in the 1272-wide design space, for the default rows, before any measured adjustment. */
     static final float MIN_TALL = 960f, MAX_TALL = 1060f;
     static final String SELECTION = "status";
     /**
@@ -44,7 +44,7 @@ final class GlassStatus {
     /** The sheet height in design units. */
     float tall() { return sheet * 1272f / width; }
 
-    /** False when the keys fall back to the host's silhouettes. The paint probes can still reject a skin. */
+    /** The report has no page bounds. This checks the default sheet proportions only. */
     boolean fits() {
         float tall = tall();
         return tall >= MIN_TALL && tall <= MAX_TALL;

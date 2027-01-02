@@ -18,6 +18,9 @@ final class GlassStyle {
     /** Moves an active gradient with the phone's filtered tilt. */
     final boolean gravity;
     final Optics optics;
+    /** Optional multi-stop CUSTOM field. The two endpoint hues stay readable by older versions. */
+    final ColorRamp ramp;
+    final PhotoTone photo;
 
     GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent) {
         this(mode,transparency,blur,roundness,shine,accent,0,DEFAULT_GRADIENT_STRENGTH);
@@ -40,6 +43,23 @@ final class GlassStyle {
 
     GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
                int gradient, int strength, int hue1, int hue2, boolean gravity, Optics optics) {
+        this(mode,transparency,blur,roundness,shine,accent,gradient,strength,hue1,hue2,gravity,optics,null);
+    }
+
+    GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
+               int gradient, int strength, int hue1, int hue2, boolean gravity, Optics optics, ColorRamp ramp) {
+        this(mode,transparency,blur,roundness,shine,accent,gradient,strength,hue1,hue2,gravity,optics,ramp,null);
+    }
+
+    GlassStyle(int mode, int transparency, int blur, int roundness, int shine, int accent,
+               int gradient, int strength, int hue1, int hue2, boolean gravity, Optics optics,
+               ColorRamp ramp, PhotoTone photo) {
+        if (photo!=null && (gradient!=CUSTOM || ramp!=null || hue1!=photo.startHue() || hue2!=photo.endHue()))
+            throw new IllegalArgumentException("photo endpoints");
+        this.photo = photo;
+        if (ramp != null && (gradient != CUSTOM || hue1 != ramp.hue(0) || hue2 != ramp.hue(ramp.size()-1)))
+            throw new IllegalArgumentException("ramp endpoints");
+        this.ramp = ramp;
         this.optics = optics;
         this.mode = mode == LIGHT || mode == DARK ? mode : AUTO;
         this.transparency = clamp(transparency, 0, 80);
@@ -70,7 +90,7 @@ final class GlassStyle {
 
     GlassStyle finish(Finish preset) {
         return new GlassStyle(mode,preset.transmission,preset.blur,roundness,preset.shine,accent,
-                gradient,strength,hue1,hue2,gravity,optics.withFinish(preset.ordinal()));
+                gradient,strength,hue1,hue2,gravity,optics.withFinish(preset.ordinal()),ramp,photo);
     }
 
     GlassStyle atHour(int hour) {
@@ -81,24 +101,41 @@ final class GlassStyle {
     float tintStrength() { return Math.min(1f,strength/100f*DayCycle.tint(optics.cycle())); }
     float edgeLight() { return Math.min(2f,shine/50f*DayCycle.shine(optics.cycle())); }
 
+    GlassStyle withRamp(ColorRamp value) {
+        return new GlassStyle(mode,transparency,blur,roundness,shine,accent,CUSTOM,strength,
+                value.hue(0),value.hue(value.size()-1),gravity,optics,value);
+    }
+
+    GlassStyle withPhoto(PhotoTone value) {
+        return new GlassStyle(mode,transparency,blur,roundness,shine,accent,CUSTOM,strength,
+                value.startHue(),value.endHue(),gravity,optics,null,value);
+    }
+
+    // Preserve lightness and saturation when the hue sliders edit a photo pigment.
+    GlassStyle editPair(int first,int last,int intensity) {
+        PhotoTone next = photo==null ? null : photo.withHues(first,last);
+        return new GlassStyle(mode,transparency,blur,roundness,shine,accent,CUSTOM,intensity,
+                next==null ? first : next.startHue(),next==null ? last : next.endHue(),gravity,optics,null,next);
+    }
+
     GlassStyle withGravity(boolean gravity) {
         return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,
-                hue1,hue2,gravity,optics);
+                hue1,hue2,gravity,optics,ramp,photo);
     }
 
     GlassStyle borrowColors(GlassStyle source) {
         return new GlassStyle(mode,transparency,blur,roundness,shine,source.accent,
-                source.gradient,source.strength,source.hue1,source.hue2,gravity,optics);
+                source.gradient,source.strength,source.hue1,source.hue2,gravity,optics,source.ramp,source.photo);
     }
 
     GlassStyle borrowGlass(GlassStyle source) {
         return new GlassStyle(mode,source.transparency,source.blur,roundness,source.shine,accent,
-                gradient,strength,hue1,hue2,gravity,optics.withFinish(source.optics.finish()));
+                gradient,strength,hue1,hue2,gravity,optics.withFinish(source.optics.finish()),ramp,photo);
     }
 
     GlassStyle withOptics(Optics next) {
         return new GlassStyle(mode,transparency,blur,roundness,shine,accent,gradient,strength,
-                hue1,hue2,gravity,next);
+                hue1,hue2,gravity,next,ramp,photo);
     }
 
     GlassStyle place(float x,float y) {
@@ -116,17 +153,17 @@ final class GlassStyle {
     }
 
     /**
-     * The four stops of the user's gradient, pale like the Glacier and Wisteria
-     * presets it shares a pattern with: white, the first hue, the hue halfway
-     * round the shorter arc, and the second hue.
+     * Preserve the original white highlight. Photo gradients use saved RGB
+     * pigments and their perceptual midpoint. Legacy pairs keep their HSV arc.
      */
     int[] customStops() {
+        if (photo!=null) return photo.stops();
         int arc = ((hue2 - hue1 + 540) % 360) - 180;
         int middle = (hue1 + arc / 2 + 360) % 360;
         return new int[] {0xffffffff, hsv(hue1, 0.30f, 0.97f), hsv(middle, 0.34f, 0.98f), hsv(hue2, 0.48f, 1f)};
     }
 
-    private static int hsv(int hue, float s, float v) {
+    static int hsv(int hue, float s, float v) {
         float h = hue / 60f, c = v * s, x = c * (1f - Math.abs(h % 2f - 1f)), m = v - c;
         float r, g, b;
         switch ((int) h) {
@@ -149,15 +186,22 @@ final class GlassStyle {
     }
 
     @Override public boolean equals(Object other) {
-        if (!(other instanceof GlassStyle s)) return false;
+        return other instanceof GlassStyle s && matches(s,true);
+    }
+
+    boolean sameAppearance(GlassStyle other) { return matches(other,false); }
+
+    private boolean matches(GlassStyle s, boolean includeDraft) {
         return mode == s.mode && transparency == s.transparency && blur == s.blur
                 && roundness == s.roundness && shine == s.shine && accent == s.accent
-                && gradient == s.gradient && strength == s.strength && hue1 == s.hue1 && hue2 == s.hue2
-                && gravity == s.gravity && optics.equals(s.optics);
+                && gradient == s.gradient && strength == s.strength
+                && ((!includeDraft && gradient != CUSTOM) || (hue1 == s.hue1 && hue2 == s.hue2))
+                && gravity == s.gravity && optics.equals(s.optics) && Objects.equals(ramp,s.ramp)
+                && Objects.equals(photo,s.photo);
     }
 
     @Override public int hashCode() {
         return Objects.hash(mode, transparency, blur, roundness, shine, accent, gradient, strength, hue1, hue2,
-                gravity,optics);
+                gravity,optics,ramp,photo);
     }
 }

@@ -13,16 +13,18 @@ import java.util.Map;
 
 /**
  * 便携式 .wtg 主题文件编解码：
- * - 导出采用 v2 具名 UTF-8 JSON 格式；
- * - 导入同时支持 v2 JSON 与旧版 WeTypeGlass/1 只读导入，均执行严格边界校验。
+ * - 普通主题默认导出 v2 具名 JSON，多色渐变与原调分别导出 WeTypeGlass/2 和 /3；
+ * - 按文件头区分 JSON 和行式文件，保留 WeTypeGlass/1 的导入与画廊校验。
  */
 final class ThemeFile {
     static final String FORMAT = "WeTypeGlass";
     static final int VERSION = ThemeCodec.SCHEMA_VERSION;
-    private static final String V1_PREFIX = "WeTypeGlass/";
+    private static final String ROW_PREFIX = "WeTypeGlass/";
     private static final String V1_MAGIC = "WeTypeGlass/1";
-    private static final int V1_MAX_BYTES = 4096;
-    private static final int V1_VALUE_COUNT = ThemeSettings.SIZE;
+    private static final String WITH_RAMPS = "WeTypeGlass/2";
+    private static final String WITH_PHOTOS = "WeTypeGlass/3";
+    private static final int ROW_MAX_BYTES = 4096;
+    private static final int ROW_VALUE_COUNT = ThemeSettings.SIZE;
     private static final int MAX_BYTES = 8192;
     private static final int MAX_NAME = 24;
 
@@ -35,6 +37,7 @@ final class ThemeFile {
         if (settings == null) {
             throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Missing theme settings");
         }
+        if (ThemeRamps.present(settings)) return encodeRows(clean, settings);
         StringBuilder out = new StringBuilder(512);
         out.append("{\"format\":");
         ThemeCodec.appendString(out, FORMAT);
@@ -53,21 +56,32 @@ final class ThemeFile {
 
     /** 供测试和画廊校验使用的旧版 WeTypeGlass/1 规范编码。 */
     static byte[] encodeV1(String name, ThemeSettings settings) throws IOException {
+        if (settings != null && ThemeRamps.present(settings)) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.UNSUPPORTED_VERSION,
+                    "Legacy v1 cannot represent gradient data");
+        }
+        return encodeRows(name, settings);
+    }
+
+    static byte[] encodeRows(String name, ThemeSettings settings) throws IOException {
         String clean = checkedName(name);
         if (settings == null) {
             throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Missing theme settings");
         }
         int[] values = settings.encode();
-        if (values.length != V1_VALUE_COUNT) {
+        if (values.length != ROW_VALUE_COUNT) {
             throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Unsupported v1 layout");
         }
-        StringBuilder text = new StringBuilder(V1_MAGIC).append('\n').append(clean).append('\n');
+        String ramps = ThemeRamps.encode(settings);
+        String header = ThemeRamps.hasPhoto(settings) ? WITH_PHOTOS : ramps == null ? V1_MAGIC : WITH_RAMPS;
+        StringBuilder text = new StringBuilder(header).append('\n').append(clean).append('\n');
         for (int index = 0; index < values.length; index++) {
             if (index != 0) text.append(',');
             text.append(values[index]);
         }
+        if (ramps != null) text.append('\n').append(ramps);
         byte[] result = text.append('\n').toString().getBytes(StandardCharsets.UTF_8);
-        if (result.length > V1_MAX_BYTES) {
+        if (result.length > ROW_MAX_BYTES) {
             throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Theme file too large");
         }
         return result;
@@ -80,8 +94,8 @@ final class ThemeFile {
         }
         byte[] bytes = readBounded(stream);
         String text = utf8(bytes);
-        if (text.startsWith(V1_PREFIX)) {
-            return decodeV1(bytes.length, text);
+        if (text.startsWith(ROW_PREFIX)) {
+            return decodeRows(bytes.length, text);
         }
         Map<String, Object> root = ThemeCodec.parseObject(text);
         if (!FORMAT.equals(root.get("format"))) {
@@ -111,8 +125,8 @@ final class ThemeFile {
         return new Theme(name, settings);
     }
 
-    private static Theme decodeV1(int byteLength, String text) throws IOException {
-        if (byteLength > V1_MAX_BYTES) {
+    private static Theme decodeRows(int byteLength, String text) throws IOException {
+        if (byteLength > ROW_MAX_BYTES) {
             throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Legacy theme file too large");
         }
         if (text.indexOf('\r') >= 0) {
@@ -122,11 +136,10 @@ final class ThemeFile {
             }
         }
         String[] rows = text.split("\n", -1);
-        if (rows.length != 4 || !rows[3].isEmpty()) {
-            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid legacy theme format");
-        }
-        if (!V1_MAGIC.equals(rows[0])) {
-            String suffix = rows[0].substring(V1_PREFIX.length());
+        // /2 和 /3 的扩展行不可省略。仅替换 /1 文件头不代表存在可解码的扩展。
+        boolean extended = rows.length == 5 && (WITH_RAMPS.equals(rows[0]) || WITH_PHOTOS.equals(rows[0]));
+        if (!V1_MAGIC.equals(rows[0]) && !extended) {
+            String suffix = rows[0].substring(ROW_PREFIX.length());
             if (suffix.matches("[1-9][0-9]*")) {
                 try {
                     if (Integer.parseInt(suffix) > 1) {
@@ -138,21 +151,35 @@ final class ThemeFile {
             }
             throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid legacy theme header");
         }
+        if (rows.length != (extended ? 5 : 4) || !rows[rows.length - 1].isEmpty()) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid row theme format");
+        }
         String name = checkedName(rows[1]);
-        int[] values = parseV1Values(rows[2]);
+        int[] values = parseRowValues(rows[2]);
         ThemeSettings settings = ThemeSettings.decode(values);
         if (!Arrays.equals(values, settings.encode())) {
             throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Invalid legacy theme settings");
         }
+        if (extended) {
+            try {
+                settings = ThemeRamps.attach(settings, rows[3]);
+            } catch (IllegalArgumentException error) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid gradient data", error);
+            }
+            // 同时校验文件版本、色点格式及其与基础行的对应关系，防止悄悄丢失原调。
+            if (!text.equals(new String(encodeRows(name, settings), StandardCharsets.UTF_8))) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Noncanonical theme");
+            }
+        }
         return new Theme(name, settings);
     }
 
-    private static int[] parseV1Values(String row) throws IOException {
+    private static int[] parseRowValues(String row) throws IOException {
         String[] columns = row.split(",", -1);
-        if (columns.length != V1_VALUE_COUNT) {
+        if (columns.length != ROW_VALUE_COUNT) {
             throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Wrong legacy value count");
         }
-        int[] values = new int[V1_VALUE_COUNT];
+        int[] values = new int[ROW_VALUE_COUNT];
         for (int index = 0; index < columns.length; index++) {
             String column = columns[index];
             if (!column.matches("-?(0|[1-9][0-9]*)")) {

@@ -33,6 +33,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     private boolean light;
     private float tiltX;
     private float tiltY;
+    private float rowExtra;
     private final int[] pos = new int[2];
     private int sheetLeft;
     private int sheetTop;
@@ -74,7 +75,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     }
 
     void start(View root, View frame, int inset, boolean light, GlassStyle style,
-               PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY) {
+               PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY, float extra) {
         if (!(root instanceof ViewGroup group)) return;
         decor = group;
         this.light = light;
@@ -86,8 +87,9 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         sheetTop = pos[1] + inset;
         sheetWidth = frame.getWidth();
         sheetHeight = frame.getHeight() - inset;
-        float tall = sheetHeight * 1272f / Math.max(1, sheetWidth);
-        pulse = tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL ? feedback : null;
+        rowExtra = extra;
+        // GlassSession has validated the stock or adjusted row geometry.
+        pulse = feedback;
         flow = gravity;
         decor.getViewTreeObserver().addOnGlobalLayoutListener(this);
         onGlobalLayout();
@@ -178,7 +180,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         bubble.getLocationInWindow(pos);
         float scale = 1272f / sheetWidth;
         float x = (pos[0] - sheetLeft + bubble.getWidth() * 0.5f) * scale;
-        float y = (pos[1] - sheetTop + bubble.getHeight()) * scale - 74f;
+        float y = (pos[1] - sheetTop + bubble.getHeight()) * scale - 74f - rowExtra * 0.5f;
         pulse.down(x, y);
     }
 

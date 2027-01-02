@@ -5,7 +5,8 @@ import android.graphics.RuntimeShader;
 
 /** 富媒体面板专用的纯底板毛玻璃着色器，只为背景层着色，不触碰上层表情包与图片内容。 */
 final class PlateMaterial {
-    private final RuntimeShader shader = new RuntimeShader(ShaderSources.PLATE_BACKDROP);
+    private final GradientPalette.Programs programs = new GradientPalette.Programs(ShaderSources.PLATE_BACKDROP);
+    private RuntimeShader shader;
     private float lastTiltX = Float.NaN;
     private float lastTiltY;
     private int width;
@@ -38,6 +39,11 @@ final class PlateMaterial {
 
     void configure(int width, int height, int top, float radius,
                    boolean blur, boolean light, GlassStyle style) {
+        RuntimeShader selected = programs.select(style);
+        if (selected != shader) {
+            shader = selected;
+            lastTiltX = Float.NaN;
+        }
         rest = null;
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
@@ -47,6 +53,7 @@ final class PlateMaterial {
         shader.setFloatUniform("transmission", style.transmission());
         shader.setFloatUniform("shine", style.edgeLight());
         GradientPalette.bind(shader, style);
+        GradientPalette.project(shader, style.ramp, width, height - top);
     }
 
     RenderEffect effect(float tiltX, float tiltY) {
@@ -59,6 +66,7 @@ final class PlateMaterial {
     }
 
     void resetMotion() {
+        if (shader == null) return;
         lastTiltX = Float.NaN;
         GradientPalette.position(shader, 0f, 0f);
     }

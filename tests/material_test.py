@@ -3,6 +3,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from itertools import combinations, product
 from pathlib import Path
 import colorsys
+import inspect
 import json
 import os
 import re
@@ -10,6 +11,9 @@ import re
 import numpy as np
 import skia
 
+
+if not __debug__:
+    raise RuntimeError("Material checks need assertions. Disable -O and PYTHONOPTIMIZE.")
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADER_DIR = ROOT / "app/src/main/assets/shaders"
@@ -158,7 +162,8 @@ def check_custom_stops():
 def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
            transparency=44, roundness=8, shine=50, accent=0xFF07C160,
            gradient=0, strength=75, hues=DEFAULT_HUES, press=(0., 0., 0.), tilt=(0., 0.), pattern=0, finish=0, warmth=0.,
-           afterglow=(0., 0., 0.), panel_hint=0.0, backspace_icon=0.0, backspace_pose=(0., 0., 0., 0.)):
+           afterglow=(0., 0., 0.), backspace_icon=False, backspace_pose=(0., 0., 0., 0.), row_extra=0.,
+           panel_hint=0.):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
     builder = skia.RuntimeShaderBuilder(EFFECT)
@@ -169,6 +174,7 @@ def render(original, blur, inset, density=1.0, clip=None, daylight=False, *,
     builder.setUniform("frost", float(blur))
     builder.setUniform("daylight", float(daylight))
     builder.setUniform("backspaceIcon", float(backspace_icon))
+    builder.setUniform("rowExtra", float(row_extra))
     builder.setUniform("backspacePose", list(backspace_pose))
     builder.setUniform("transmission", transparency / 44)
     builder.setUniform("keyRadius", roundness * 3.5)
@@ -360,6 +366,471 @@ def check_toolbar_scroll():
     editing[246:814, 36:1236, :3] = 65
     out = render(editing, True, 0, density=3.5, clip=(0, 0, 60, 60))
     assert np.array_equal(out[:60, :60, 3], still[:60, :60, 3]), "corner changed in toolbar editing"
+
+
+def check_toolbar_handoff():
+    # The key grid and the header can advance on different draws. Replay
+    # both orders without moving a single pixel in the header itself.
+    for night, day in product((False, True), repeat=2):
+        gap = [32]*3 if night else [215, 217, 223]
+        keys = toolbar_fixture(0) if night else portrait_fixture()
+        grid = np.full_like(keys, gap+[255])
+        grid[246:479, 79:314, :3] = 65 if night else 251
+        grid[274:356, 190:201, :3] = 247 if night else 25
+
+        def compare(header):
+            def draw(body):
+                body[:188] = header
+                out = render(body, True, 0, 3.5, (0, 0, 1272, 188), day, gradient=7)
+                return out[:188]
+
+            normal = draw(keys)
+            tools = draw(grid)
+            assert np.array_equal(normal, tools), "changing the page restyled a stationary header"
+            return normal
+
+        for offset in (0, -37, -108):
+            header = toolbar_fixture(offset)[:188].copy()
+            if not night:
+                header[:, :, :3] = np.where(header[:, :, :1] > 32, 255, gap)
+            header[94:108, 1167:1189, :3] = 158 if night else 127
+            header[81:118, 86:97, :3] = [35, 200, 145]
+            header[95:108, 398+offset:411+offset, :3] = 158 if night else 127
+            compare(header)
+
+        # The wide tool-page control occupies several possible icon slots.
+        header = np.full((188, 1272, 4), gap+[255], np.uint8)
+        for left, right in ((43, 147), (732, 1083), (1125, 1230)):
+            header[48:154, left:right, :3] = 61 if night else 255
+        for x in (95, 853, 1178):
+            header[94:108, x-9:x+9, :3] = 158 if night else 127
+        compare(header)
+
+
+def check_toolbar_insert():
+    # On clearing the editor, Undo grows in the first slot, overshoots,
+    # then settles. The five following buttons are already at rest.
+    for night, day in product((True, False), repeat=2):
+        board = toolbar_fixture(0)
+        gap = [32]*3 if night else [228, 229, 234]
+        face = 61 if night else 255
+        ink = 158 if night else 127
+        if not night:
+            board[:188, :, :3] = np.where(board[:188, :, :1] > 32, 255, gap)
+            board[188:] = portrait_fixture()[188:]
+        for x in (405, 558, 711, 864, 1017):
+            board[87:114, x-5:x+5, :3] = ink
+
+        def draw():
+            return render(board, True, 0, 3.5, (193, 36, 1080, 167), day, gradient=7)[36:167]
+
+        rest = draw()
+        y, x = np.mgrid[0:188, 200:328] + 0.5
+        for scale in (0.30, 0.65, 0.82, 0.92, 1.10, 1.0):
+            centre = 94+7*scale
+            distance = np.hypot(x-252.5, y-centre)
+            mask = np.clip(53*scale+.5-distance, 0, 1)[..., None]
+            board[:188, 200:328, :3] = np.rint(mask*face + (1-mask)*gap)
+            row = int(centre)
+            board[row-2:row+3, 249:256, :3] = ink
+            out = draw()
+            assert np.array_equal(out[:, 335:1077], rest[:, 335:1077]), \
+                f"Undo resized neighbouring lenses at {scale=}"
+            line = out[row-36, :, 1].astype(int)
+            assert abs(line[252]-line[264]) > 85, "Undo lost its ink"
+            assert abs(line[252+int(52*scale)+6]-line[323]) < 9, "Undo outgrew its button"
+            assert abs(line[252+int(38*scale)]-line[323]) > 12, "Undo circle clipped"
+            if scale > 1:
+                assert abs(line[199]-line[193]) > 12, "spring clipped the left edge of Undo"
+            else:
+                assert abs(line[197]-line[193]) < 5, "Undo leaked into the gutter"
+
+
+def check_toolbar_editor():
+    # WeType rotates the editable icons and their remove badges together.
+    # Preserve source coverage even when the badge isn't at a slot centre.
+    board = np.full((1008, 1272, 4), [228, 229, 234, 255], np.uint8)
+    board[246:814, 36:1236, :3] = [246, 247, 248]
+    jade = [35, 200, 145]
+    board[53:148, 52:133, :3] = jade
+    board[107:112, 91:104, :3] = 255
+    board[51:148, 202:301, :3] = 255
+    board[95:108, 227:245, :3] = 127
+    board[42:84, 271:314, :3] = 187
+    board[61:64, 282:302, :3] = 255
+    board[565:705, 920:1030, :3] = [211, 244, 233]
+    board[616:646, 967:976, :3] = jade
+    for day in (False, True):
+        def draw(clip):
+            return render(board, True, 0, 3.5, clip, day, gradient=7)
+
+        bar = draw((0, 30, 330, 162))
+        assert min(bar[109, 95, :3]) > 245, "tick became a grey stroke"
+        assert np.allclose(bar[70, 95, :3], jade, atol=2), "tick lost its green face"
+        minus, badge, face, ink = map(luma, (bar[62, 292], bar[54, 292], bar[98, 255], bar[98, 237]))
+        direction = 1 if day else -1
+        assert direction*(minus-badge) > 85, "remove badge lost its minus"
+        assert direction*(face-ink) > 135, "editing glyph too faint"
+        assert np.ptp([luma(p) for p in bar[61:64, 282:302].reshape(-1, 4)]) < 4, "remove stroke acquired a rim"
+        tiles = draw((914, 556, 1033, 714))
+        assert np.max(np.abs(tiles[685, 971, :3].astype(int)-tiles[701, 971, :3])) < 5, \
+            "selected tool crossed into action-key tint"
+        assert direction*(luma(tiles[680, 971])-luma(tiles[630, 971])) > 78, "selected icon too faint"
+
+
+def check_font_strip():
+    # The scrollable samples share a single pale capsule. Its paint is
+    # already mixed into both the active green and the black lettering.
+    board = np.full((1008, 1272, 4), [227, 228, 233, 255], np.uint8)
+    paper = [248, 248, 249]
+    board[34:168, 47:1225, :3] = paper
+    for x, colour in ((150, [22, 172, 102]), (400, [0, 0, 0]), (1150, [128, 128, 129])):
+        board[87:119, x:x+33, :3] = np.rint(np.linspace(paper, colour, 33))
+    for day in (False, True):
+        def draw(source):
+            return render(source, True, 0, 3.5, (85, 77, 1190, 124), day, gradient=7)
+
+        result = draw(board)
+        for x, floor in ((150, 65), (400, 155), (1150, 68)):
+            edge = luma(result[101, x:x+33]) * (-1 if day else 1)
+            assert edge[-1]-edge[0] > floor, "font strip legend lost contrast"
+            assert np.diff(edge).min() >= -2, "halo on font strip"
+        assert np.ptp(result[101, 182, :3]) > 84, "active font lost its colour"
+        assert abs(luma(result[101, 150])-luma(result[101, 147])) < 3, "glow outside font glyph"
+        other = board.copy()
+        other[34:168, 535:797, :3] = [227, 228, 233]
+        assert not np.array_equal(result[101, 166], draw(other)[101, 166]), "unguarded font strip"
+
+
+def check_layout_selection():
+    for height, offset, column, row in ((1008, 0, 1, 1), (1311, 128, 2, 0)):
+        board = np.full((height, 1272, 4), [220, 222, 227, 255], np.uint8)
+        board[246+offset:841+offset, 36:1236, :3] = [246, 246, 248]
+        left, top = 69+283*column, 279+offset+280*row
+        board[top:top+247, left:left+283, :3] = 255
+        x, y = left+122, top+190
+        board[y-9:y+10, x:x+33, :3] = np.rint(np.linspace([255]*3, [35, 200, 145], 33))
+        for day in (False, True):
+            def draw(source):
+                return render(source, True, 0, 3.5, (x-10, y-11, x+40, y+11), day, gradient=7)
+
+            result = draw(board)
+            edge = luma(result[y, x:x+33]) * (-1 if day else 1)
+            assert np.diff(edge).min() >= -2, "halo on selected keyboard name"
+            assert edge[-1]-edge[0] > 75, "selected keyboard name lost contrast"
+            other = board.copy()
+            other[:, :68, :3] = [220, 222, 227]
+            assert not np.array_equal(result[y, x+16], draw(other)[y, x+16]), "unguarded chooser"
+
+
+def check_one_handed_tools():
+    # One-handed mode retains the full sheet. The narrower toolbar shifts
+    # 259 units, while its side controls collapse to a vertical ellipsis.
+    for right, day in product((False, True), repeat=2):
+        start, rail = (259, 0) if right else (0, 1013)
+        board = np.full((1008, 1272, 4), [220, 222, 227, 255], np.uint8)
+        board[:188, :, :3] = [228, 229, 234]
+        for x in (95, 237, 372, 507, 642, 777, 918):
+            board[50:151, start+x-49:start+x+49, :3] = 255
+            board[92:107, start+x-6:start+x+6, :3] = [35, 200, 145] if x == 95 else 127
+        board[507:564, rail+98:rail+105, :3] = [154, 155, 158]
+        board[530:541, rail+124:rail+135, :3] = [154, 155, 158]
+        board[555:566, rail+124:rail+135, :3] = [153, 154, 158]
+        board[598:607, rail+87:rail+94, :3] = [154, 155, 158]
+        board[598:607, rail+94, :3] = [187, 189, 193]
+
+        def draw(clip):
+            return render(board, True, 0, 3.5, clip, day, gradient=7)
+
+        top = draw((0, 40, 1272, 166))
+        assert np.allclose(top[101, start+95, :3], [35, 200, 145], atol=2), "one-handed logo"
+        for x in (237, 918):
+            assert abs(luma(top[101, start+x])-luma(top[101, start+x+20])) > 128, "narrow toolbar"
+        clip = (rail, 495, rail+259, 620)
+        expanded = draw(clip)
+        ink, edge, paper = [luma(expanded[603, rail+x]) for x in (91, 94, 99)]
+        assert abs(ink-paper) > 103 and min(ink,paper) < edge < max(ink,paper), "side control label"
+        # On the phone row 560 is the antialiased top of the frame, while
+        # it is near the bottom of the middle dot after collapsing.
+        board[555:561, rail+124:rail+135, :3] = [202, 204, 209]
+        assert np.array_equal(expanded[603], draw(clip)[603]), "side label sampled a bevel"
+        board[507:564, rail+98:rail+105, :3] = [220, 222, 227]
+        board[550:561, rail+124:rail+135, :3] = [153, 154, 158]
+        board[561:566, rail+124:rail+135, :3] = [220, 222, 227]
+        collapsed = draw(clip)
+        assert abs(luma(collapsed[535, rail+129])-luma(collapsed[535, rail+150])) > 100, "side dots"
+        assert np.array_equal(top, draw((0, 40, 1272, 166))), "collapsing controls moved header"
+
+
+def narrow_keys(panel, night, start):
+    # Native one-handed paint on a full-width sheet. Its row pitch stays
+    # fixed. The T9 mic spans the two gaps of a numeric bottom row.
+    bg = [32]*3 if night else [220, 222, 227]
+    cap = [95]*3 if night else [255]*3
+    mod = [65]*3 if night else [183, 188, 196]
+    board = np.full((1008, 1272, 4), bg+[255], np.uint8)
+    cells = []
+
+    def row(y, ends, paint=cap, h=157):
+        for lo, hi in ends:
+            board[y:y+h, start+lo:start+hi, :3] = paint
+            cells.append((start+lo, y, start+hi, y+h))
+
+    if panel in ('qwerty', 'symbols'):
+        first = [(x, x+84) for x in (14,115,216,316,416,516,616,716,816,916)]
+        if panel == 'qwerty':
+            row(201, first)
+            row(386, [(64+100*i, 148+100*i) for i in range(9)])
+            row(572, [(14,133), (881,1000)], mod)
+            row(572, [(x,x+84) for x in (162,263,364,465,565,665,765)])
+            row(758, [(14,146),(162,246),(807,1000)], mod)
+            row(758, [(261,345),(361,681),(695,793)])
+        else:
+            for y in (201,386):
+                row(y, [(15+100*i, 99+100*i) for i in range(10)])
+            row(572, [(15,134),(880,999)], mod)
+            row(572, [(165,264),(282,381),(400,498),(516,616),(634,733),(751,850)])
+            board[786:887, start+15:start+134, :3] = [35,200,145]
+            board[832:839, start+52:start+97, :3] = 255
+    else:
+        equal = [(197,392),(409,604),(621,816)]
+        row(201, [(12,180)], mod, 527)
+        for y in (201,380,562,744):
+            row(y, [(833,1001)], mod, 166)
+            row(y, equal if y < 744 or panel == 'numbers' else [(197,327),(344,667),(684,816)], cap, 166)
+        row(744, [(12,180)], mod if panel == 'nine' else [35,200,145], 166)
+    return board, cells
+
+
+def check_one_handed_keys():
+    for panel, right in product(('qwerty','nine','numbers','symbols'), (False,True)):
+        start = 259 if right else 0
+        board, cells = narrow_keys(panel, right, start)
+
+        def paint(r):
+            return render(board, True, 0, 3.5, (0,196,1272,924), not right,
+                          gradient=7, roundness=r, backspace_icon=True).astype(int)
+
+        straight, curved = paint(3), paint(14)
+        delta = abs(curved-straight).max(axis=2)
+        for x,y,x2,y2 in cells:
+            # Four corners follow the user's radius. The key centre must be
+            # stationary. A stray patch on a neighbour cannot pass the test.
+            for left in (x+1,x2-19):
+                for top in (y+6,y2-24):
+                    assert (delta[top:top+18,left:left+18] > 8).sum() >= 34, (panel,right,x,y,left,top)
+            assert delta[(y+y2)//2,(x+x2)//2] <= 1, 'moved centre'
+        # The native rail starts outside the 1013-wide board. Its inner
+        # gutter can receive a soft shadow, but the controls must not.
+        rail = 0 if right else 1013
+        assert not delta[:,rail:rail+259].any(), 'lens escaped into rail'
+        assert max(delta[:,start:start+8].max(), delta[:,start+1005:start+1013].max()) <= 4, 'outer shadow'
+        if panel == 'symbols':
+            assert np.allclose(curved[819,start+72,:3], [35,200,145], atol=2)
+            assert curved[835,start+74,:3].min() > 248, 'native return arrow'
+        if panel == 'numbers':
+            assert np.allclose(curved[800,start+96,:3], [35,200,145], atol=2), 'numeric return changed colour'
+        if panel == 'qwerty':
+            # A stock key on a shifted layout must not get the full-size
+            # backspace icon or pressure pulse, even on the right.
+            other = render(board, True, 0, 3.5, (start+880,572,start+1002,728), not right,
+                           gradient=7, roundness=14, press=(1181.5,651.,1.))
+            assert np.array_equal(curved[572:728,start+880:start+1002],other[572:728,start+880:start+1002])
+
+
+def check_narrow_rail_and_fallback():
+    for start in (0,259):
+        board,_ = narrow_keys('qwerty', True, start)
+        rail = 0 if start else 1013
+        for x in (95,237,372,507,642,777,918):
+            board[50:151, start+x-49:start+x+49, :3] = 77 if x==95 else 61
+            board[92:107, start+x-6:start+x+6, :3] = [35,200,145] if x==95 else 158
+        board[530:541, rail+124:rail+135, :3] = 99
+        board[555:562, rail+124:rail+135, :3] = 99
+        board[598:607, rail+87:rail+94, :3] = 99
+        for day in (False,True):
+            top = render(board,True,0,3.5,(0,45,1272,148),day)
+            assert np.allclose(top[101,start+95,:3],[35,200,145],atol=2)
+            assert abs(luma(top[73,start+95])-luma(top[73,start+237])) <= 5, 'narrow logo backing'
+            for x in (237,918):
+                assert abs(luma(top[101,start+x])-luma(top[101,start+x+20])) > 125, 'dark toolbar'
+            dots = render(board,True,0,3.5,(rail,502,rail+259,620),day)
+            assert abs(luma(dots[535,rail+129])-luma(dots[535,rail+146])) > 112, 'dark dots'
+        # An opaque rail or a different row pitch is not a validated layout.
+        board[200:920, rail:rail+259,:3] = 95
+        clip = (start,196,start+270,360)
+        assert np.array_equal(*[render(board, True,0,3.5,clip,roundness=r) for r in (3,14)])
+        board[200:920, rail:rail+259,:3] = 32
+        board[386:544, start:start+1013, :3] = 32
+        assert np.array_equal(*[render(board, True,0,3.5,clip,roundness=r) for r in (3,14)])
+
+
+def check_resized_narrow_footers():
+    for width, height, start in ((1080,848,0),(1440,1157,259)):
+        scale = width/1272
+        for panel in ('qwerty','nine','numbers'):
+            board,_ = narrow_keys(panel, start == 0, start)
+            board = board[np.minimum((np.arange(height)/scale).astype(int),1007)[:,None],
+                          (np.arange(width)/scale).astype(int)]
+            # Preserve the vertical pitch and change just the bottom inset.
+            # Swipe across the two T9 gaps and both numeric gaps at the same y.
+            y = round((837 if panel=='qwerty' else 827)*scale)
+            result = render(board,True,0,scale*3.5,(0,y-5,width,y+6),start>0)
+            def sample(x):
+                return luma(result[y, round((start+x)*scale)])
+            gaps = {'qwerty':(353,688),'nine':(335,675),'numbers':(400,613)}[panel]
+            for gap in gaps:
+                assert min(sample(gap-27),sample(gap+27)) > sample(gap)+12, (width,panel,gap)
+            if panel != 'numbers':
+                assert sample(400) > sample(gaps[0])+12 and sample(613) > sample(gaps[1])+12
+
+
+def check_numeric_action_colours():
+    for night in (False, True):
+        gap = [32]*3 if night else [215,217,223]
+        cap = [95]*3 if night else [255]*3
+        mod = [65]*3 if night else [183,188,196]
+        base = np.full((1008,1272,4),gap+[255],np.uint8)
+        base[202:726,15:226,:3] = mod
+        for x in (247,513,779):
+            base[380:545,x:x+245,:3] = cap
+            base[745:908,x:x+245,:3] = cap
+        for x in (15,1045):
+            base[745:908,x:x+211,:3] = [35,200,145]
+            base[823:831,x+69:x+142,:3] = 255
+        for width, height in ((1080,848),(1272,1008),(1440,1157)):
+            k = width/1272
+            board = base[np.minimum((np.arange(height)/k).astype(int),1007)[:,None],
+                         (np.arange(width)/k).astype(int)]
+            y = round(827*k)
+            result = render(board,True,0,3.5*k,(0,y-28,width,y+7),night)
+            left, right = round(121*k),round(1151*k)
+            assert np.allclose(result[y-23,left,:3],[35,200,145],atol=2), 'native numeric return'
+            assert min(result[y,left,:3]) > 249, 'white return arrow'
+            assert result[y-23,right,2] > int(result[y-23,right,1])+65, 'blue submit'
+
+
+def check_handwriting_lookup():
+    # S28 keeps a translucent copy of the letter rows under the canvas.
+    # Only Return, Backspace and Enter are active.
+    board = np.full((1008, 1272, 4), [215, 217, 223, 255], np.uint8)
+    for x, y, w in ((1105, 573, 153), (1007, 759, 251)):
+        board[y:y+153, x:x+w, :3] = [183, 188, 196]
+        board[y+153:y+156, x:x+w, :3] = [160, 162, 166]
+        board[y+54:y+93, x+62:x+70, :3] = [18, 18, 19]
+    board[759:912, 202:310, :3] = [209, 211, 217]
+    board[905:908, 206:209, :3] = [202, 204, 210]
+    board[912:915, 202:310, :3] = [202, 204, 210]
+    board[912:915, 15:186, :3] = [160, 162, 166]
+    board[913, 241:251, :3] = [16, 16, 16]  # pen crossing the old bevel
+    for day, held in product((False, True), repeat=2):
+        board[759:912, 15:186, :3] = 252 if held else [35, 200, 145]
+        board[833:837, 75:126, :3] = 48 if held else 255
+        out = render(board, True, 0, 3.5, (0, 565, 1272, 930), day, gradient=7)
+        for x in (50, 255):
+            assert np.max(np.abs(out[912:915, x].astype(int)-out[916, x])) < 4, "ghost key on lookup"
+        assert np.max(np.abs(out[906, 207].astype(int)-out[906, 202])) < 4, "ghost key corner"
+        assert abs(luma(out[913, 245])-luma(out[913, 255])) > 90, "lost pen stroke"
+        if held:
+            assert abs(luma(out[835, 100])-luma(out[835, 53])) > 120, "held lookup arrow"
+        else:
+            assert np.all(out[835, 100, :3] == 255), "lookup arrow"
+            assert np.allclose(out[835, 53, :3], [35, 200, 145], atol=2), "lookup return"
+        for x, y in ((1169, 649), (1071, 835)):
+            assert abs(luma(out[y, x])-luma(out[y, x+20])) > 90, "lookup control too faint"
+            assert np.max(np.abs(out[y+79, x].astype(int)-out[y+82, x])) < 18, "lookup shadow became a rim"
+
+
+def check_handwriting():
+    # The drawing canvas moves out of the IME sheet in full-screen mode.
+    # Compare both footers at the same distance from the bottom.
+    for height in (622, 1311):
+        y = height - 173
+        gap = [215, 217, 223]
+        keys = np.full((height, 1272, 4), gap + [255], np.uint8)
+        for x, right in ((15, 143), (164, 292), (313, 441), (462, 590),
+                         (611, 876), (897, 1026), (1047, 1257)):
+            keys[y-75:y+76, x:right, :3] = [183, 188, 196] if x < 460 or x > 1040 else 252
+        for x, grey in ((733, 177), (974, 190)):
+            keys[y-9:y+9, x:x+15, :3] = np.rint(np.linspace(252, grey, 15))[:, None]
+        keys[71:184, 16:124, :3] = 252
+        keys[264:324, 45:112, :3] = [129, 130, 134]
+        keys[245:305, 1170:1180, :3] = 25
+
+        def draw(source, day, rect, icon=True):
+            return render(source, True, 0, 3.5, rect, day, gradient=7, backspace_icon=icon,
+                          backspace_pose=(1., 1., 19., 1.))
+
+        for day in (False, True):
+            band = (700, y-12, 1012, y+12)
+            footer = draw(keys, day, band)
+            for x in (733, 974):
+                ramp = luma(footer[y, x:x+15]) * (-1 if day else 1)
+                assert ramp[-1]-ramp[0] > 104 and np.diff(ramp).min() >= -2, (height, day, x)
+            alternate = keys.copy()
+            alternate[y-76:y+76, 878:895, :3] = 252
+            assert not np.array_equal(footer, draw(alternate, day, band)), "unguarded handwriting layout"
+            top = draw(keys, day, (16, 90, 1240, 325))
+            assert np.array_equal(top, draw(keys, day, (16, 90, 1240, 325), False)), "animated hand delete"
+            chip = luma(top[156:178, 67])
+            assert np.max(np.abs(np.diff(chip))) < 4, "candidate tile split across the short header"
+            if height == 1311:
+                assert abs(float(luma(top[290, 60]))-float(luma(top[290, 34]))) > 92, "faint full-screen button"
+            # New ink treatment must not recolour unrelated marks on the canvas.
+            assert np.array_equal(top[230:322, 175:1230],
+                                  draw(alternate, day, (175, 230, 1230, 322))[230:322, 175:1230])
+
+
+def check_t9_and_numbers():
+    # The two layouts share the upper rows but exchange gutters on the last
+    # row. A quiet grey stroke belongs to the space/mode key only on T9.
+    for night in (False, True):
+        gap = [32, 32, 32] if night else [215, 217, 223]
+        modifier = [65]*3 if night else [183, 188, 196]
+        paper = 95 if night else 252
+        qwerty = toolbar_fixture(0) if night else portrait_fixture()
+        if not night:
+            header = toolbar_fixture(0)[:196, :, 0]
+            qwerty[:196, :, :3] = np.where(header[:, :, None] > 32, 255, gap)
+        qwerty[86:116, 246:254, :3] = 158 if night else 127
+        board = np.full_like(qwerty, gap + [255])
+        board[:196] = qwerty[:196]
+        board[203:725, 15:226, :3] = modifier
+        equal = ((247, 492), (513, 758), (779, 1024))
+        for y in (203, 383, 565):
+            for lo, hi in equal:
+                board[y:y+159, lo:hi, :3] = paper
+
+        def header_pixels(source, day):
+            return render(source, True, 0, 3.5, (40, 42, 320, 160), day)[42:160, 40:320]
+
+        for day in (False, True):
+            idle = header_pixels(qwerty, day)
+            for t9 in (False, True):
+                slots = ((247, 410), (431, 841), (862, 1024)) if t9 else equal
+                board[746:905, :, :3] = gap
+                for lo, hi in slots:
+                    board[746:905, lo:hi, :3] = paper
+                for x, grey in ((628, 143 if night else 177), (935, 130 if night else 190)):
+                    board[815:841, x:x+11, :3] = np.rint(np.linspace(paper, grey, 11))[:, None]
+                assert np.array_equal(idle, header_pixels(board, day)), "same toolbar changed across layouts"
+                out = render(board, True, 0, 3.5, (400, 812, 951, 845), day)
+                row = out[827, :, 0].astype(int)
+                gaps = row[[420, 851]] - row[[502, 768]]
+                assert np.all((gaps if not t9 else -gaps) > 12), "misplaced bottom-row gutters"
+                for x, contrast in ((628, 130), (935, 100 if day else 109)):
+                    edge = (row[x:x+11] - row[x]) * (-1 if day else 1)
+                    assert np.diff(edge).min() >= -2, "halo on a bottom-row icon"
+                    assert (edge[-1] > contrast if t9 else edge[-1] < 90), \
+                        f"wrong legend weight for {t9=}, {day=}, {night=}, {x=}: {edge[-1]}"
+
+            # A composition replaces the T9 toolbar with a selected tile.
+            composing = board.copy()
+            composing[:196, :, :3] = gap
+            composing[71:184, 16:196, :3] = paper
+            composing[96:154, 64:74, :3] = [38, 168, 107]
+            choice = render(composing, True, 0, 3.5, (40, 90, 100, 150), day)
+            assert np.allclose(choice[121, 68], [7, 193, 96, 255], atol=7), "T9 candidate recoloured"
 
 
 def check_tool_pages():
@@ -638,6 +1109,250 @@ def check_panel_glass():
     assert np.array_equal(a[744:], b[744:]), "category strip became a key"
 
 
+def check_symbol_strip():
+    # The category strip is flat. In the light source skin the antialiased
+    # edges of a 50% grey label pass through the modifier key's paint range.
+    # Include a page with a different third row, and a scrolled selection.
+    for night, wide in product((False, True), repeat=2):
+        gap = [32, 32, 32] if night else [215, 217, 223]
+        cap = 95 if night else 252
+        pixels = np.full((1008, 1272, 4), gap + [255], np.uint8)
+        for y in (203, 388):
+            pixels[y:y+153, 15:123, :3] = cap
+        pixels[572:724, 203:420 if wide else 332, :3] = cap
+        pixels[787:884, 15:168, :3] = [35, 200, 145]
+        pixels[833:837, 67:119, :3] = 255
+        pixels[832, 67:119, :3] = [201, 241, 228]
+        ramp = np.linspace(0, 0.5, 21)
+        coverage = np.r_[ramp, 0.5, ramp[::-1], 0.05, 1.0, 0.05][:, None]
+        x = 831 if wide else 347
+        pixels[820:851, x:x+len(coverage), :3] = np.rint(
+            gap * (1 - coverage) + (255 if night else 0) * coverage)
+        pixels[831:838, 538:547, :3] = [201, 52, 145]
+        for day, blur in product((False, True), repeat=2):
+            def draw(board, shine):
+                return render(board, blur, 0, 3.5, (12, 815, 910, 856), day,
+                              gradient=7, strength=70, shine=shine)
+
+            out = draw(pixels, 100)
+            assert np.array_equal(out[835, 40], [35, 200, 145, 255]), "return key recoloured"
+            assert np.array_equal(out[831:838, 90], pixels[831:838, 90]), "hollow return arrow"
+            assert np.array_equal(out[835, 543], [201, 52, 145, 255]), "coloured artwork changed"
+            assert np.array_equal(out[835, x:x+46], draw(pixels, 0)[835, x:x+46]), "rim on category"
+            row = out[835, x:x+46].astype(float)
+            alpha = row[:, 3]/255
+            for bg in (0, 255):
+                lum = luma(row) * alpha + bg * (1-alpha)
+                ink = (lum - lum[0]) * (-1 if day else 1)
+                assert ink[20] > 80 and ink[44] > ink[20]+8, "unreadable or indistinct labels"
+                assert 2 < ink[43] < ink[20]/3, "selection background lost"
+                for edge in (ink[:21], ink[42:21:-1]):
+                    assert np.diff(edge).min() >= -2, "halo along category edge"
+                    assert np.diff(edge).max() < 0.15*ink[20], "category edge lost antialiasing"
+            # The margin and the green return key identify this strip, even on
+            # a different host grid. An ordinary row must retain its shading.
+            other = pixels.copy()
+            other[787:884, 15:168, :3] = gap
+            assert not np.array_equal(out[835, x:x+46], draw(other, 100)[835, x:x+46])
+
+
+def check_category_bar_widths():
+    # On a dark source skin, a single colourful item in the upper rows may
+    # resemble one edge of a one-handed layout. It must not change the footer.
+    for emoji, start, held, day in product((True,False),(-1,0,259),(True,False),(True,False)):
+        small = start >= 0
+        off = max(start,0)
+        if emoji:
+            y,top,bottom = 853,810,897
+            left,right = (33,146) if small else (41,190)
+        else:
+            y,top,bottom = 835,787,884
+            left,right = (16,133) if small else (15,168)
+        cx = (left+right)//2
+        sheet = np.full((1008,1272,4),[32,32,32,255],np.uint8)
+        board = sheet[:,off:off+(1013 if small else 1272)]
+        board[top:bottom,left:right,:3] = 95 if held else [35,200,145]
+        board[bottom:bottom+3,left+5:right-5,:3] = 14
+        board[y-2:y+3,cx-22:cx+23,:3] = 225 if held else 255
+        edge = np.array([32,40,83,144,144,142,111,32])[:,None]
+        board[y-8:y+9,436:444,:3] = edge
+        board[y-3:y+4,942:948,:3] = 233
+        sheet[204:288,1215:1263,:3] = 114
+        clip = (0,top-5,1272,bottom+6)
+        out = render(sheet,True,0,3.5,clip,day,gradient=18)
+        cells = out[:,off:off+board.shape[1]]
+        chan = cells[y,436:444,1].astype(float)
+        ink = (chan-chan[0])*(-1 if day else 1)
+        assert ink.min()>=-2 and ink[3]>72, (emoji,start,held,day,chan)
+        assert abs(ink[-1])<3 and 0<ink[2]<ink[3] and 0<ink[-2]<ink[3], chan
+        assert abs(int(cells[y,945,1])-int(cells[y,932,1]))>95
+        if held:
+            assert abs(int(cells[y,cx,1])-int(cells[y,left+10,1]))>75
+        else:
+            assert np.array_equal(cells[y,cx,:3],[255,255,255])
+            assert np.array_equal(cells[y,left+10,:3],[35,200,145])
+        assert abs(int(cells[bottom,cx,1])-int(cells[bottom+4,cx,1]))<=3
+        sheet[204:288,1215:1263,:3] = 32
+        sheet[204:288,35:102,:3] = 114
+        other = render(sheet,True,0,3.5,clip,day,gradient=18)
+        assert np.array_equal(out[top:bottom],other[top:bottom]), (emoji,start,held,day)
+
+
+def check_category_footer():
+    # Emoji/stickers and punctuation have different return buttons. The
+    # three rows immediately below each fill are a baked grey shadow.
+    for emoji, pressed in product((True, False), repeat=2):
+        cx, y, left, right, top, bottom = ((115, 853, 41, 190, 810, 897) if emoji
+                                           else (91, 835, 15, 168, 787, 884))
+        gap = np.array([214, 216, 222])
+        board = np.full((1008, 1272, 4), [*gap, 255], np.uint8)
+        fill = np.array([252]*3 if pressed else [35, 200, 145])
+        arrow = np.array([48]*3 if pressed else [255]*3)
+        board[top:bottom, left:right, :3] = fill
+        board[y-3:y+3, cx-25:cx+26, :3] = arrow
+        board[y-4, cx-25:cx+26, :3] = np.rint(.25*fill + .75*arrow)
+        shadow = np.array([[153, 155, 158], [161, 163, 166], [190, 191, 196]])
+        board[bottom:bottom+3, left+4:right-4, :3] = shadow[:, None, :]
+        # The bottom corners blend the green face with the baked shadow.
+        edge = np.linspace(1., 0., 13)[:, None]
+        board[bottom-1, right-13:right, :3] = np.rint(fill*edge + [161, 163, 166]*(1-edge))
+        # Unselected host icons are 50% black, including a soft trailing pixel.
+        board[y-6:y+6, 361:368, :3] = [[137, 138, 142], [108, 109, 112], [107, 108, 111],
+                                      [107, 108, 111], [166, 167, 172], [207, 209, 214], gap]
+        board[y-8:y+9, 248:301, :3] = [203, 205, 211]
+        board[y-3:y+3, 270:276, :3] = 0
+        board[y-3:y+3, 1165:1173, :3] = [21, 21, 22]
+        for day, blur in product((True, False), repeat=2):
+            def draw(target, shine):
+                return render(target, blur, 0, 3.5, (0, y-5, 1220, bottom+5), day,
+                              gradient=7, strength=70, shine=shine)
+            out = draw(board, 100)
+            plain = draw(board, 0)
+            assert np.array_equal(out[y, 350:371], plain[y, 350:371]), "bevel around emoji ink"
+            assert np.array_equal(out[y, 1160:1180], plain[y, 1160:1180]), "bevel around footer delete"
+            assert np.array_equal(out[bottom:bottom+3, cx], plain[bottom:bottom+3, cx]), "lit shadow"
+            if not pressed:
+                assert np.array_equal(out[y-4:y+4, cx], board[y-4:y+4, cx]), "return arrow pixels"
+                assert np.array_equal(out[y, left+12, :3], fill), "return green changed"
+            for bg in (0, 255):
+                def visible(p):
+                    alpha = p[..., 3].astype(float)/255.
+                    light = (p[..., :3] * [0.25, 0.65, 0.10]).sum(axis=-1)
+                    return light*alpha + bg*(1-alpha)
+                row = visible(out[y])
+                contrast = (row[357]-row) * (1 if day else -1)
+                assert contrast[363] > 80 and abs(contrast[367]) < 3, "faint inactive icon"
+                assert np.diff(contrast[363:368]).max() < 2, "glowing icon edge"
+                if emoji:
+                    # Tighten the clock's soft rim without turning either
+                    # edge into a hard cut.
+                    assert .79 < contrast[361]/contrast[363] < .96, "soft clock rim"
+                    assert .30 < contrast[365]/contrast[363] < .55, "lost antialiasing"
+                assert contrast[270] > contrast[363]+7 and contrast[255] > 3, "selection lost"
+                assert abs(row[cx]-row[left+15]) > 65, "arrow lost during press"
+                band = visible(out[bottom:bottom+4, left+5:right-5])
+                assert np.max(np.abs(band[:3]-band[-1])) < 4, "bright line under return key"
+                if not pressed:
+                    corner = visible(out[bottom-1, right-13:right+1])
+                    assert corner.max() <= max(corner[0], corner[-1])+2, "bright return corner"
+            # A different button or a coloured tile must not opt a page into
+            # footer treatment, even when the other probes match.
+            other = board.copy()
+            other[top:bottom, left:right, :3] = gap
+            assert not np.array_equal(out[y, 360:370], draw(other, 100)[y, 360:370])
+
+
+def check_expanded_suggestions():
+    gap = [224, 226, 231]
+    rail = [198, 201, 208]
+    delete = [183, 188, 196]
+    board = np.full((1008, 1272, 4), gap + [255], np.uint8)
+    board[188:928, :212, :3] = rail
+    board[780:928, 1060:, :3] = delete
+    board[335, 212:, :3] = [201, 203, 207]
+    board[234:264, 458:480, :3] = [220, 60, 115]
+    lines = [(82, 250, rail), (291, 250, gap), (1146, 844, delete)]
+    for x, y, fill in lines:
+        board[y-12:y+12, x:x+25, :3] = np.rint(np.linspace(fill, np.multiply(fill, 0.1), 25))
+    for day, blur in product((False, True), repeat=2):
+        def draw(source, region):
+            return render(source, blur, 0, 3.5, region, day, gradient=7, strength=70)
+
+        for x, y, _ in lines:
+            out = draw(board, (x-1, y-1, x+26, y+2))
+            edge = luma(out[y, x:x+25]) * (-1 if day else 1)
+            assert 90 < edge[-1] - edge[0], "faint candidate legend"
+            assert np.diff(edge).min() >= -2 and np.diff(edge).max() < 16, "candidate rim or jaggies"
+        out = draw(board, (440, 240, 499, 345))
+        assert np.array_equal(out[253, 465], board[253, 465]), "coloured result lost"
+        assert abs(luma(out[335, 465])-luma(out[334, 465])) > 6, "missing separator"
+        unknown = board.copy()
+        unknown[780:928, 1060:, :3] = gap
+        region = (290, 245, 320, 257)
+        assert not np.array_equal(draw(board, region)[250, 291:316],
+                                  draw(unknown, region)[250, 291:316]), "unguarded grid"
+        # The English list spans the full width. Its first word can also
+        # cross the sample column used by the Pinyin layout.
+        english = board.copy()
+        english[188:928, :212, :3] = gap
+        english[238:262, 82:107, :3] = np.rint(np.linspace(gap, np.multiply(gap, 0.1), 25))
+        english[238:262, 216:221, :3] = 24
+        region = (80, 240, 320, 260)
+        out = draw(english, region)
+        edge = luma(out[250, 82:107]) * (-1 if day else 1)
+        assert edge[-1] - edge[0] > 90 and np.diff(edge).min() >= -2, "halo on English list"
+        assert np.array_equal(out[250, 291:316], draw(board, region)[250, 291:316])
+
+
+def check_dark_source_captions():
+    # The dark host has a flat 93/255 panel and 158/255 secondary labels.
+    # Both output palettes should recover the ink, including intermediate coverage.
+    board = np.full((1008,1272,4),[32,32,32,255],np.uint8)
+    for lo,hi in ((43,147),(732,1083),(1125,1230)):
+        board[48:154,lo:hi,:3] = 61
+    board[245:481,79:315,:3] = 93
+    board[285:355,185:207,:3] = 239
+    board[420:448,125:146,:3] = np.rint(np.linspace(93,158,21))[:,None]
+    other = board.copy()
+    other[48:63,732:1083,:3] = 32
+    for day in (False,True):
+        def tile(source):
+            return render(source,True,0,3.5,(90,263,243,458),day,gradient=7)
+
+        page, control = tile(board), tile(other)
+        edge = luma(page[430,125:146]) * (-1 if day else 1)
+        assert np.diff(edge).min() >= -2, "dark caption halo"
+        assert edge[-1]-edge[0] > 125, "faint dark source caption"
+        assert abs(luma(page[430,145])-luma(control[430,145])) > 20, "did not isolate tool grid"
+        assert np.array_equal(page[270:362,100:239], control[270:362,100:239]), "changed white icon or tile"
+
+
+def check_tool_header():
+    board = np.full((1008, 1272, 4), [227, 228, 233, 255], np.uint8)
+    for left, right in ((43, 147), (732, 1083), (1125, 1230)):
+        board[48:154, left:right, :3] = 255
+    for x in (80, 850, 1168):
+        board[88:118, x:x+21, :3] = np.rint(np.linspace(255, 127, 21))[:, None]
+    board[540:766, 950:1180, :3] = [245, 246, 247]
+    board[700:730, 1050:1060, :3] = [147, 148, 148]
+    for day in (False, True):
+        def draw(source):
+            return render(source, True, 0, 3.5, (60, 80, 1210, 125), day, gradient=7)
+
+        out = draw(board)
+        for x in (80, 850, 1168):
+            edge = luma(out[101, x:x+21]) * (-1 if day else 1)
+            assert edge[-1] - edge[0] > 95 and np.diff(edge).min() >= -2, "faint tool button"
+        other = board.copy()
+        other[48:64, 732:1083, :3] = [227, 228, 233]
+        assert not np.array_equal(out[101, 870], draw(other)[101, 870]), "unguarded tool header"
+        def caption(source):
+            return render(source, True, 0, 3.5, (1035, 690, 1080, 740), day, gradient=7)[714, 1055]
+
+        boost = luma(caption(board)) - luma(caption(other))
+        assert (boost == 0 if day else boost > 20), "dark tool captions need a local contrast boost"
+
+
 def check_gradients():
     pixels = portrait_fixture()
     pixels[72:184, 16:124, :3] = 251
@@ -861,6 +1576,104 @@ def third_row(night, ends):
             middle = (left + right) // 2
             pixels[620:683, middle - 4:middle + 4, :3] = ink
     return pixels
+
+
+def check_backspace_icon():
+    # Compare the actual shader mask to the approved standalone vector.
+    # Cubic SVG arcs and the analytic circle differ slightly at AA edges.
+    artwork = skia.SVGDOM.MakeFromStream(skia.FILEStream(str(ROOT / "tests/fixtures/fusion.svg")))
+    surface = skia.Surface(88, 68)
+    canvas = surface.getCanvas()
+    canvas.clear(skia.ColorTRANSPARENT)
+    artwork.render(canvas)
+    reference = surface.makeImageSnapshot().toarray(**RGBA)[:, :, 3].astype(int)
+    start = SOURCE.index("float singleDotInk(")
+    mask = SOURCE[start:SOURCE.index("}", start)+1]
+    mask += "half4 main(float2 p) { return half4(singleDotInk(p-float2(44,34),1.0,float4(0))); }"
+    shader = skia.RuntimeShaderBuilder(skia.RuntimeEffect.MakeForShader(mask)).makeShader()
+    canvas.clear(skia.ColorTRANSPARENT)
+    canvas.drawPaint(skia.Paint(Shader=shader))
+    rendered = surface.makeImageSnapshot().toarray(**RGBA)[:, :, 3].astype(int)
+    assert np.abs(reference-rendered).mean() < 3, "static icon differs from fusion.svg"
+
+    # Approximate the stock outline or its inverse pressed face. Ignore all
+    # editor state: only the shape painted in the QWERTY row is available.
+    def sample(pixels, enabled, day=True):
+        return render(pixels, True, 0, density=3.5, daylight=day,
+                      gradient=7, clip=(1076, 564, 1272, 740), backspace_icon=enabled)
+
+    for night, pressed in product((False, True), repeat=2):
+        board = third_row(night, "letter" if pressed else "modifier")
+        cap = board[600, 1181, :3].copy()
+        ink = 236 if night else 28
+        board[610:698, 1138:1224, :3] = cap
+        board[624:674, 1165:1212, :3] = ink
+        if not pressed:
+            board[629:669, 1165:1207, :3] = cap
+        board[644:655, 1180:1190, :3] = cap if pressed else ink
+        for day in (True, False):
+            stock, icon = sample(board, False, day), sample(board, True, day)
+            delta = np.any(stock != icon, axis=2)
+            assert delta.any(), (night, pressed, day)
+            # A held key must use the ordinary glass surface all the way
+            # around the legend, including the bevel and its inner shadow.
+            delta[616:686, 1138:1225] = False
+            assert not delta.any(), ("backspace changed outside the icon", night, pressed, day)
+            for x,y in ((1153,651), (1188,637), (1213,651), (1187,625)):
+                assert abs(int(icon[y,x,1])-int(icon[651,1202,1])) > 90, (day,x,y)
+            assert abs(int(icon[651,1208,1])-int(icon[651,1202,1])) < 32, "old right edge survived"
+        # Changed host glyph, missing gutter, and non-QWERTY layout.
+        for y,x in ((626,1180), (651,1098), (600,635)):
+            other = board.copy()
+            other[y-2:y+3, x-2:x+3] = board[560,635] if x==635 else board[600,1181]
+            assert np.array_equal(sample(other, False), sample(other, True)), (y,x)
+        # The symbol panel even uses the same stock legend at the same location.
+        symbols = board.copy()
+        symbols[397:424, 15:123] = board[220,66]
+        symbols[397:424, 123:140] = board[560,635]
+        assert np.array_equal(sample(symbols, False), sample(symbols, True)), "symbol key changed"
+
+
+def check_backspace_motion():
+    # Each style should replace only the ink on an otherwise normal key.
+    for night, pressed, day in product((False, True), repeat=3):
+        keys = third_row(night, "letter" if pressed else "modifier")
+        paper = keys[600, 1181].copy()
+        keys[610:698, 1138:1224] = paper
+        keys[624:674, 1165:1212, :3] = 236 if night else 28
+        if not pressed:
+            keys[629:669, 1165:1207] = paper
+
+        def frame(pose, enabled=True):
+            return render(keys, True, 0, density=3.5, daylight=day, gradient=7,
+                          tilt=(.10, -.08), press=(1014., 651., .8),
+                          clip=(920, 550, 1272, 744), backspace_icon=enabled, backspace_pose=pose)
+
+        def ink(image, x, y):
+            return abs(int(image[y, x, 1])-int(image[651, 1229, 1])) > 86
+
+        idle = (0., 0., 0., 0.)
+        closed = (1., 0., 19., 1.)
+        upright = (0., 1., 0., 0.)
+        raised = (1., 1., -2.5, 1.)
+        stock = frame(idle, False)
+        assert np.array_equal(stock, frame(raised, False)), "disabled icon animated"
+        rest, bite, up, eat = (frame(p) for p in (idle, closed, upright, raised))
+        # The near side of the pellet shares x=1153 with the closed circle.
+        # Its far side remains clear of the circle throughout the bite.
+        assert ink(rest, 1149, 651) and not ink(bite, 1149, 651), "pellet left after bite"
+        assert not ink(rest, 1165, 651) and ink(bite, 1165, 651), "jaws did not meet"
+        assert ink(up, 1181, 623) and ink(up, 1195, 658), "pellet and eye did not turn"
+        assert not ink(up, 1181, 635) and ink(eat, 1181, 635), "no upward bite"
+        assert not ink(eat, 1181, 619), "second pellet visible while chewing"
+        for image in (rest, bite, up, eat, frame((.36, .53, 10., .61))):
+            diff = np.any(image != stock, axis=2)
+            diff[616:686, 1138:1225] = False
+            assert not diff.any(), ("changed keycap during bite", night, pressed, day)
+        # A late frame must be invisible if another panel has replaced QWERTY.
+        keys[397:424, 15:123] = keys[220, 66]
+        keys[397:424, 123:140] = keys[560, 635]
+        assert np.array_equal(frame(raised), frame(idle, False)), "bite leaked into symbols"
 
 
 def over(colour, page):
@@ -1596,22 +2409,157 @@ def check_blur_modes():
         check_composition(blur, apostrophe=True)
 
 
+def check_scaled_key_edges():
+    # At 1080 px the host can inset the native fill by 2 physical pixels.
+    # A shadow there must not be interpreted as the arrow or microphone ink.
+    k = 1080 / 1272
+
+    def scaled(base):
+        return base[(np.arange(856) / k).astype(int)[:, None], (np.arange(1080) / k).astype(int)]
+
+    keys = portrait_fixture()
+    keys[760:912, 455:848, :3] = 251
+    keys[812:848, 646:657, :3] = 112
+    numeric = np.full_like(keys, [215, 217, 223, 255])
+    numeric[202:726, 15:226, :3] = [183, 188, 196]
+    for x in (247, 513, 779):
+        numeric[380:545, x:x+245, :3] = 255
+        numeric[745:908, x:x+245, :3] = 255
+    numeric[745:908, 15:226, :3] = [35, 200, 145]
+    numeric[823:831, 84:157, :3] = 255
+    for source, area, smear, glyph in (
+            (scaled(keys), (365, 645, 730, 778), np.s_[670:750, 386:389, :3], (705, 552)),
+            (scaled(numeric), (1, 618, 200, 782), np.s_[636:638, 48:149, :3], (702, 97)),
+            (scaled(numeric), (1, 618, 900, 782), np.s_[636:638, 270:354, :3], (702, 97))):
+        for day in (False, True):
+            def paint(board):
+                return render(board, True, 0, 3.0, area, day, gradient=7)
+
+            edged = source.copy()
+            edged[smear] = [160, 163, 168]
+            clean = paint(source)
+            assert np.array_equal(paint(edged), clean), ("native seam repainted as ink", area, day)
+            y, x = glyph
+            assert abs(luma(clean[y, x])-luma(clean[y-23, x])) > 50, ("lost legend", area, day)
+
+
+def check_adjusted_qwerty():
+    # Vary only the four rows below the fixed-height header. The glyph and
+    # both source strokes are independent of the extra height of the keycap.
+    for step,night in product((28,-16),(False,True)):
+        gap,letter,deep,ink = (32,95,65,236) if night else ([224,225,230],251,[184,189,196],28)
+        keys = np.full((1008+4*step,1272,4),255,np.uint8)
+        keys[:,:,:3] = gap
+        keys[203:354+step,15:123,:3] = letter
+        keys[395+step:427+step,95:137,:3] = letter
+        keys[580+2*step:617+2*step,620:652,:3] = letter
+        keys[577+2*step:725+3*step,1107:1256,:3] = deep
+        cy = 651+5*step//2
+        keys[cy-27:cy+23,1165:1212,:3] = ink
+        keys[cy-22:cy+18,1165:1207,:3] = deep
+        keys[cy-7:cy+4,1180:1190,:3] = ink
+        def picture(board,on,extra=step):
+            return render(board,True,0,3.5,(1080,cy-105,1272,cy+105),not night,
+                          backspace_icon=on,row_extra=extra)
+        stock = picture(keys,False)
+        themed = picture(keys,True)
+        # A stale symbol hint must still probe the adjusted QWERTY row spacing.
+        hinted = render(keys,True,0,3.5,(1080,cy-105,1272,cy+105),not night,
+                        backspace_icon=True,row_extra=step,panel_hint=3.)
+        assert np.array_equal(themed,hinted), ("adjusted QWERTY changed with hint",step,night)
+        changed = np.any(themed!=stock,axis=2)
+        ys,xs = np.nonzero(changed)
+        assert len(xs)>650 and min(xs)>=1138 and max(xs)<1225, (step,night,len(xs))
+        assert min(ys)>=cy-35 and max(ys)<cy+35, 'new border or shifted ink'
+        assert abs(int(themed[cy,1153,1])-int(themed[cy,1202,1]))>90
+        assert np.array_equal(picture(keys,False,0),picture(keys,True,0)), 'missing geometry'
+        for y,x,paint in ((cy-25,1180,deep),(cy,1098,deep),(600+2*step,635,gap)):
+            unknown = keys.copy()
+            unknown[y-3:y+4,x-3:x+4,:3] = paint
+            assert np.array_equal(picture(unknown,False),picture(unknown,True)), (step,night,y,x)
+
+
+def check_adjusted_five_columns():
+    # The bottom-row gaps are the most sensitive to pitch drift. Omit any
+    # keyboard text. Keep the wide space key independent of numeric columns.
+    for step,night in product((28,-16),(False,True)):
+        gap,modifier,letter = ([32]*3,65,95) if night else ([215,217,223],[183,188,196],252)
+        board = np.full((1008+4*step,1272,4),gap+[255],np.uint8)
+        board[203:725+3*step,15:226,:3] = modifier
+        equal = ((247,492),(513,758),(779,1024))
+        for i,base in enumerate((203,383,565)):
+            y = base+i*step
+            for a,b in equal:
+                board[y:y+159+step,a:b,:3] = letter
+        cy = 827+7*step//2
+        for t9 in (False,True):
+            board[746+3*step:905+4*step,:,:3] = gap
+            slots = ((247,410),(431,841),(862,1024)) if t9 else equal
+            for a,b in slots:
+                board[746+3*step:905+4*step,a:b,:3] = letter
+            out = render(board,True,0,3.5,(400,cy-18,951,cy+18),not night,row_extra=step)
+            row = out[cy,:,0].astype(int)
+            gutters = row[[420,851]]-row[[502,768]]
+            assert np.all((-gutters if t9 else gutters)>12), (step,night,t9,gutters)
+
+
+def check_adjusted_candidates():
+    # Each expanded delete key is the final fifth of the resized page.
+    for step,day,pinyin in product((-16,28),(False,True),(False,True)):
+        bottom = 928+4*step
+        erase = round(780+3.2*step)
+        gap,delete = [224,226,231],[183,188,196]
+        board = np.full((bottom+80,1272,4),gap+[255],np.uint8)
+        if pinyin:
+            board[188:bottom,:212,:3] = [198,201,208]
+        board[erase:bottom,1060:,:3] = delete
+        for x,y,paint in ((268,236,gap),(1146,round((bottom+erase)/2),delete)):
+            board[y-6:y+6,x:x+25,:3] = np.rint(np.linspace(paint,np.multiply(paint,.10),25))
+            def strip(extra):
+                crop = render(board,True,0,3.5,(x-1,y-1,x+26,y+2),day,
+                              gradient=7,strength=70,row_extra=extra)
+                return luma(crop[y,x:x+25])*(-1 if day else 1)
+            row = strip(step)
+            assert row[-1]-row[0]>90 and np.diff(row).min()>=-2 and np.diff(row).max()<16
+            assert not np.array_equal(row,strip(0)), 'resized list was not identified'
+
+
+def check_adjusted_key_centres():
+    # Row centres and grey legend heights measured separately from the
+    # original 1080-wide T9 and number pages. No screenshots or text needed.
+    samples = ((801, (232,372,514,656), 122),
+               (909, (247.5,414.5,583.5,752.5), 149),
+               (953, (254,431,611,791), 160))
+    for height,centres,key_height in samples:
+        step = ((height-228)*1272/1080-740)/4
+        board = np.full((height,1080,4),[215,217,223,255],np.uint8)
+        first = int(centres[0]-key_height/2)
+        board[first:int(centres[2]+key_height/2),13:192,:3] = [183,188,196]
+        for cy in centres:
+            y = int(cy-key_height/2)
+            board[y:y+key_height,888:1066,:3] = [183,188,196]
+            for a,b in ((210,418),(436,644),(661,869)):
+                board[y:y+key_height,a:b,:3] = 252
+        for day in (True,False):
+            out = render(board,True,0,3.0,(268,160,285,height),day,row_extra=step)
+            column = out[160:,277,:3]
+            line = np.sum(column*[.25,.65,.10],axis=1)
+            edges = np.flatnonzero(np.diff(np.r_[0,line > (225 if day else 55),0]))
+            rows = [(a+b)/2+160 for a,b in edges.reshape(-1,2) if b-a>25]
+            assert len(rows)==4 and np.max(np.abs(np.subtract(rows,centres)))<=1, (height,day,rows)
+
 if __name__ == "__main__":
-    # Start the large tool-page matrix early. Each process builds its own
-    # Skia effects from source and returns only the result of its assertions.
-    checks = (
-        check_tool_pages, check_key_bubbles, check_modifier_tint, check_press_lighting,
-        check_painting_field, check_field_shapes, check_toolbar_scroll, check_press,
-        check_panel_glass, check_blur_modes, check_dark, check_dark_portrait,
-        check_portrait_cap, check_daylight, check_style_controls, check_sheet_range,
-        check_custom_stops, check_gradients, check_custom_gradient, check_light_gradients,
-        check_gravity_tilt, check_curated_contrast, check_modifier_legends_at_high_transparency,
-        check_bubble_tilt, check_glass_depth, check_side_light, check_day_phases,
-        check_dark_coatings, check_finishes, check_plate_backdrop,
-    )
+    # Schedule the largest matrices early. check_blur_modes drives the four
+    # parameterized helpers. Every other check must run as a standalone test.
+    first = (check_tool_pages, check_one_handed_keys, check_backspace_motion, check_backspace_icon)
+    helpers = (check_light, check_composition, check_legend_edges, check_candidate_colour)
+    checks = [*first]
+    checks.extend(fn for name, fn in globals().items()
+                  if name.startswith("check_") and inspect.isfunction(fn)
+                  and fn not in first and fn not in helpers)
     with ProcessPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         pending = {pool.submit(check): check.__name__ for check in checks}
         for future in as_completed(pending):
             future.result()
             print(f"Passed: {pending[future]}", flush=True)
-    print("Passed: glass, fallback, w/apostrophe, bounds, portrait cap, daylight, style controls, toolbar scrolling, tool pages, symbol lenses, candidate glass, gradients, custom gradient, light gradient depth, gravity tilt, curated contrast, tinted modifiers, highlights, legend edges, green candidates, artwork, action colour, key bubbles, glass depth and refraction, glass press feedback, directional press lighting and afterglow, light direction, four day phases, shapes and finishes")
+    print(f"Passed: {len(checks)} material checks")

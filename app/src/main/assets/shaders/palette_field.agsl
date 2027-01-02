@@ -64,6 +64,7 @@ float3 coated(float3 face, float alpha, float rim, float vertical) {
 }
 
 // 在面板归一化坐标中计算连续渐变色场。
+// @begin palette
 float3 backdropTint(float2 uv) {
     uv -= tilt * (4.0 * uv * (1.0 - uv));
     float x = uv.x, y = uv.y;
@@ -134,6 +135,7 @@ float3 backdropTint(float2 uv) {
         c = mix(tint0, c, 1.0 - smoothstep(0.05, 0.57, dot(d, d)));
         saturation = 0.60;
     }
+    // @grade palette
     c = clamp(c + warmth * float3(1.0, 0.14, -0.92), 0.0, 1.0);
     float l = luma(c);
     float3 hue = (c - l) * saturation;

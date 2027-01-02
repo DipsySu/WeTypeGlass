@@ -28,15 +28,14 @@ final class StyleReader {
         return t;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final String KEPT = "wetypeglass-style-v2";
-    private static final String LEGACY_KEPT = "wetypeglass-style";
+    private static final String LEGACY = "wetypeglass-style";
+    private static final String KEPT = LEGACY + "-" + ModuleIdentity.AUTHORITY;
 
     private record Appearance(ThemeSettings theme, boolean backspaceIcon) {}
 
-    // xprefs 与 settled 仅在 IO 线程访问；cached 为不可变对象，主线程安全读取。
+    // xprefs 只在 IO 线程访问。只有主线程将结果交给仍可见的会话后才更新缓存。
     private static XSharedPreferences xprefs;
-    private static boolean settled;
-    private static volatile Appearance cached = new Appearance(ThemeSettings.DEFAULT, false);
+    private static Appearance cached;
 
     private final Context app;
     private final ContentResolver resolver;
@@ -47,7 +46,7 @@ final class StyleReader {
     private boolean refresh;
     private boolean persisted;
     private GlassStatus reported;
-    private Appearance value = cached;
+    private Appearance value = cached != null ? cached : new Appearance(ThemeSettings.DEFAULT, false);
     private final ContentObserver observer = new ContentObserver(MAIN) {
         @Override
         public void onChange(boolean selfChange) {
@@ -76,14 +75,14 @@ final class StyleReader {
             return;
         }
         reading = true;
+        boolean cold = cached == null;
         IO.execute(() -> {
             if (closed) return;
             Appearance read = fetchFromXPrefs();
             if (read == null) read = fetchFromProvider();
             if (read != null) keep(read);
             // 仅在进程首次未读到可信来源时回退本地缓存；后续单次读取失败保留当前有效外观。
-            else if (!settled) read = kept();
-            settled = true;
+            else if (cold) read = fallback();
             Appearance result = read;
             MAIN.post(() -> {
                 if (closed) return;
@@ -132,7 +131,8 @@ final class StyleReader {
             } catch (RuntimeException ignored) {
             }
         }
-        try (Cursor c = resolver.query(StyleProvider.URI, null, null, null, null)) {
+        String[] projection = {StyleProvider.COL_JSON};
+        try (Cursor c = resolver.query(StyleProvider.URI, projection, null, null, null)) {
             if (c != null && c.moveToFirst()) {
                 if (!persisted) {
                     try {
@@ -142,15 +142,27 @@ final class StyleReader {
                     } catch (RuntimeException ignored) {
                     }
                 }
+                Bundle extras = c.getExtras();
+                boolean icon = extras != null && extras.getBoolean(StyleProvider.BACKSPACE_ICON, false);
                 int idx = c.getColumnIndex(StyleProvider.COL_JSON);
                 if (idx >= 0) {
                     ThemeSettings decoded = ThemeSettings.tryFromJson(c.getString(idx));
-                    if (decoded != null) {
-                        Bundle extras = c.getExtras();
-                        boolean icon = extras != null && extras.getBoolean(StyleProvider.BACKSPACE_ICON, false);
-                        return new Appearance(decoded, icon);
+                    return decoded == null ? null : new Appearance(decoded, icon);
+                }
+                // 更新过程中，旧版 Provider 会忽略 projection 并返回原来的整数列。
+                int count = c.getColumnCount();
+                if (count < 6 || count > ThemeSettings.SIZE) return null;
+                int[] values = new int[count];
+                for (int i = 0; i < count; i++) values[i] = c.getInt(i);
+                ThemeSettings theme = ThemeSettings.decode(values);
+                if (extras != null && count == ThemeSettings.SIZE) {
+                    String ramps = extras.getString(StyleProvider.RAMPS);
+                    if (ramps != null) {
+                        try { theme = ThemeRamps.attach(theme, ramps); }
+                        catch (IllegalArgumentException ignored) { /* 保留两个端点 */ }
                     }
                 }
+                return new Appearance(theme, icon);
             }
         } catch (RuntimeException ignored) {
         }
@@ -172,30 +184,35 @@ final class StyleReader {
     private void keep(Appearance settings) {
         try {
             if (settings.equals(kept())) return;
-            app.getSharedPreferences(KEPT, Context.MODE_PRIVATE).edit()
-                    .putString(StyleProvider.KEY_JSON, settings.theme().toJson())
-                    .putBoolean(StyleProvider.BACKSPACE_ICON, settings.backspaceIcon())
-                    .apply();
-        } catch (RuntimeException ignored) {
-        }
+            StyleProvider.editTheme(app.getSharedPreferences(KEPT,Context.MODE_PRIVATE),settings.theme())
+                    .putBoolean(StyleProvider.BACKSPACE_ICON,settings.backspaceIcon()).apply();
+        } catch (RuntimeException ignored) { /* the next read asks the module again */ }
+    }
+
+    private Appearance fallback() {
+        Appearance own = kept();
+        if (own != null || !"io.github.dipsysu.wetypeglass.style".equals(ModuleIdentity.AUTHORITY))
+            return own;
+        // 2.5.0 stored only a theme. A shared file with an experimental
+        // flag may instead belong to a preview. Never import that file.
+        try {
+            SharedPreferences v2 = app.getSharedPreferences("wetypeglass-style-v2", Context.MODE_PRIVATE);
+            if (!v2.contains(StyleProvider.BACKSPACE_ICON)) {
+                ThemeSettings theme = ThemeSettings.tryFromJson(v2.getString(StyleProvider.KEY_JSON, null));
+                if (theme != null) return new Appearance(theme, false);
+            }
+            SharedPreferences p = app.getSharedPreferences(LEGACY, Context.MODE_PRIVATE);
+            return p.contains("mode") && !p.contains(StyleProvider.BACKSPACE_ICON)
+                    ? new Appearance(StyleProvider.readBase(p),false) : null;
+        } catch (RuntimeException e) { return null; }
     }
 
     private Appearance kept() {
         try {
-            SharedPreferences p = app.getSharedPreferences(KEPT, Context.MODE_PRIVATE);
-            ThemeSettings decoded = ThemeSettings.tryFromJson(p.getString(StyleProvider.KEY_JSON, null));
-            if (decoded != null) {
-                return new Appearance(decoded, p.getBoolean(StyleProvider.BACKSPACE_ICON, false));
-            }
-            SharedPreferences legacy = app.getSharedPreferences(LEGACY_KEPT, Context.MODE_PRIVATE);
-            if (legacy.contains("mode")) {
-                return new Appearance(StyleProvider.readLegacy(legacy),
-                        legacy.getBoolean(StyleProvider.BACKSPACE_ICON, false));
-            }
-            return null;
-        } catch (RuntimeException e) {
-            return null;
-        }
+            SharedPreferences p = app.getSharedPreferences(KEPT,Context.MODE_PRIVATE);
+            return p.contains("mode") ? new Appearance(StyleProvider.read(p),
+                    p.getBoolean(StyleProvider.BACKSPACE_ICON,false)) : null;
+        } catch (RuntimeException e) { return null; }
     }
 
     void stop() {

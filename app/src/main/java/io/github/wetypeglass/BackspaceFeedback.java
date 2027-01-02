@@ -16,7 +16,10 @@ import de.robv.android.xposed.XposedBridge;
  * WeType 60201 only. Follow one legend's skin and the clear hint's selection.
  * Never intercept touch dispatch, deletion, the editor or a key event.
  */
-final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener {
+final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener,
+        ViewTreeObserver.OnGlobalLayoutListener {
+    // Spend this budget only on traversals the host already requested.
+    private static final int PROBES = 3;
     private static final String DRAW = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.";
     private static final String HINT = "com.tencent.wetype.plugin.hld.floatview.g";
     private final View frame;
@@ -28,8 +31,8 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener {
     private Object face;
     private Method skin;
     private XC_MethodHook.Unhook hook;
-    private int left, top, inset;
-    private float scale;
+    private int left, top, inset, pagesId, probes;
+    private float scale, rowExtra;
     private boolean held;
 
     BackspaceFeedback(View frame, BackspacePulse pulse) {
@@ -37,23 +40,27 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener {
         this.pulse = pulse;
     }
 
-    void start(int inset) {
+    void start(int inset) { start(inset,0f); }
+
+    void start(int inset, float extra) {
+        rowExtra = extra;
         if (!(frame.getRootView() instanceof ViewGroup root) || !KeyBubbles.knownHost(root)) return;
         try {
-            int id = frame.getResources().getIdentifier("rl","id","com.tencent.wetype");
-            if (id == 0 || !(frame.findViewById(id) instanceof ViewGroup group)
-                    || !group.isAttachedToWindow()) return;
-            pages = group;
+            pagesId = frame.getResources().getIdentifier("rl","id","com.tencent.wetype");
+            if (pagesId == 0) return;
             decor = root;
             this.inset = inset;
-            frame.getLocationInWindow(pos);
-            left = pos[0];
-            top = pos[1]+inset;
-            scale = 1272f/frame.getWidth();
             tree = frame.getViewTreeObserver();
+            tree.addOnGlobalLayoutListener(this);
             tree.addOnPreDrawListener(this);
+            probes = PROBES;
             onPreDraw();
         } catch (Throwable ignored) { stop(); }
+    }
+
+    @Override public void onGlobalLayout() {
+        // A layout can replace the key objects without replacing the keyboard View.
+        probes = PROBES;
     }
 
     private View keyboard() {
@@ -70,21 +77,29 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener {
         return null;
     }
 
-    private void bind(View keys) throws ReflectiveOperationException {
-        cancel();
-        face = null;
-        keyboard = keys;
-        if (keys == null) return;
+    private Object findFace(View keys) throws ReflectiveOperationException {
         Method lookup = keys.getClass().getMethod("u1",String.class,boolean.class);
-        if (!lookup.getReturnType().getName().equals(DRAW+"j")) return;
+        if (!lookup.getReturnType().getName().equals(DRAW+"j")) return null;
         Object target = lookup.invoke(keys,"delete",false);
-        if (target == null || target.getClass()!=lookup.getReturnType()) return;
-        Class<?> type = target.getClass();
-        if (!(type.getMethod("t").invoke(target) instanceof Rect box)) return;
+        if (target == null || target.getClass()!=lookup.getReturnType()) return null;
+        if (!(target.getClass().getMethod("t").invoke(target) instanceof Rect box)) return null;
+        frame.getLocationInWindow(pos);
+        left = pos[0];
+        top = pos[1]+inset;
+        scale = 1272f/frame.getWidth();
         keys.getLocationInWindow(pos);
         if (Math.abs((pos[0]-left+box.exactCenterX())*scale-1181.5f)>8f
-                || Math.abs((pos[1]-top+box.exactCenterY())*scale-651f)>8f
-                || !near(box.width(),153) || !near(box.height(),153)) return;
+                || Math.abs((pos[1]-top+box.exactCenterY())*scale-(651f+2.5f*rowExtra))>8f
+                || !near(box.width(),153) || !near(box.height(),153f+rowExtra)) return null;
+        return target;
+    }
+
+    private void bind(Object target) throws ReflectiveOperationException {
+        if (target == face) return;
+        face = null;
+        cancel();
+        if (target == null) return;
+        Class<?> type = target.getClass();
         skin = type.getMethod("c0");
         if (skin.getReturnType()!=String.class) return;
         face = target;
@@ -113,7 +128,7 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener {
         pulse.pressed(held);
     }
 
-    private boolean near(int pixels,int reference) {
+    private boolean near(int pixels,float reference) {
         return Math.abs(pixels*scale-reference) < reference*.075f;
     }
 
@@ -125,11 +140,15 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener {
                     || !(box.getChildAt(0) instanceof LinearLayout row) || row.getChildCount()!=1) continue;
             View item = row.getChildAt(0);
             box.getLocationInWindow(pos);
+            // The clear item is one sixth of the page. Its padding stays
+            // fixed and its container reserves room for two items.
+            float itemExtra = rowExtra*(2f/3f);
+            float hintScale = Math.min(1f,1f+rowExtra/185f);
             if (Math.abs((pos[0]-left+box.getWidth())*scale-1244f)<32f
-                    && Math.abs((pos[1]-top+box.getHeight())*scale-727f)<36f
-                    && near(box.getWidth(),360) && near(box.getHeight(),344)
-                    && near(row.getWidth(),360) && near(row.getHeight(),171)
-                    && near(item.getWidth(),312) && near(item.getHeight(),123) && item.isShown())
+                    && Math.abs((pos[1]-top+box.getHeight())*scale-(727f+3f*rowExtra))<36f
+                    && near(box.getWidth(),360f*hintScale) && near(box.getHeight(),344f+2f*itemExtra)
+                    && near(row.getWidth(),360f*hintScale) && near(row.getHeight(),171f+itemExtra)
+                    && near(item.getWidth(),312f*hintScale) && near(item.getHeight(),123f+itemExtra) && item.isShown())
                 pulse.selected(item.isSelected());
             return;
         }
@@ -137,16 +156,34 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener {
 
     @Override public boolean onPreDraw() {
         try {
-            if (pages == null) return true;
-            if (!pages.isAttachedToWindow()) {
-                // The IME can replace its page container without resizing
-                // the sheet. Retire the old face and locate the new one.
-                stop();
-                if (frame.isAttachedToWindow()) start(inset);
-                return true;
+            if (tree == null) return true;
+            if (pages != null && !pages.isAttachedToWindow()) {
+                bind(null);
+                pages = null;
+                keyboard = null;
+                probes = PROBES;
+            }
+            if (pages == null) {
+                if (probes == 0) return true;
+                --probes;
+                if (!(frame.findViewById(pagesId) instanceof ViewGroup group)
+                        || !group.isAttachedToWindow()) return true;
+                pages = group;
             }
             View keys = keyboard();
-            if (keys != keyboard) bind(keys);
+            if (keys != keyboard) {
+                keyboard = keys;
+                probes = PROBES;
+                if (keys == null) bind(null);
+            }
+            if (keys != null && probes > 0) {
+                --probes;
+                Object previous = face;
+                bind(findFace(keys));
+                // Confirm a newly found face once. Later layouts revalidate
+                // the geometry without interrupting an unchanged held key.
+                if (face != null) probes = face == previous ? 0 : Math.min(probes,1);
+            }
             if (face != null) {
                 if (held || hook == null) sample();
                 if (!ValueAnimator.areAnimatorsEnabled()) cancel();
@@ -163,7 +200,10 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener {
 
     void stop() {
         face = null;
-        if (tree != null && tree.isAlive()) tree.removeOnPreDrawListener(this);
+        if (tree != null && tree.isAlive()) {
+            tree.removeOnPreDrawListener(this);
+            tree.removeOnGlobalLayoutListener(this);
+        }
         if (hook != null) {
             try { hook.unhook(); } catch (Throwable ignored) { /* no target remains */ }
         }

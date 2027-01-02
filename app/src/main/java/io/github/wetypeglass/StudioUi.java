@@ -345,6 +345,12 @@ final class StudioUi {
             this.unit = unit;
         }
 
+        void tint(int[] colors, int fallback) {
+            LayerDrawable rail = (LayerDrawable) bar.getProgressDrawable();
+            GradientDrawable track = (GradientDrawable) rail.getDrawable(0);
+            track.setColors(colors == null ? new int[]{fallback, fallback} : colors);
+        }
+
         void bind(int value, boolean enabled) {
             if (bar.getProgress() != value) bar.setProgress(value);
             bar.setEnabled(enabled);
@@ -355,6 +361,16 @@ final class StudioUi {
 
     SliderHandle slider(LinearLayout box, String label, int min, int max, int value, String unit,
                         boolean enabled, IntConsumer update, Runnable commit) {
+        return slider(box, label, min, max, value, unit, enabled, null, update, commit);
+    }
+
+    SliderHandle slider(LinearLayout box, String label, int min, int max, int value, String unit,
+                        boolean enabled, int[] colors, IntConsumer update, Runnable commit) {
+        return slider(box, label, min, max, value, unit, enabled, colors, "关闭", update, commit);
+    }
+
+    SliderHandle slider(LinearLayout box, String label, int min, int max, int value, String unit,
+                        boolean enabled, int[] colors, String inactive, IntConsumer update, Runnable commit) {
         LinearLayout row = row();
         row.setMinimumHeight(dp(dense ? 54 : 63));
         TextView name = text(label, 15, ink);
@@ -364,23 +380,25 @@ final class StudioUi {
         bar.setMax(max);
         bar.setContentDescription(label);
         bar.setSplitTrack(false);
-        boolean hue = max == 359;
-        GradientDrawable base = shape(track, 6);
+        boolean hue = max==359 && colors==null;
+        GradientDrawable base = shape(track,6);
         if (hue) {
-            int[] spectrum = new int[13];
-            for (int i = 0; i < spectrum.length; i++) {
-                spectrum[i] = Color.HSVToColor(new float[]{i * 30f % 360f, 0.48f, 0.98f});
-            }
-            base = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, spectrum);
+            colors = new int[13];
+            for (int i=0;i<colors.length;i++)
+                colors[i] = Color.HSVToColor(new float[]{i*30f%360f,0.48f,0.98f});
+        }
+        boolean tinted = colors != null;
+        if (tinted) {
+            base = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,colors);
             base.setCornerRadius(dp(6));
         }
-        ClipDrawable progress = new ClipDrawable(shape(sea, 6), Gravity.LEFT, ClipDrawable.HORIZONTAL);
-        LayerDrawable rail = new LayerDrawable(hue ? new Drawable[]{base} : new Drawable[]{base, progress});
-        rail.setId(0, android.R.id.background);
-        if (!hue) rail.setId(1, android.R.id.progress);
-        for (int i = 0; i < rail.getNumberOfLayers(); i++) {
-            rail.setLayerHeight(i, dp(hue ? 9 : 6));
-            rail.setLayerGravity(i, Gravity.FILL_HORIZONTAL | Gravity.CENTER_VERTICAL);
+        ClipDrawable progress = new ClipDrawable(shape(sea,6),Gravity.LEFT,ClipDrawable.HORIZONTAL);
+        LayerDrawable rail = new LayerDrawable(tinted ? new Drawable[]{base} : new Drawable[]{base,progress});
+        rail.setId(0,android.R.id.background);
+        if (!tinted) rail.setId(1,android.R.id.progress);
+        for (int i=0;i<rail.getNumberOfLayers();i++) {
+            rail.setLayerHeight(i,dp(tinted ? 9 : 6));
+            rail.setLayerGravity(i,Gravity.FILL_HORIZONTAL|Gravity.CENTER_VERTICAL);
         }
         bar.setProgressTintList(null);
         bar.setProgressBackgroundTintList(null);
@@ -397,7 +415,7 @@ final class StudioUi {
         bar.setEnabled(enabled);
         bar.setAlpha(enabled ? 1 : .4f);
         row.addView(largeType ? new View(host) : bar, flex(48));
-        TextView number = text(enabled ? value + unit : "关闭", 14, muted);
+        TextView number = text(enabled ? value + unit : inactive, 14, muted);
         number.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         number.setFontFeatureSettings("tnum");
         number.setMinWidth(dp(38));
@@ -433,6 +451,9 @@ final class StudioUi {
     final class Picker extends Dialog {
         final LinearLayout body = column();
         private final ScrollView area;
+        private final LinearLayout bar = row();
+        private LinearLayout actions = body;
+        private int maxWidth = 520;
 
         Picker(String title) {
             super(host, light ? android.R.style.Theme_Material_Light_Dialog : android.R.style.Theme_Material_Dialog);
@@ -460,7 +481,6 @@ final class StudioUi {
             grip.gravity = Gravity.CENTER_HORIZONTAL;
             grip.bottomMargin = dp(5);
             headerDrag.addView(handle, grip);
-            LinearLayout bar = row();
             bar.addView(bold(title, 19, ink), flex(WRAP_CONTENT));
             bar.addView(iconButton(StudioIcon.Kind.CLOSE, "关闭", 18, this::dismiss), size(44, 44));
             bar.setMinimumHeight(dp(52));
@@ -504,26 +524,64 @@ final class StudioUi {
             });
         }
 
+        // Keep the preview, explanation and Apply button together on a short,
+        // wide screen. The same scroll view handles font scaling in either layout.
+        void editor(KeyboardPreview sample, LinearLayout edits) {
+            android.content.res.Configuration config = host.getResources().getConfiguration();
+            // After the two side paddings and the 22 dp gutter, 600 dp
+            // leaves 267 dp for each column, including on three-button phones.
+            if (config.screenWidthDp >= 600 && config.screenWidthDp > config.screenHeightDp) {
+                maxWidth = Math.min(760,config.screenWidthDp);
+                LinearLayout columns = row();
+                columns.setGravity(Gravity.TOP);
+                actions = column();
+                sample.setCompact(true);
+                actions.addView(sample,full(WRAP_CONTENT));
+                columns.addView(actions,flex(WRAP_CONTENT));
+                LinearLayout.LayoutParams right = flex(WRAP_CONTENT);
+                right.setMarginStart(dp(22));
+                columns.addView(edits,right);
+                body.addView(columns,full(WRAP_CONTENT));
+            } else {
+                if (config.screenHeightDp < 620) sample.setCompact(true);
+                body.addView(sample,full(WRAP_CONTENT));
+                pad(edits,0,12,0,0);
+                body.addView(edits,full(WRAP_CONTENT));
+            }
+        }
+
+        // In landscape the gradient editor needs room for its last slider.
+        // Keep the mode by the heading and the stop actions by the preview.
+        boolean placeWideControls(View mode, View buttons) {
+            if (actions == body) return false;
+            LinearLayout.LayoutParams slot = size(218,WRAP_CONTENT);
+            slot.setMarginEnd(dp(14));
+            bar.addView(mode,bar.getChildCount()-1,slot);
+            actions.addView(buttons,full(WRAP_CONTENT));
+            return true;
+        }
+
         void note(String message) {
-            TextView note = text(message, 14, muted);
-            note.setLineSpacing(dp(5), 1);
-            pad(note, 0, 6, 0, 14);
-            body.addView(note, full(WRAP_CONTENT));
+            TextView note = text(message,14,muted);
+            note.setLineSpacing(dp(5),1);
+            pad(note,0,6,0,actions == body ? 14 : 4);
+            actions.addView(note,full(WRAP_CONTENT));
         }
 
         void primary(String label, Runnable onClick) {
-            TextView v = action(label, 15, paper, onClick);
-            v.setBackground(shape(sea, 16));
+            TextView v = action(label,15,paper,onClick);
+            v.setBackground(shape(sea,16));
             LinearLayout.LayoutParams p = full(48);
             p.topMargin = dp(14);
-            body.addView(v, p);
+            actions.addView(v,p);
         }
 
-        @Override
-        protected void onStart() {
+        @Override protected void onStart() {
             super.onStart();
             int available = host.getWindow().getDecorView().getWidth();
-            getWindow().setLayout(Math.min(available, dp(520)), WRAP_CONTENT);
+            // A result can arrive before the recreated activity's first layout.
+            if (available <= 0) available = host.getWindowManager().getCurrentWindowMetrics().getBounds().width();
+            getWindow().setLayout(Math.min(available,dp(maxWidth)),WRAP_CONTENT);
         }
     }
 }

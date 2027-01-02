@@ -74,6 +74,24 @@ public final class ThemeLibraryTest {
                 && futureRaw.equals(afterSwap.get(1).rawJson)
                 && "我的晚霞".equals(afterSwap.get(2).entry.name), "reordered items and preserved future entry");
 
+        ThemeSettings extended = new ThemeSettings(GlassStyle.LIGHT,
+                first.light.withRamp(new ColorRamp(35, new int[]{0, 50, 100}, new int[]{200, 260, 320})),
+                second.dark.withPhoto(new PhotoTone(0xffb0c5da, 0xffcac7c5, 0xffe2c8ad)), true);
+        String before = "[{\"name\":\"原调\",\"settings\":" + intArrayJson(extended.encode())
+                + ",\"ramps_v1\":" + quote(ThemeRamps.encode(extended)) + "}]";
+        List<ThemeLibrary.Stored> migratedColors = ThemeLibrary.parseLegacy(before);
+        check(migratedColors.size() == 1 && extended.equals(migratedColors.get(0).entry.settings),
+                "legacy favorite preserves both custom colors");
+        String after = ThemeLibrary.encodeStored(migratedColors);
+        check(extended.equals(ThemeLibrary.parseStored(after).get(0).entry.settings), "extended v2 favorite");
+        check(ThemeLibrary.parseLegacy(before.replace("B0C5DA", "0000FF")).get(0).entry.settings
+                        .equals(ThemeSettings.decode(extended.encode())),
+                "damaged legacy companion preserves base settings");
+        String unknownColors = after.replace("2|35,", "99|35,");
+        check(ThemeLibrary.parseStored(unknownColors).get(0).entry == null
+                        && unknownColors.equals(ThemeLibrary.encodeStored(ThemeLibrary.parseStored(unknownColors))),
+                "unsupported color extension survives library edits verbatim");
+
         System.out.println("Passed: ThemeLibrary legacy v1 migration and unrecognized entry preservation");
     }
 

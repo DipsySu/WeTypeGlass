@@ -29,6 +29,11 @@ final class ThemeCodec {
         appendStyle(out, s.light);
         out.append(",\"dark\":");
         appendStyle(out, s.dark);
+        String ramps = ThemeRamps.encode(s);
+        if (ramps != null) {
+            out.append(",\"ramps_v1\":");
+            appendString(out, ramps);
+        }
         out.append('}');
     }
 
@@ -101,6 +106,16 @@ final class ThemeCodec {
         if (strict && (result.mode != mode || !matchesStyle(result.light, root, "light")
                 || !matchesStyle(result.dark, root, "dark"))) {
             throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Theme value out of range");
+        }
+        if (root.containsKey("ramps_v1")) {
+            if (!(root.get("ramps_v1") instanceof String ramps)) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid gradient data");
+            }
+            try {
+                return ThemeRamps.attach(result, ramps);
+            } catch (IllegalArgumentException error) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid gradient data", error);
+            }
         }
         return result;
     }

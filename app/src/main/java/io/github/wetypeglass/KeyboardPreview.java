@@ -33,6 +33,7 @@ final class KeyboardPreview extends View {
     private final Path path = new Path();
     private final Rect visible = new Rect();
     private final int touchSlop;
+    private final PreviewGesture gesture = new PreviewGesture();
     private final GravityFlow flow = new GravityFlow(this, this::tiltFrame);
     private final PressPulse pulse = new PressPulse(this::animateKey);
     private final BackspacePulse bite = new BackspacePulse(this, this::animateKey);
@@ -430,7 +431,9 @@ final class KeyboardPreview extends View {
             float x = WIDTH * tiltX;
             float y = crop() * tiltY;
             int[] stops = GradientPalette.stops(style);
-            paint.setShader(switch (style.optics.shape()) {
+            paint.setShader(style.ramp != null
+                    ? GradientPalette.nodeGradient(style.ramp, x, HEIGHT * tiltY, WIDTH, HEIGHT)
+                    : switch (style.optics.shape()) {
                 case 1 -> new RadialGradient(WIDTH * .52f + x, crop() * .47f + y, WIDTH * .60f,
                         stops, null, Shader.TileMode.CLAMP);
                 case 2 -> new LinearGradient(x + 600, y, x + 220, y + 160, stops, null, Shader.TileMode.MIRROR);
@@ -655,7 +658,8 @@ final class KeyboardPreview extends View {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (liveStyle != null) return false;
-        switch (event.getActionMasked()) {
+        switch (gesture.action(event.getActionMasked(), event.getPointerCount())) {
+            case PreviewGesture.IGNORE -> { return true; }
             case MotionEvent.ACTION_DOWN -> {
                 startX = tiltX;
                 startY = tiltY;
@@ -689,7 +693,7 @@ final class KeyboardPreview extends View {
                 } else if (trackingDelete) {
                     bite.selected(-dy > 90f * getHeight() / crop());
                 } else if (trackingPress) {
-                    pressAt(event.getX(), event.getY());
+                    if (!pressAt(event.getX(), event.getY())) pulse.cancel();
                 }
                 return true;
             }

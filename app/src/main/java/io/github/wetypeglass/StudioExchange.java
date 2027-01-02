@@ -143,10 +143,18 @@ final class StudioExchange {
                 new StudioLibrary(host, ui, theme, ui.light, apply, this::share).nameImported(name);
             }), ui.full(50));
         } else {
-            sheet.note("主题文件包含名称、深浅两套外观和动效。分享图只展示内置样例。");
+            sheet.note(ThemeRamps.hasPhoto(theme)
+                    ? "原调配色使用 WeTypeGlass/3，需支持原调的雾光版本导入。文件不含图片。"
+                    : ThemeRamps.present(theme)
+                    ? "多色渐变使用 WeTypeGlass/2，需支持多色渐变的雾光版本导入。"
+                    : "主题文件默认使用 JSON v2，包含名称、浅深两套外观和动效。分享给旧版用户时可另存为兼容文件。");
             sheet.primary("分享主题文件", () -> stageTheme(sheet, name, theme, true));
             sheet.body.addView(ui.action("保存 .wtg 文件", 15, ui.sea,
                     () -> stageTheme(sheet, name, theme, false)), ui.full(50));
+            if (!ThemeRamps.present(theme)) {
+                sheet.body.addView(ui.action("另存为旧版兼容文件（v1）", 15, ui.sea,
+                        () -> stageTheme(sheet, name, theme, false, true)), ui.full(50));
+            }
             TextView poster = ui.text("生成分享图", 15, ui.ink);
             poster.setGravity(Gravity.CENTER);
             ui.wire(poster, () -> makePoster(sheet, poster, name, theme));
@@ -156,8 +164,13 @@ final class StudioExchange {
     }
 
     private void stageTheme(StudioUi.Picker sheet, String name, ThemeSettings theme, boolean send) {
+        stageTheme(sheet, name, theme, send, false);
+    }
+
+    private void stageTheme(StudioUi.Picker sheet, String name, ThemeSettings theme, boolean send, boolean legacy) {
         String file = ThemeFile.fileName(name);
-        run(() -> ThemeShareProvider.stage(host, file, ThemeFile.encode(name, theme)), uri -> {
+        run(() -> ThemeShareProvider.stage(host, file,
+                legacy ? ThemeFile.encodeV1(name, theme) : ThemeFile.encode(name, theme)), uri -> {
             if (!sheet.isShowing()) return;
             if (send) send(uri, THEME);
             else save(uri, file, THEME);

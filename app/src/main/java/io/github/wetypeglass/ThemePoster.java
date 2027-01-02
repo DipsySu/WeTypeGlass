@@ -27,7 +27,8 @@ final class ThemePoster {
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         TextPaint text = new TextPaint(paint);
         String title = tidy(name);
-        GlassStyle primary = settings.forLight(true);
+        GlassStyle primary = settings.light.ramp==null && settings.light.photo==null
+                && (settings.dark.ramp!=null || settings.dark.photo!=null) ? settings.dark : settings.light;
         int[] stops = GradientPalette.stops(primary);
 
         drawBackground(canvas, paint, stops);
@@ -38,9 +39,10 @@ final class ThemePoster {
         text.setColor(0xff465e73);
         text.setLetterSpacing(.05f);
         canvas.drawText("WeTypeGlass",MARGIN,1730,text);
-        for (int i=0;i<4;i++) {
-            paint.setColor(stops[i]);
-            canvas.drawCircle(WIDTH-MARGIN-138+i*41,1720,15,paint);
+        int[] dots = primary.ramp == null ? stops : GradientPalette.nodeColors(primary.ramp);
+        for (int i=0;i<dots.length;i++) {
+            paint.setColor(dots[i]);
+            canvas.drawCircle(WIDTH-MARGIN-15-(dots.length-1-i)*41,1720,15,paint);
         }
         return output;
     }
@@ -92,7 +94,9 @@ final class ThemePoster {
         canvas.drawText(label,MARGIN,top+30,text);
         text.setTextSize(27);
         text.setColor(0xff465e73);
-        String detail = GradientPalette.NAMES[style.gradient]+"  ·  "+GlassStyle.Finish.values()[style.optics.finish()].title;
+        String palette = GradientPalette.label(style);
+        if (style.ramp != null) palette += "渐变  ·  "+style.ramp.angle()+"°";
+        String detail = palette+"  ·  "+GlassStyle.Finish.values()[style.optics.finish()].title;
         canvas.drawText(detail,WIDTH-MARGIN-text.measureText(detail),top+30,text);
         paint.setShadowLayer(30,0,12,0x3014314a);
         paint.setColor(0xffffffff);
