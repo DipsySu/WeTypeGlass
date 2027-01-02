@@ -24,6 +24,9 @@ final class RuntimeStatusDialog {
         if (s != null && s.module != ModuleIdentity.VERSION_CODE) {
             return "模块已更新，请重载微信输入法使新版本生效 · 查看状态";
         }
+        if (s == null) {
+            return "已激活，调出一次微信输入法即可确认连接 · 查看状态";
+        }
         return null;
     }
 

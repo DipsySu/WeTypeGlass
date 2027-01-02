@@ -17,9 +17,9 @@ import java.io.IOException;
 final class ThemeSnapshots {
     private ThemeSnapshots() {}
 
-    static RenderNode record(Context context, ThemeSettings pair, boolean light, GlassMaterial sharedMaterial) {
+    static RenderNode record(Context context, ThemeSettings pair, boolean light, GlassMaterial dedicatedMaterial) {
         KeyboardPreview sample = new KeyboardPreview(context);
-        sample.setSharedMaterial(sharedMaterial);
+        sample.setOffscreenMaterial(dedicatedMaterial);
         sample.setExpanded(true);
         sample.setShowChrome(false);
         sample.update(pair.forLight(light).atHour(DayCycle.localHour()).withGravity(false), light);

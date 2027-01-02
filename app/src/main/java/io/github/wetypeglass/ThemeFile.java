@@ -8,12 +8,21 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Map;
 
-/** 便携式 .wtg 主题文件编解码（结构化 UTF-8 JSON，支持版本区分与严格边界校验）。 */
+/**
+ * 便携式 .wtg 主题文件编解码：
+ * - 导出采用 v2 具名 UTF-8 JSON 格式；
+ * - 导入同时支持 v2 JSON 与旧版 WeTypeGlass/1 只读导入，均执行严格边界校验。
+ */
 final class ThemeFile {
     static final String FORMAT = "WeTypeGlass";
     static final int VERSION = ThemeCodec.SCHEMA_VERSION;
+    private static final String V1_PREFIX = "WeTypeGlass/";
+    private static final String V1_MAGIC = "WeTypeGlass/1";
+    private static final int V1_MAX_BYTES = 4096;
+    private static final int V1_VALUE_COUNT = ThemeSettings.SIZE;
     private static final int MAX_BYTES = 8192;
     private static final int MAX_NAME = 24;
 
@@ -42,6 +51,28 @@ final class ThemeFile {
         return result;
     }
 
+    /** 供测试和画廊校验使用的旧版 WeTypeGlass/1 规范编码。 */
+    static byte[] encodeV1(String name, ThemeSettings settings) throws IOException {
+        String clean = checkedName(name);
+        if (settings == null) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Missing theme settings");
+        }
+        int[] values = settings.encode();
+        if (values.length != V1_VALUE_COUNT) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Unsupported v1 layout");
+        }
+        StringBuilder text = new StringBuilder(V1_MAGIC).append('\n').append(clean).append('\n');
+        for (int index = 0; index < values.length; index++) {
+            if (index != 0) text.append(',');
+            text.append(values[index]);
+        }
+        byte[] result = text.append('\n').toString().getBytes(StandardCharsets.UTF_8);
+        if (result.length > V1_MAX_BYTES) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Theme file too large");
+        }
+        return result;
+    }
+
     @SuppressWarnings("unchecked")
     static Theme decode(InputStream stream) throws IOException {
         if (stream == null) {
@@ -49,6 +80,9 @@ final class ThemeFile {
         }
         byte[] bytes = readBounded(stream);
         String text = utf8(bytes);
+        if (text.startsWith(V1_PREFIX)) {
+            return decodeV1(bytes.length, text);
+        }
         Map<String, Object> root = ThemeCodec.parseObject(text);
         if (!FORMAT.equals(root.get("format"))) {
             throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Unknown theme format");
@@ -75,6 +109,62 @@ final class ThemeFile {
         }
         ThemeSettings settings = ThemeCodec.decodeThemeStrict((Map<String, Object>) themeMap);
         return new Theme(name, settings);
+    }
+
+    private static Theme decodeV1(int byteLength, String text) throws IOException {
+        if (byteLength > V1_MAX_BYTES) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Legacy theme file too large");
+        }
+        if (text.indexOf('\r') >= 0) {
+            text = text.replace("\r\n", "\n");
+            if (text.indexOf('\r') >= 0) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid line ending");
+            }
+        }
+        String[] rows = text.split("\n", -1);
+        if (rows.length != 4 || !rows[3].isEmpty()) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid legacy theme format");
+        }
+        if (!V1_MAGIC.equals(rows[0])) {
+            String suffix = rows[0].substring(V1_PREFIX.length());
+            if (suffix.matches("[1-9][0-9]*")) {
+                try {
+                    if (Integer.parseInt(suffix) > 1) {
+                        throw new ThemeFormatException(ThemeFormatException.Reason.UNSUPPORTED_VERSION,
+                                "Unsupported legacy theme version " + suffix);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid legacy theme header");
+        }
+        String name = checkedName(rows[1]);
+        int[] values = parseV1Values(rows[2]);
+        ThemeSettings settings = ThemeSettings.decode(values);
+        if (!Arrays.equals(values, settings.encode())) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Invalid legacy theme settings");
+        }
+        return new Theme(name, settings);
+    }
+
+    private static int[] parseV1Values(String row) throws IOException {
+        String[] columns = row.split(",", -1);
+        if (columns.length != V1_VALUE_COUNT) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Wrong legacy value count");
+        }
+        int[] values = new int[V1_VALUE_COUNT];
+        for (int index = 0; index < columns.length; index++) {
+            String column = columns[index];
+            if (!column.matches("-?(0|[1-9][0-9]*)")) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid legacy number");
+            }
+            try {
+                values[index] = Integer.parseInt(column);
+            } catch (NumberFormatException error) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.OUT_OF_RANGE, "Legacy number overflow", error);
+            }
+        }
+        return values;
     }
 
     static String fileName(String name) {

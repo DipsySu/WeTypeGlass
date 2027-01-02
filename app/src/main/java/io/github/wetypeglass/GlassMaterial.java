@@ -15,6 +15,10 @@ final class GlassMaterial {
     private float lastGlowX = Float.NaN;
     private float lastGlowY;
     private float lastGlow;
+    private float lastJaw = Float.NaN;
+    private float lastTurn;
+    private float lastTravel;
+    private float lastGone;
     private float lastPanelHint = Float.NaN;
     private float lastToolOffset = Float.NaN;
 
@@ -24,6 +28,7 @@ final class GlassMaterial {
     private float radius;
     private boolean blur;
     private boolean light;
+    private boolean backspaceIcon;
     private GlassStyle style;
     private RenderEffect rest;
     private RenderEffect unpressed;
@@ -32,21 +37,31 @@ final class GlassMaterial {
         setHints(0f, -1f);
     }
 
+    static RenderEffect create(int width, int height, int top, float radius,
+                               boolean blur, boolean light, GlassStyle style) {
+        return new GlassMaterial().resting(width, height, top, radius, blur, light, style);
+    }
+
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style) {
-        return resting(width, height, top, radius, blur, light, style, 0f, -1f);
+        return resting(width, height, top, radius, blur, light, style, false, 0f, -1f);
+    }
+
+    RenderEffect resting(int width, int height, int top, float radius,
+                         boolean blur, boolean light, GlassStyle style, boolean icon) {
+        return resting(width, height, top, radius, blur, light, style, icon, 0f, -1f);
     }
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style,
-                         float panelHint, float toolOffset) {
+                         boolean icon, float panelHint, float toolOffset) {
         if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light
-                && style.equals(this.style)
+                && backspaceIcon == icon && style.equals(this.style)
                 && lastPanelHint == panelHint && lastToolOffset == toolOffset) {
             return rest;
         }
-        configure(width, height, top, radius, blur, light, style);
+        configure(width, height, top, radius, blur, light, style, icon);
         setHints(panelHint, toolOffset);
         this.width = width;
         this.height = height;
@@ -61,7 +76,15 @@ final class GlassMaterial {
 
     void configure(int width, int height, int top, float radius,
                    boolean blur, boolean light, GlassStyle style) {
+        configure(width, height, top, radius, blur, light, style, false);
+    }
+
+    void configure(int width, int height, int top, float radius,
+                   boolean blur, boolean light, GlassStyle style, boolean icon) {
         rest = unpressed = null;
+        backspaceIcon = icon;
+        setPose(null);
+        shader.setFloatUniform("backspaceIcon", icon ? 1f : 0f);
         shader.setFloatUniform("size", (float) width, (float) (height - top));
         shader.setFloatUniform("origin", (float) top);
         shader.setFloatUniform("corner", radius);
@@ -77,7 +100,7 @@ final class GlassMaterial {
         GradientPalette.bind(shader, style);
     }
 
-    /** 传入宿主侧探测的面板类型与工具栏水平偏移，减少片元循环采样。 */
+    /** 传入宿主侧探测的面板类型提示与工具栏水平偏移。 */
     void setHints(float panelHint, float toolOffset) {
         if (lastPanelHint != panelHint) {
             rest = unpressed = null;
@@ -92,8 +115,15 @@ final class GlassMaterial {
     }
 
     RenderEffect effect(PressMotion motion, float tiltX, float tiltY) {
-        boolean active = motion != null && motion.active();
-        setPress(active ? motion : null);
+        return effect(motion, tiltX, tiltY, null);
+    }
+
+    RenderEffect effect(PressMotion motion, float tiltX, float tiltY, BackspaceMotion pose) {
+        boolean pressed = motion != null && motion.active();
+        boolean moving = backspaceIcon && pose != null && pose.visible();
+        boolean active = pressed || moving;
+        setPress(pressed ? motion : null);
+        setPose(moving ? pose : null);
         position(tiltX, tiltY);
         if (!active && unpressed != null) return unpressed;
         RenderEffect effect = RenderEffect.createRuntimeShaderEffect(shader, "content");
@@ -103,8 +133,22 @@ final class GlassMaterial {
 
     void resetMotion() {
         unpressed = null;
+        setPose(null);
         setPress(null);
         position(0f, 0f);
+    }
+
+    void setPose(BackspaceMotion pose) {
+        float jaw = pose == null ? 0f : pose.jaw;
+        float turn = pose == null ? 0f : pose.turn;
+        float travel = pose == null ? 0f : pose.travel;
+        float gone = pose == null ? 0f : pose.gone;
+        if (lastJaw == jaw && lastTurn == turn && lastTravel == travel && lastGone == gone) return;
+        shader.setFloatUniform("backspacePose", jaw, turn, travel, gone);
+        lastJaw = jaw;
+        lastTurn = turn;
+        lastTravel = travel;
+        lastGone = gone;
     }
 
     private void position(float tiltX, float tiltY) {

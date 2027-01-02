@@ -35,15 +35,12 @@ final class StudioExchange {
     private final Activity host;
     private final Consumer<ThemeSettings> apply;
     private final Supplier<StudioUi> palette;
-    private final Supplier<GlassMaterial> sharedMaterial;
     private Uri pending;
 
-    StudioExchange(Activity host, Consumer<ThemeSettings> apply, Supplier<StudioUi> palette,
-                   Supplier<GlassMaterial> sharedMaterial, Bundle saved) {
+    StudioExchange(Activity host, Consumer<ThemeSettings> apply, Supplier<StudioUi> palette, Bundle saved) {
         this.host = host;
         this.apply = apply;
         this.palette = palette;
-        this.sharedMaterial = sharedMaterial;
         if (saved != null) pending = saved.getParcelable("export", Uri.class);
     }
 
@@ -109,7 +106,6 @@ final class StudioExchange {
         sheet.body.addView(ui.bold(name, 19, ui.ink), ui.full(WRAP_CONTENT));
         sheet.note(StudioState.MODES[theme.mode] + "  ·  按压反馈" + (theme.press ? "开启" : "关闭"));
         KeyboardPreview sample = new KeyboardPreview(host);
-        sample.setSharedMaterial(sharedMaterial.get());
         sample.setExpanded(true);
         sample.setShowChrome(false);
         sample.setPressEnabled(theme.press);
@@ -179,9 +175,10 @@ final class StudioExchange {
         RenderNode light;
         RenderNode dark;
         try {
-            GlassMaterial reused = sharedMaterial.get();
-            light = ThemeSnapshots.record(host, theme, true, reused);
-            dark = ThemeSnapshots.record(host, theme, false, reused);
+            // 为本次分享图创建独立材质实例，避免污染主预览的 uniform 状态。
+            GlassMaterial dedicated = new GlassMaterial();
+            light = ThemeSnapshots.record(host, theme, true, dedicated);
+            dark = ThemeSnapshots.record(host, theme, false, dedicated);
         } catch (RuntimeException unavailable) {
             reset.run();
             message("无法生成分享图");

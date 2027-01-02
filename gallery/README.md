@@ -8,12 +8,12 @@
 
 | 主题 | 预览 | 风格 | 导入文件 |
 | --- | --- | --- | --- |
-| 月白 | [<img src="images/moon.jpg" alt="月白主题预览" width="220">](images/moon.jpg) | 极简、微冷、通透 | [下载月白](themes/moon.wtg) |
-| 黑曜 | [<img src="images/obsidian.jpg" alt="黑曜主题预览" width="220">](images/obsidian.jpg) | 深黑、克制、低反光 | [下载黑曜](themes/obsidian.wtg) |
-| 极昼 | [<img src="images/polar.jpg" alt="极昼主题预览" width="220">](images/polar.jpg) | 冰蓝、水晶、晨光 | [下载极昼](themes/polar.wtg) |
-| 晚霞 | [<img src="images/sunset.jpg" alt="晚霞主题预览" width="220">](images/sunset.jpg) | 暖橙、粉紫、珍珠 | [下载晚霞](themes/sunset.wtg) |
-| 深海 | [<img src="images/ocean.jpg" alt="深海主题预览" width="220">](images/ocean.jpg) | 深青、墨蓝、轻微折射 | [下载深海](themes/ocean.wtg) |
-| 琥珀 | [<img src="images/amber.jpg" alt="琥珀主题预览" width="220">](images/amber.jpg) | 暖棕、烟熏、电影感 | [下载琥珀](themes/amber.wtg) |
+| 月白 | [<img src="images/moon.jpg" alt="月白主题预览" width="220">](images/moon.jpg) | 极简、微冷、通透 | [v2](themes/v2/moon.wtg) · [v1（2.5.x）](themes/moon.wtg) |
+| 黑曜 | [<img src="images/obsidian.jpg" alt="黑曜主题预览" width="220">](images/obsidian.jpg) | 深黑、克制、低反光 | [v2](themes/v2/obsidian.wtg) · [v1（2.5.x）](themes/obsidian.wtg) |
+| 极昼 | [<img src="images/polar.jpg" alt="极昼主题预览" width="220">](images/polar.jpg) | 冰蓝、水晶、晨光 | [v2](themes/v2/polar.wtg) · [v1（2.5.x）](themes/polar.wtg) |
+| 晚霞 | [<img src="images/sunset.jpg" alt="晚霞主题预览" width="220">](images/sunset.jpg) | 暖橙、粉紫、珍珠 | [v2](themes/v2/sunset.wtg) · [v1（2.5.x）](themes/sunset.wtg) |
+| 深海 | [<img src="images/ocean.jpg" alt="深海主题预览" width="220">](images/ocean.jpg) | 深青、墨蓝、轻微折射 | [v2](themes/v2/ocean.wtg) · [v1（2.5.x）](themes/ocean.wtg) |
+| 琥珀 | [<img src="images/amber.jpg" alt="琥珀主题预览" width="220">](images/amber.jpg) | 暖棕、烟熏、电影感 | [v2](themes/v2/amber.wtg) · [v1（2.5.x）](themes/amber.wtg) |
 
 ## 导入和收藏
 
@@ -38,4 +38,9 @@ gallery/community/<GitHub-id>/<slug>.png
 
 ## 格式与兼容性
 
-`.wtg` 是 UTF-8 文本格式，包含格式版本、主题名和完整外观参数。请使用雾光本地导出生成文件，避免手改数字。目前支持 `WeTypeGlass/1`，文件最大为 4 KiB。若版本不受支持或参数无效，雾光会保留当前外观和已有收藏。
+`.wtg` 是 UTF-8 文本格式，包含格式版本、主题名和完整外观参数。请使用雾光本地导出生成文件，避免手改参数。
+
+- **v2（具名 JSON）**：新版雾光默认导出格式，最大 8 KiB。
+- **v1（`WeTypeGlass/1`）**：旧版（2.5.x）格式，最大 4 KiB，新版保持只读导入兼容；画廊保留 `themes/*.wtg` 供旧版客户端继续下载。
+
+若版本不受支持或参数无效，雾光会保留当前外观和已有收藏。

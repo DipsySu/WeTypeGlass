@@ -2,7 +2,6 @@ package io.github.wetypeglass;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -40,6 +39,10 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     private StudioState state;
     private ThemeSettings persisted;
+    private ThemeSettings pendingSave;
+    private boolean backspaceIcon;
+    private boolean persistedBackspaceIcon;
+    private Boolean pendingBackspaceSave;
     private StudioHistory history;
     private StudioExchange exchange;
     private StudioUi ui;
@@ -90,6 +93,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         boolean daylight = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
         previewHour = DayCycle.localHour();
         persisted = StyleProvider.read(this);
+        backspaceIcon = persistedBackspaceIcon = StyleProvider.backspaceIcon(this);
         Object previous = getLastNonConfigurationInstance();
         history = previous instanceof StudioHistory h && h.current().equals(persisted)
                 ? h : new StudioHistory(persisted);
@@ -141,6 +145,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         stage.addView(statusBanner, bannerLp);
 
         preview = new KeyboardPreview(this);
+        preview.setBackspaceIcon(backspaceIcon);
         preview.setElevation(ui.dp(6));
         preview.setOutlineAmbientShadowColor(0x50553a77);
         preview.setOutlineSpotShadowColor(0x80402a62);
@@ -187,7 +192,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
             updateTools();
         });
 
-        exchange = new StudioExchange(this, this::setTheme, () -> ui, preview::material, bundle);
+        exchange = new StudioExchange(this, this::setTheme, () -> ui, bundle);
 
         desk = ui.column();
         LinearLayout.LayoutParams panel = ui.full(shortWindow ? WRAP_CONTENT : 0);
@@ -272,7 +277,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         tryout.setContentDescription("试打");
         tryout.setTooltipText("试打");
         ui.glyph(tryout, Kind.KEYBOARD, 19, false);
-        int insetY = ui.dp(narrow ? 6 : 6);
+        int insetY = ui.dp(6);
         tryout.setBackground(new InsetDrawable(
                 ui.shape(ui.light ? 0xafffffff : 0x20ffffff, 18), ui.dp(2), insetY, ui.dp(2), insetY));
         ui.pad(tryout, narrow ? 10 : 12, 0, narrow ? 10 : 12, 0);
@@ -372,7 +377,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
             case StudioState.THEMES -> themesTab.bind(state, ui);
             case StudioState.GRADIENT -> gradientTab.bind(state, ui);
             case StudioState.GLASS -> glassTab.bind(state, ui);
-            case StudioState.KEYS -> keysTab.bind(state, ui);
+            case StudioState.KEYS -> keysTab.bind(state, ui, backspaceIcon);
         }
     }
 
@@ -511,14 +516,14 @@ public final class SettingsActivity extends Activity implements StudioHost {
         if (recolor) stage.setBackground(MistArtwork.sky(s, state.light));
         preview.setBackdrop(state.previewBackdrop());
         preview.setPressEnabled(state.theme.press);
+        preview.setBackspaceIcon(backspaceIcon);
         preview.update(s.atHour(previewHour), state.light);
     }
 
     private void recall(boolean back) {
-        boolean prevLight = state.light;
         state.apply(back ? history.undo() : history.redo());
         writeTheme();
-        if (prevLight != state.light) {
+        if (ui.light != state.light) {
             rebuildSurfaceForPalette();
         } else {
             updateHistory();
@@ -536,18 +541,30 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
     private void writeTheme() {
         preview.removeCallbacks(persist);
-        if (!persisted.equals(state.theme)) {
-            preview.discardDraft();
-            StyleProvider.save(this, state.theme);
-            persisted = state.theme;
-        }
+        ThemeSettings target = state.theme;
+        if (persisted.equals(target) || target.equals(pendingSave)) return;
+        preview.discardDraft();
+        pendingSave = target;
+        StyleProvider.save(this, target, ok -> {
+            if (Boolean.TRUE.equals(ok)) persisted = target;
+            if (target.equals(pendingSave)) pendingSave = null;
+        });
+    }
+
+    private void writeBackspaceIcon(boolean target) {
+        if (persistedBackspaceIcon == target && pendingBackspaceSave == null) return;
+        if (Boolean.valueOf(target).equals(pendingBackspaceSave)) return;
+        pendingBackspaceSave = target;
+        StyleProvider.saveBackspaceIcon(this, target, ok -> {
+            if (Boolean.TRUE.equals(ok)) persistedBackspaceIcon = target;
+            if (Boolean.valueOf(target).equals(pendingBackspaceSave)) pendingBackspaceSave = null;
+        });
     }
 
     private void setTheme(ThemeSettings next) {
-        boolean prevLight = state.light;
         state.apply(next);
         save();
-        if (prevLight != state.light) {
+        if (ui.light != state.light) {
             rebuildSurfaceForPalette();
         } else {
             updateProfiles();
@@ -629,13 +646,16 @@ public final class SettingsActivity extends Activity implements StudioHost {
         TextView reset = ui.action("恢复默认", 15, ui.danger, () -> {
             picker.dismiss();
             StudioUi.Picker confirm = ui.new Picker("恢复默认外观？");
-            confirm.note("将还原两套外观、跟随应用和按压反馈。已收藏的主题会保留。");
+            confirm.note("将还原两套外观、跟随应用、按压反馈和原生退格键。已收藏的主题会保留。");
             confirm.primary("恢复默认", () -> {
                 confirm.dismiss();
                 state.tab = StudioState.GRADIENT;
                 state.backdrop = 0;
                 state.light = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                         != Configuration.UI_MODE_NIGHT_YES;
+                backspaceIcon = false;
+                writeBackspaceIcon(false);
+                preview.setBackspaceIcon(false);
                 updateBackdropButton();
                 setTheme(ThemeSettings.DEFAULT);
                 selectTab(StudioState.GRADIENT, true);
@@ -708,6 +728,11 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     @Override
+    public boolean backspaceIcon() {
+        return backspaceIcon;
+    }
+
+    @Override
     public void onApplyCurated(CuratedThemes.Theme item) {
         if (item.settings().matchesLook(state.theme)) return;
         state.applyCurated(item.settings());
@@ -766,6 +791,14 @@ public final class SettingsActivity extends Activity implements StudioHost {
         state.apply(state.theme.withPress(enabled));
         showPreview(false);
         save();
+    }
+
+    @Override
+    public void onBackspaceIconToggled(boolean enabled) {
+        if (backspaceIcon == enabled) return;
+        backspaceIcon = enabled;
+        preview.setBackspaceIcon(enabled);
+        writeBackspaceIcon(enabled);
     }
 
     @Override
@@ -835,7 +868,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     @Override
-    protected void onActivityResult(int request, int result, Intent data) {
+    protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
         exchange.result(request, result, data);
     }
@@ -860,6 +893,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         compare(false);
         preview.discardDraft();
         save();
+        if (persistedBackspaceIcon != backspaceIcon) writeBackspaceIcon(backspaceIcon);
         super.onPause();
     }
 }

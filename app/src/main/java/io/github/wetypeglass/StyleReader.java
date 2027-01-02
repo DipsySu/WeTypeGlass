@@ -4,7 +4,9 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.ContentObserver;
 import android.database.Cursor;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -16,8 +18,8 @@ import de.robv.android.xposed.XSharedPreferences;
 
 /**
  * 运行于微信输入法进程的配置读取器：
- * 优先通过 LSPosed 原生 XSharedPreferences 零授权读取（每次 reload 仅校验 mtime），
- * 并支持由实时广播直接注入最新配置实现免重载热换肤。
+ * 优先通过 LSPosed 原生 XSharedPreferences 读取（每次 reload 仅校验 mtime），
+ * 读取或解码失败时自动回退至 ContentProvider 与本地缓存（含 2.5.x 旧缓存迁移）。
  */
 final class StyleReader {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
@@ -27,21 +29,31 @@ final class StyleReader {
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String KEPT = "wetypeglass-style-v2";
+    private static final String LEGACY_KEPT = "wetypeglass-style";
+
+    private record Appearance(ThemeSettings theme, boolean backspaceIcon) {}
 
     // xprefs 与 settled 仅在 IO 线程访问；cached 为不可变对象，主线程安全读取。
     private static XSharedPreferences xprefs;
     private static boolean settled;
-    private static volatile ThemeSettings cached = ThemeSettings.DEFAULT;
+    private static volatile Appearance cached = new Appearance(ThemeSettings.DEFAULT, false);
 
     private final Context app;
     private final ContentResolver resolver;
     private final Consumer<ThemeSettings> changed;
     private volatile boolean closed;
+    private boolean watching;
     private boolean reading;
     private boolean refresh;
     private boolean persisted;
     private GlassStatus reported;
-    private ThemeSettings value = cached;
+    private Appearance value = cached;
+    private final ContentObserver observer = new ContentObserver(MAIN) {
+        @Override
+        public void onChange(boolean selfChange) {
+            load();
+        }
+    };
 
     StyleReader(Context context, Consumer<ThemeSettings> changed) {
         this.app = context.getApplicationContext();
@@ -50,18 +62,11 @@ final class StyleReader {
     }
 
     ThemeSettings value() {
-        return value;
+        return value.theme();
     }
 
-    /** 收到设置页实时广播后在主线程直接应用最新主题并异步落盘缓存。 */
-    void applyLive(ThemeSettings next) {
-        if (closed || next == null) return;
-        cached = next;
-        if (!value.equals(next)) {
-            value = next;
-            changed.accept(next);
-        }
-        IO.execute(() -> keep(next));
+    boolean backspaceIcon() {
+        return value.backspaceIcon();
     }
 
     void load() {
@@ -73,12 +78,13 @@ final class StyleReader {
         reading = true;
         IO.execute(() -> {
             if (closed) return;
-            ThemeSettings read = fetchFromXPrefs();
+            Appearance read = fetchFromXPrefs();
             if (read == null) read = fetchFromProvider();
             if (read != null) keep(read);
+            // 仅在进程首次未读到可信来源时回退本地缓存；后续单次读取失败保留当前有效外观。
             else if (!settled) read = kept();
             settled = true;
-            ThemeSettings result = read;
+            Appearance result = read;
             MAIN.post(() -> {
                 if (closed) return;
                 reading = false;
@@ -86,7 +92,7 @@ final class StyleReader {
                     cached = result;
                     if (!value.equals(result)) {
                         value = result;
-                        changed.accept(result);
+                        changed.accept(result.theme());
                     }
                 }
                 if (refresh) {
@@ -97,7 +103,7 @@ final class StyleReader {
         });
     }
 
-    private ThemeSettings fetchFromXPrefs() {
+    private Appearance fetchFromXPrefs() {
         try {
             if (xprefs == null) {
                 xprefs = new XSharedPreferences(ModuleIdentity.PACKAGE, StyleProvider.FILE);
@@ -105,16 +111,25 @@ final class StyleReader {
                 xprefs.reload();
             }
             String payload = xprefs.getString(StyleProvider.KEY_JSON, null);
-            if (payload != null && !payload.isEmpty()) {
-                return ThemeSettings.fromJson(payload);
+            ThemeSettings decoded = ThemeSettings.tryFromJson(payload);
+            if (decoded != null) {
+                boolean icon = xprefs.getBoolean(StyleProvider.BACKSPACE_ICON, false);
+                return new Appearance(decoded, icon);
             }
         } catch (Throwable ignored) {
-            // 未激活或文件尚未写入时回退 Provider / 本地缓存
+            // 未激活、文件未就绪或 JSON 损坏/版本过高时回退 Provider / 本地缓存
         }
         return null;
     }
 
-    private ThemeSettings fetchFromProvider() {
+    private Appearance fetchFromProvider() {
+        if (!watching) {
+            try {
+                resolver.registerContentObserver(StyleProvider.URI, false, observer);
+                watching = true;
+            } catch (RuntimeException ignored) {
+            }
+        }
         try (Cursor c = resolver.query(StyleProvider.URI, null, null, null, null)) {
             if (c != null && c.moveToFirst()) {
                 if (!persisted) {
@@ -127,9 +142,11 @@ final class StyleReader {
                 }
                 int idx = c.getColumnIndex(StyleProvider.COL_JSON);
                 if (idx >= 0) {
-                    String payload = c.getString(idx);
-                    if (payload != null && !payload.isEmpty()) {
-                        return ThemeSettings.fromJson(payload);
+                    ThemeSettings decoded = ThemeSettings.tryFromJson(c.getString(idx));
+                    if (decoded != null) {
+                        Bundle extras = c.getExtras();
+                        boolean icon = extras != null && extras.getBoolean(StyleProvider.BACKSPACE_ICON, false);
+                        return new Appearance(decoded, icon);
                     }
                 }
             }
@@ -150,18 +167,30 @@ final class StyleReader {
         });
     }
 
-    private void keep(ThemeSettings settings) {
+    private void keep(Appearance settings) {
         try {
             if (settings.equals(kept())) return;
-            StyleProvider.write(app.getSharedPreferences(KEPT, Context.MODE_PRIVATE), settings);
+            app.getSharedPreferences(KEPT, Context.MODE_PRIVATE).edit()
+                    .putString(StyleProvider.KEY_JSON, settings.theme().toJson())
+                    .putBoolean(StyleProvider.BACKSPACE_ICON, settings.backspaceIcon())
+                    .apply();
         } catch (RuntimeException ignored) {
         }
     }
 
-    private ThemeSettings kept() {
+    private Appearance kept() {
         try {
             SharedPreferences p = app.getSharedPreferences(KEPT, Context.MODE_PRIVATE);
-            return p.contains(StyleProvider.KEY_JSON) ? StyleProvider.read(p) : null;
+            ThemeSettings decoded = ThemeSettings.tryFromJson(p.getString(StyleProvider.KEY_JSON, null));
+            if (decoded != null) {
+                return new Appearance(decoded, p.getBoolean(StyleProvider.BACKSPACE_ICON, false));
+            }
+            SharedPreferences legacy = app.getSharedPreferences(LEGACY_KEPT, Context.MODE_PRIVATE);
+            if (legacy.contains("mode")) {
+                return new Appearance(StyleProvider.readLegacy(legacy),
+                        legacy.getBoolean(StyleProvider.BACKSPACE_ICON, false));
+            }
+            return null;
         } catch (RuntimeException e) {
             return null;
         }
@@ -169,5 +198,14 @@ final class StyleReader {
 
     void stop() {
         closed = true;
+        IO.execute(() -> {
+            if (watching) {
+                try {
+                    resolver.unregisterContentObserver(observer);
+                } catch (RuntimeException ignored) {
+                }
+                watching = false;
+            }
+        });
     }
 }

@@ -7,6 +7,7 @@ param(
     [string] $BuildTools = '36.0.0',
     [string] $Jdk = $env:JAVA_HOME,
     [switch] $RunTests,
+    [switch] $SkipSkia,
     [string] $Python = 'python.exe',
     [switch] $Release,
     [switch] $LocalReleaseId,
@@ -95,18 +96,24 @@ $android = 'http://schemas.android.com/apk/res/android'
 $releaseId = $manifest.manifest.GetAttribute('package')
 $styleProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.wetypeglass.StyleProvider' }
 $shareProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.wetypeglass.ThemeShareProvider' }
+$syncPermission = @($manifest.manifest.permission) | Where-Object { $_ -and $_.GetAttribute('name', $android) -ceq "$releaseId.permission.THEME_SYNC" } | Select-Object -First 1
+$syncUsesPermission = @($manifest.manifest.'uses-permission') | Where-Object { $_ -and $_.GetAttribute('name', $android) -ceq "$releaseId.permission.THEME_SYNC" } | Select-Object -First 1
 if ($releaseId -cne 'io.github.dipsysu.wetypeglass' -or
         $styleProvider.GetAttribute('authorities', $android) -cne "$releaseId.style" -or
-        $shareProvider.GetAttribute('authorities', $android) -cne "$releaseId.share") {
-    throw 'Unexpected release application ID or style provider authority.'
+        $shareProvider.GetAttribute('authorities', $android) -cne "$releaseId.share" -or
+        !$syncPermission -or !$syncUsesPermission) {
+    throw 'Unexpected release application ID, provider authority, or sync permission.'
 }
 $applicationId = if ($Release -or $LocalReleaseId) { $releaseId } else { 'io.github.wetypeglass' }
 $authority = "$applicationId.style"
+$syncPermName = "$applicationId.permission.THEME_SYNC"
 $manifest.manifest.SetAttribute('package', $applicationId)
 if (!$Release -and !$LocalReleaseId) {
     $null = $manifest.manifest.application.SetAttribute('label', $android, '微信键盘·雾光（开发版）')
     $null = $styleProvider.SetAttribute('authorities', $android, $authority)
     $null = $shareProvider.SetAttribute('authorities', $android, "$applicationId.share")
+    $null = $syncPermission.SetAttribute('name', $android, $syncPermName)
+    $null = $syncUsesPermission.SetAttribute('name', $android, $syncPermName)
 }
 $version = $manifest.manifest.GetAttribute('versionName', $android)
 if ($version -notmatch '^\d+\.\d+\.\d+([.-][A-Za-z0-9.-]+)?$') { throw 'Invalid manifest versionName.' }
@@ -161,6 +168,8 @@ try {
             "$app\java\io\github\wetypeglass\ThemeFormatException.java",
             "$app\java\io\github\wetypeglass\ThemeCodec.java",
             "$app\java\io\github\wetypeglass\ThemeSettings.java", "$tests\ThemeSettingsTest.java",
+            "$app\java\io\github\wetypeglass\LegacyPrefsXml.java",
+            "$app\java\io\github\wetypeglass\ThemeLibrary.java", "$tests\ThemeLibraryTest.java",
             "$app\java\io\github\wetypeglass\CuratedThemes.java", "$tests\CuratedThemesTest.java",
             "$app\java\io\github\wetypeglass\ThemeFile.java", "$tests\ThemeFileTest.java", "$tests\GalleryTest.java",
             "$app\java\io\github\wetypeglass\TiltFilter.java", "$tests\TiltFilterTest.java",
@@ -175,6 +184,7 @@ try {
             'io.github.wetypeglass.EditorToneTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStyleTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeSettingsTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.ThemeLibraryTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.CuratedThemesTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.ThemeFileTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GalleryTest', "$PSScriptRoot\gallery")
@@ -186,15 +196,10 @@ try {
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PanelMotionTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStatusTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.ImeSurfaceTest')
-        $hasSkia = $false
-        try {
-            & $Python -c "import skia" 2>$null
-            $hasSkia = ($LASTEXITCODE -eq 0)
-        } catch { $hasSkia = $false }
-        if ($hasSkia) {
-            Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
+        if ($SkipSkia) {
+            Write-Warning 'Skipped material_test.py (-SkipSkia). Run without -SkipSkia in CI or a Skia environment.'
         } else {
-            Write-Host 'Skipped material_test.py (skia-python not installed in current Python).'
+            Invoke-BuildTool $Python @('-B', "$tests\material_test.py")
         }
     }
 
@@ -209,7 +214,7 @@ try {
 
     $manifest.Save("$work\AndroidManifest.xml")
     $versionCode = [int] $manifest.manifest.GetAttribute('versionCode', $android)
-    "package io.github.wetypeglass; final class ModuleIdentity { static final String PACKAGE = `"$applicationId`"; static final String AUTHORITY = `"$authority`"; static final String ACTION_THEME_CHANGED = `"$applicationId.ACTION_THEME_CHANGED`"; static final int VERSION_CODE = $versionCode; }" |
+    "package io.github.wetypeglass; final class ModuleIdentity { static final String PACKAGE = `"$applicationId`"; static final String AUTHORITY = `"$authority`"; static final String ACTION_THEME_CHANGED = `"$applicationId.ACTION_THEME_CHANGED`"; static final String PERMISSION_THEME_SYNC = `"$syncPermName`"; static final int VERSION_CODE = $versionCode; }" |
         Set-Content -LiteralPath "$work\gen\ModuleIdentity.java" -Encoding utf8
     Write-ShaderSources -ShaderDir "$app\assets\shaders" -OutFile "$work\gen\ShaderSources.java"
 

@@ -1,6 +1,8 @@
 package io.github.wetypeglass;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -56,14 +58,25 @@ final class ThemeCodec {
                 .append('}');
     }
 
-    static ThemeSettings decodeTheme(String json) {
-        if (json == null || json.isBlank()) return ThemeSettings.DEFAULT;
+    /** 宽松解码；解码失败或版本不受支持时返回 null，便于 IPC/收藏区分失败与用户选定的默认主题。 */
+    static ThemeSettings tryDecodeTheme(String json) {
+        if (json == null || json.isBlank()) return null;
         try {
             Map<String, Object> root = parseObject(json);
+            if (!(root.get("v") instanceof Integer)
+                    || !(root.get("light") instanceof Map<?, ?>)
+                    || !(root.get("dark") instanceof Map<?, ?>)) {
+                return null;
+            }
             return decodeThemeObject(root, false);
         } catch (ThemeFormatException ignored) {
-            return ThemeSettings.DEFAULT;
+            return null;
         }
+    }
+
+    static ThemeSettings decodeTheme(String json) {
+        ThemeSettings decoded = tryDecodeTheme(json);
+        return decoded != null ? decoded : ThemeSettings.DEFAULT;
     }
 
     static ThemeSettings decodeThemeStrict(Map<String, Object> root) throws ThemeFormatException {
@@ -77,7 +90,7 @@ final class ThemeCodec {
             throw new ThemeFormatException(ThemeFormatException.Reason.UNSUPPORTED_VERSION,
                     "Theme schema version " + version + " is newer than supported " + SCHEMA_VERSION);
         }
-        if (strict && version != SCHEMA_VERSION) {
+        if (version < 1 || (strict && version != SCHEMA_VERSION)) {
             throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Unsupported schema version");
         }
         int mode = requireInt(root, "mode", GlassStyle.AUTO, strict);
@@ -182,6 +195,20 @@ final class ThemeCodec {
         return result;
     }
 
+    /** 将顶层 JSON 数组切分为逐个元素的原始文本片段，便于保留无法识别的未来条目原文。 */
+    static List<String> splitJsonArrayElements(String json) throws ThemeFormatException {
+        if (json == null) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Null JSON array");
+        }
+        Parser parser = new Parser(json);
+        List<String> elements = parser.readRawArrayElements();
+        parser.skipWhitespace();
+        if (!parser.eof()) {
+            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Trailing JSON content");
+        }
+        return elements;
+    }
+
     private static int requireInt(Map<String, Object> map, String key, int fallback, boolean strict)
             throws ThemeFormatException {
         Object value = map.get(key);
@@ -214,7 +241,7 @@ final class ThemeCodec {
     }
 
     private static final class Parser {
-        private static final int MAX_DEPTH = 8;
+        private static final int MAX_DEPTH = 12;
         private final String src;
         private int pos;
         private int depth;
@@ -232,6 +259,130 @@ final class ThemeCodec {
                 char ch = src.charAt(pos);
                 if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') pos++;
                 else break;
+            }
+        }
+
+        List<String> readRawArrayElements() throws ThemeFormatException {
+            skipWhitespace();
+            expect('[');
+            List<String> items = new ArrayList<>();
+            skipWhitespace();
+            if (peek(']')) {
+                pos++;
+                return items;
+            }
+            while (true) {
+                skipWhitespace();
+                int start = pos;
+                skipValue();
+                items.add(src.substring(start, pos).trim());
+                skipWhitespace();
+                if (peek(',')) {
+                    pos++;
+                } else if (peek(']')) {
+                    pos++;
+                    return items;
+                } else {
+                    throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Expected ',' or ']'");
+                }
+            }
+        }
+
+        private void skipValue() throws ThemeFormatException {
+            if (++depth > MAX_DEPTH) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "JSON nesting too deep");
+            }
+            try {
+                skipWhitespace();
+                if (eof()) {
+                    throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Unexpected EOF");
+                }
+                char ch = src.charAt(pos);
+                if (ch == '{') {
+                    pos++;
+                    skipWhitespace();
+                    if (peek('}')) {
+                        pos++;
+                        return;
+                    }
+                    while (true) {
+                        skipWhitespace();
+                        readString();
+                        skipWhitespace();
+                        expect(':');
+                        skipValue();
+                        skipWhitespace();
+                        if (peek(',')) pos++;
+                        else if (peek('}')) {
+                            pos++;
+                            return;
+                        } else {
+                            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT,
+                                    "Expected ',' or '}'");
+                        }
+                    }
+                } else if (ch == '[') {
+                    pos++;
+                    skipWhitespace();
+                    if (peek(']')) {
+                        pos++;
+                        return;
+                    }
+                    while (true) {
+                        skipValue();
+                        skipWhitespace();
+                        if (peek(',')) pos++;
+                        else if (peek(']')) {
+                            pos++;
+                            return;
+                        } else {
+                            throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT,
+                                    "Expected ',' or ']'");
+                        }
+                    }
+                } else if (ch == '"') {
+                    readString();
+                } else if (ch == 't' && src.startsWith("true", pos)) {
+                    pos += 4;
+                } else if (ch == 'f' && src.startsWith("false", pos)) {
+                    pos += 5;
+                } else if (ch == 'n' && src.startsWith("null", pos)) {
+                    pos += 4;
+                } else if (ch == '-' || (ch >= '0' && ch <= '9')) {
+                    skipNumber();
+                } else {
+                    throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Unsupported JSON value");
+                }
+            } finally {
+                depth--;
+            }
+        }
+
+        private void skipNumber() throws ThemeFormatException {
+            if (peek('-')) pos++;
+            if (eof()) throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid number");
+            char first = src.charAt(pos);
+            if (first == '0') {
+                pos++;
+            } else if (first >= '1' && first <= '9') {
+                while (!eof() && src.charAt(pos) >= '0' && src.charAt(pos) <= '9') pos++;
+            } else {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid number");
+            }
+            if (peek('.')) {
+                pos++;
+                if (eof() || src.charAt(pos) < '0' || src.charAt(pos) > '9') {
+                    throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid fraction");
+                }
+                while (!eof() && src.charAt(pos) >= '0' && src.charAt(pos) <= '9') pos++;
+            }
+            if (peek('e') || peek('E')) {
+                pos++;
+                if (peek('+') || peek('-')) pos++;
+                if (eof() || src.charAt(pos) < '0' || src.charAt(pos) > '9') {
+                    throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Invalid exponent");
+                }
+                while (!eof() && src.charAt(pos) >= '0' && src.charAt(pos) <= '9') pos++;
             }
         }
 
@@ -271,10 +422,40 @@ final class ThemeCodec {
             }
         }
 
+        List<Object> readArray() throws ThemeFormatException {
+            if (++depth > MAX_DEPTH) {
+                throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "JSON nesting too deep");
+            }
+            skipWhitespace();
+            expect('[');
+            List<Object> list = new ArrayList<>();
+            skipWhitespace();
+            if (peek(']')) {
+                pos++;
+                depth--;
+                return list;
+            }
+            while (true) {
+                skipWhitespace();
+                list.add(readValue());
+                skipWhitespace();
+                if (peek(',')) {
+                    pos++;
+                } else if (peek(']')) {
+                    pos++;
+                    depth--;
+                    return list;
+                } else {
+                    throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Expected ',' or ']'");
+                }
+            }
+        }
+
         private Object readValue() throws ThemeFormatException {
             if (eof()) throw new ThemeFormatException(ThemeFormatException.Reason.INVALID_FORMAT, "Unexpected EOF");
             char ch = src.charAt(pos);
             if (ch == '{') return readObject();
+            if (ch == '[') return readArray();
             if (ch == '"') return readString();
             if (ch == 't' && src.startsWith("true", pos)) {
                 pos += 4;

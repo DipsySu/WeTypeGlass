@@ -5,8 +5,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-/** 纯 JVM 测试：.wtg 具名 JSON 文件编解码、版本区分与严格校验。 */
+/** 纯 JVM 测试：.wtg v2 具名 JSON 与 v1 (WeTypeGlass/1) 只读导入、版本区分与严格校验。 */
 public final class ThemeFileTest {
+    private static final String LEGACY_MOON_V1 =
+            "WeTypeGlass/1\n"
+            + "月白\n"
+            + "0,52,27,10,42,-14394766,0,0,200,320,29,25,10,24,-5843477,0,0,200,320,1,0,0,1,0,0,0,0,1,0,0,0,0,0,1,0\n";
+
     private static void check(boolean value, String message) {
         if (!value) throw new AssertionError(message);
     }
@@ -57,6 +62,32 @@ public final class ThemeFileTest {
         check("晚霞.wtg".equals(ThemeFile.fileName("晚霞 🌇")), "safe filename strips emoji");
         check("theme.wtg".equals(ThemeFile.fileName("\u202e")), "fallback filename");
 
+        // 固定旧版 v1 (WeTypeGlass/1) 样本只读导入校验
+        ThemeFile.Theme moonV1 = ThemeFile.decode(
+                new ByteArrayInputStream(LEGACY_MOON_V1.getBytes(StandardCharsets.UTF_8)));
+        check("月白".equals(moonV1.name()), "legacy v1 name");
+        check(CuratedThemes.ALL.get(0).settings().equals(moonV1.settings()), "legacy v1 matches moon");
+        ThemeFile.Theme moonCrlf = ThemeFile.decode(
+                new ByteArrayInputStream(LEGACY_MOON_V1.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8)));
+        check(moonV1.settings().equals(moonCrlf.settings()), "legacy v1 CRLF");
+
+        byte[] v1Encoded = ThemeFile.encodeV1("晚霞 🌇", settings);
+        ThemeFile.Theme v1Decoded = ThemeFile.decode(new ByteArrayInputStream(v1Encoded));
+        check("晚霞 🌇".equals(v1Decoded.name()) && settings.equals(v1Decoded.settings()), "v1 round trip");
+
+        rejects(LEGACY_MOON_V1.replace("WeTypeGlass/1", "WeTypeGlass/2"),
+                ThemeFormatException.Reason.UNSUPPORTED_VERSION, "future v1 header detected");
+        rejects(LEGACY_MOON_V1.replace("0,52,", "0,81,"),
+                ThemeFormatException.Reason.OUT_OF_RANGE, "legacy v1 out of range transparency rejected");
+        rejects(LEGACY_MOON_V1.replace("-14394766", "12345"),
+                ThemeFormatException.Reason.OUT_OF_RANGE, "legacy v1 non-opaque accent rejected");
+        rejects(LEGACY_MOON_V1.replace(",1,0,0,0,0,1,0,0,0,0,0,1,0", ",2,0,0,0,0,1,0,0,0,0,0,1,0"),
+                ThemeFormatException.Reason.OUT_OF_RANGE, "legacy v1 mismatched optics version rejected");
+        rejects(LEGACY_MOON_V1.replace("\n", "\r"),
+                ThemeFormatException.Reason.INVALID_FORMAT, "legacy v1 bare CR rejected");
+        rejects("WeTypeGlass/1\n月白\n0,1,2\n",
+                ThemeFormatException.Reason.INVALID_FORMAT, "legacy v1 wrong count rejected");
+
         for (int preset = 9; preset <= 18; preset++) {
             GlassStyle namedLight = new GlassStyle(GlassStyle.AUTO, 62, 18, 10, 72, 0xff40a8d8,
                     preset, 84, 201, 304, false, new Optics(-121, 88, 1, 2, 3, 0));
@@ -68,6 +99,8 @@ public final class ThemeFileTest {
             check(decoded.settings().equals(named)
                     && Arrays.equals(bytes, ThemeFile.encode(decoded.name(), decoded.settings())),
                     "named palette file " + preset);
+            ThemeFile.Theme decodedV1 = ThemeFile.decode(new ByteArrayInputStream(ThemeFile.encodeV1("名画" + preset, named)));
+            check(decodedV1.settings().equals(named), "named palette v1 " + preset);
         }
 
         rejects(stable.replace("\"version\":2", "\"version\":3"),
@@ -101,6 +134,6 @@ public final class ThemeFileTest {
         } catch (ThemeFormatException expected) {
         }
 
-        System.out.println("Passed: ThemeFile JSON format, version distinction and strict validation");
+        System.out.println("Passed: ThemeFile v2 JSON, v1 legacy import, version distinction and strict validation");
     }
 }

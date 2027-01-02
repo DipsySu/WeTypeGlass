@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 
 /**
  * 单次可见键盘会话：
- * - 按键面板：整板应用键帽玻璃着色器（GlassMaterial）+ 按键气泡 + 按压彩光；
+ * - 按键面板：整板应用键帽玻璃着色器（GlassMaterial）+ 按键气泡 + 按压彩光 + 可选退格反馈；
  * - 表情/贴纸/剪贴板等富媒体面板：下沉挂载纯底板氛围毛玻璃（PlateMaterial），上层表情包 100% 原色输出；
  * - 无法安全分离背景与内容层时自动降级跳过着色，绝不污染图片。
  */
@@ -34,10 +34,14 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private GlassMaterial material;
     private PlateMaterial plateMaterial;
     private View plateTarget;
+    private View appliedRichOverlay;
     private ImeSurface.Mode appliedMode = ImeSurface.Mode.KEYS;
     private RenderEffect resting;
     private boolean pressEnabled;
+    private boolean backspaceIcon;
     private final PressPulse pulse = new PressPulse(() -> drawFrame(false));
+    private final BackspacePulse bite;
+    private final BackspaceFeedback backspace;
     private final GravityFlow flow;
     private float tiltX;
     private float tiltY;
@@ -79,6 +83,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         service = ime;
         frame = view;
         this.programs = programs;
+        bite = new BackspacePulse(frame, () -> drawFrame(false));
+        backspace = new BackspaceFeedback(frame, bite);
         bubbles = new KeyBubbles(programs);
         flow = new GravityFlow(frame, this::tiltFrame);
         tone = hint;
@@ -106,10 +112,6 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
 
     void reloadStyle() {
         if (!closed) styles.load();
-    }
-
-    void applyLiveTheme(ThemeSettings next) {
-        if (!closed && next != null) styles.applyLive(next);
     }
 
     void schedule() {
@@ -166,13 +168,23 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         geometryChanged();
     }
 
-    /** 监听键盘内子面板切入/退出表情包等富媒体页面，仅在模式变化时触发重绘。 */
+    /** 监听子面板切入/退出与布局切换：富媒体模式比较底板与前景覆盖层，按键模式比较 panelHint。 */
     @Override
     public void onGlobalLayout() {
         if (closed || !frame.isShown()) return;
         ImeSurface.Inspection next = surface.inspect(frame);
-        if (next.mode() != appliedMode || next.backgroundLayer() != plateTarget) {
+        if (next.mode() != appliedMode) {
             schedule();
+            return;
+        }
+        if (next.mode() == ImeSurface.Mode.RICH_ISOLATED) {
+            if (next.backgroundLayer() != plateTarget || next.richOverlay() != appliedRichOverlay) {
+                schedule();
+            }
+        } else if (next.mode() == ImeSurface.Mode.KEYS) {
+            if (detectPanelHint(frame, 0) != appliedPanelHint) {
+                schedule();
+            }
         }
     }
 
@@ -249,7 +261,6 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             // 探测当前是否处于表情/贴纸/剪贴板等富媒体面板。
             ImeSurface.Inspection inspection = surface.inspect(frame);
             if (inspection.mode() == ImeSurface.Mode.RICH_SKIP) {
-                // 无法安全分离背景层与图片层时，彻底释放着色，原样显示绝不污染图片。
                 appliedMode = ImeSurface.Mode.RICH_SKIP;
                 releaseMaterial();
                 return;
@@ -262,6 +273,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             }
             ThemeSettings theme = styles.value();
             boolean light = useDaylight(theme.mode);
+            boolean icon = styles.backspaceIcon() && KeyBubbles.knownHost(root)
+                    && frame.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
             GlassStyle selected = theme.forLight(light);
             if (selected != sourceStyle) {
                 if (selected.optics.cycle() == DayCycle.AUTO && openedAt < 0) openedAt = DayCycle.localHour();
@@ -276,12 +289,14 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             boolean sameSurface = applied && width == w && appliedDensity == density
                     && supportsBlur == enabled && blurPx == blur
                     && appliedMode == inspection.mode()
-                    && (!richIsolated || plateTarget == inspection.backgroundLayer())
+                    && (!richIsolated || (plateTarget == inspection.backgroundLayer()
+                            && appliedRichOverlay == inspection.richOverlay()))
                     && (backdrop == null || backdrop.installedOn(frame));
             boolean sameBounds = height == h && top == inset && left == frame.getLeft() && frameTop == frame.getTop();
             boolean retryBlur = waitingForBackdrop && Backdrop.available(frame);
             if (sameSurface && sameBounds && !retryBlur && daylight == light
-                    && appliedPanelHint == panelHint && style.equals(appliedStyle) && pressEnabled == theme.press) {
+                    && appliedPanelHint == panelHint && style.equals(appliedStyle)
+                    && pressEnabled == theme.press && backspaceIcon == icon) {
                 if (style.gravityActive() && (material != null || plateMaterial != null)) flow.start();
                 return;
             }
@@ -324,6 +339,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             daylight = light;
             appliedStyle = style;
             pressEnabled = theme.press;
+            backspaceIcon = icon;
 
             float radius = Math.min(10f * density, Math.min(w * 0.0275f, sheet * 0.11f));
             if ((!reflow || retryBlur) && blur > 0) {
@@ -335,16 +351,19 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             boolean transmit = enabled && (style.blur == 0 || style.transparency == 0 || backdrop != null);
 
             if (richIsolated) {
-                // 富媒体隔离模式：摘除 frame 键帽着色器，仅对底层背景层挂氛围毛玻璃，表情图片 100% 原色输出。
+                // 富媒体隔离模式：先还原上一层隐藏状态，再隔离新覆盖层并仅对底层背景层挂氛围毛玻璃。
                 try {
                     frame.setRenderEffect(null);
                 } catch (Throwable ignored) {
                 }
                 tools.stop();
+                backspace.stop();
                 bubbles.stop();
                 material = null;
+                surface.restore();
                 plateTarget = inspection.backgroundLayer();
-                surface.isolateRichOverlay(inspection.richOverlay(), plateTarget);
+                appliedRichOverlay = inspection.richOverlay();
+                surface.isolateRichOverlay(appliedRichOverlay, plateTarget);
                 plateMaterial = programs.plate();
                 int bgW = plateTarget.getWidth();
                 int bgH = plateTarget.getHeight();
@@ -354,10 +373,11 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             } else {
                 // 标准按键模式：恢复背景层与富媒体原背景，整板应用键帽玻璃着色器。
                 clearPlateTarget();
+                appliedRichOverlay = null;
                 surface.restore();
                 plateMaterial = null;
                 material = programs.sheet();
-                resting = material.resting(w, h, inset, radius, transmit, daylight, style, panelHint, -1f);
+                resting = material.resting(w, h, inset, radius, transmit, daylight, style, icon, panelHint, -1f);
                 frame.setRenderEffect(tiltX == baseX && tiltY == baseY
                         ? resting : material.effect(null, tiltX, tiltY));
                 bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null,
@@ -365,6 +385,11 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 float tall = sheet * 1272f / w;
                 if (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) tools.start(frame);
                 else tools.stop();
+                if (icon && pressEnabled && tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL) {
+                    backspace.start(inset);
+                } else {
+                    backspace.stop();
+                }
             }
 
             applied = true;
@@ -405,6 +430,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
 
     private void onPanelSwitch() {
         flow.typing();
+        backspace.cancel();
         if (pulse.motion.active()) pulse.cancel();
     }
 
@@ -428,13 +454,14 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 return;
             }
             if (material == null) return;
-            if (!pulse.motion.active()
+            if (!pulse.motion.active() && !bite.motion.visible()
                     && tiltX == appliedStyle.optics.horizontal(0)
                     && tiltY == appliedStyle.optics.vertical(0)) {
                 material.setPress(null);
+                material.setPose(null);
                 frame.setRenderEffect(resting);
             } else {
-                frame.setRenderEffect(material.effect(pulse.motion, tiltX, tiltY));
+                frame.setRenderEffect(material.effect(pulse.motion, tiltX, tiltY, bite.motion));
             }
             if (moved) bubbles.tilt(tiltX, tiltY);
             bubbles.deform(pulse.motion.depth);
@@ -443,6 +470,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             flow.stop();
             material = null;
             plateMaterial = null;
+            backspace.stop();
             programs.clear();
             bubbles.cancelPress();
             try {
@@ -459,6 +487,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private void resetPress() {
         material = null;
         plateMaterial = null;
+        backspace.stop();
         try {
             bubbles.stop();
         } finally {
@@ -471,6 +500,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         flow.stop();
         resetPress();
         clearPlateTarget();
+        appliedRichOverlay = null;
         surface.restore();
         tiltX = tiltY = 0f;
         resting = null;

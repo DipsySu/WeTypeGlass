@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.dipsysu.wetypeglass"
-    android:versionCode="14"
-    android:versionName="2.5.0">
+    android:versionCode="15"
+    android:versionName="2.5.1">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
+    <permission
+        android:name="io.github.dipsysu.wetypeglass.permission.THEME_SYNC"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.dipsysu.wetypeglass.permission.THEME_SYNC" />
     <queries>
         <package android:name="com.tencent.wetype" />
     </queries>

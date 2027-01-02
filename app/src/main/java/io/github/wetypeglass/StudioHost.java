@@ -20,7 +20,9 @@ interface StudioHost {
     void onGradientSelected(int id, int hue1, int hue2, boolean commit);
     void onDialChanged(StudioState.Dial dial, int value, boolean recolor);
     void onStyleMutated(boolean recolor, boolean updateProfiles);
+    boolean backspaceIcon();
     void onPressToggled(boolean enabled);
+    void onBackspaceIconToggled(boolean enabled);
     void onBackdropChanged(int backdrop);
     void onPlaceLight(boolean reset);
     void onCommit();

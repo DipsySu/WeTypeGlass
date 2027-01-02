@@ -93,6 +93,10 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         onGlobalLayout();
     }
 
+    static boolean knownHost(View root) {
+        return root != null && isVerifiedHost(root.getContext());
+    }
+
     static boolean isVerifiedHost(Context context) {
         if (exactVersion == null) {
             try {

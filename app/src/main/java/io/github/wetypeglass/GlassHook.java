@@ -117,16 +117,12 @@ public final class GlassHook implements IXposedHookLoadPackage {
                     if (intent == null || !ModuleIdentity.ACTION_THEME_CHANGED.equals(intent.getAction())) return;
                     GlassSession session = current;
                     if (session == null || session.isClosed()) return;
-                    String payload = intent.getStringExtra(StyleProvider.COL_JSON);
-                    if (payload != null && !payload.isEmpty()) {
-                        session.applyLiveTheme(ThemeSettings.fromJson(payload));
-                    } else {
-                        session.reloadStyle();
-                    }
+                    // 仅接受持有模块签名权限的刷新通知，从可信偏好/Provider 重新读取配置。
+                    session.reloadStyle();
                 }
             };
             IntentFilter filter = new IntentFilter(ModuleIdentity.ACTION_THEME_CHANGED);
-            app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+            app.registerReceiver(receiver, filter, ModuleIdentity.PERMISSION_THEME_SYNC, null, Context.RECEIVER_EXPORTED);
             receiverRegistered = true;
         } catch (Throwable e) {
             warn("theme broadcast receiver unavailable", e);

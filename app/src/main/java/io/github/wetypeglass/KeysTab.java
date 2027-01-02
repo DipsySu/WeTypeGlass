@@ -16,7 +16,7 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 import static io.github.wetypeglass.StudioIcon.Kind;
 import static io.github.wetypeglass.StudioState.Dial;
 
-/** 「按键」标签页：当前套外观（圆角、首选词颜色）与全局按压反馈分区清晰排列。 */
+/** 「按键」标签页：当前套外观（圆角、首选词颜色）与全局按压/本机退格反馈分区清晰排列。 */
 final class KeysTab {
     private static final int[] COLORS = {0xff07c160, 0xff168dd8, 0xff546fee, 0xff9e61de, 0xffe05687, 0xffe87926};
     private static final String[] NAMES = {"微信绿", "湖蓝", "靛蓝", "鸢尾紫", "玫瑰粉", "琥珀橙"};
@@ -26,6 +26,7 @@ final class KeysTab {
     private final TextView chosenLabel;
     private final List<Swatch> swatches = new ArrayList<>();
     private final StudioUi.ToggleHandle pressToggle;
+    private final StudioUi.ToggleHandle backspaceToggle;
 
     private record Swatch(int color, String name, FrameLayout target, ImageView dot, View ring) {}
 
@@ -80,13 +81,16 @@ final class KeysTab {
         // 全局共享行为单独置于底部，与上方浅深独立视觉项清晰区隔。
         pressToggle = ui.toggle(root, "液态玻璃按压反馈", "浅深色共用，连点上方字母可预览彩光余晖",
                 host.state().theme.press, host::onPressToggled);
+        ui.divider(root);
+        backspaceToggle = ui.toggle(root, "吃豆人退格键（实验）", "仅限竖屏 26 键，动效跟随按压反馈开关",
+                host.backspaceIcon(), host::onBackspaceIconToggled);
     }
 
     View view() {
         return root;
     }
 
-    void bind(StudioState state, StudioUi ui) {
+    void bind(StudioState state, StudioUi ui, boolean backspaceIcon) {
         GlassStyle s = state.current();
         radiusSlider.bind(s.roundness, true);
         String activeName = "主题色";
@@ -99,5 +103,6 @@ final class KeysTab {
         }
         chosenLabel.setText(activeName);
         pressToggle.setChecked(state.theme.press);
+        backspaceToggle.setChecked(backspaceIcon);
     }
 }
