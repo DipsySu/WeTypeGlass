@@ -27,6 +27,7 @@ final class KeysTab {
     private final List<Swatch> swatches = new ArrayList<>();
     private final StudioUi.ToggleHandle pressToggle;
     private final StudioUi.ToggleHandle backspaceToggle;
+    private final StudioUi.ToggleHandle catToggle;
 
     private record Swatch(int color, String name, FrameLayout target, ImageView dot, View ring) {}
 
@@ -82,6 +83,9 @@ final class KeysTab {
         pressToggle = ui.toggle(root, "液态玻璃按压反馈", "浅深色共用，连点上方字母可预览彩光余晖",
                 host.state().theme.press, host::onPressToggled);
         ui.divider(root);
+        catToggle = ui.toggle(root, "键帽小猫", "轻点上方字母试试伸爪，支持竖屏全宽 26 键",
+                host.keyCat(), host::onKeyCatToggled);
+        ui.divider(root);
         backspaceToggle = ui.toggle(root, "吃豆人退格键（实验）", "仅限竖屏 26 键，动效跟随按压反馈开关",
                 host.backspaceIcon(), host::onBackspaceIconToggled);
     }
@@ -90,7 +94,7 @@ final class KeysTab {
         return root;
     }
 
-    void bind(StudioState state, StudioUi ui, boolean backspaceIcon) {
+    void bind(StudioState state, StudioUi ui, boolean backspaceIcon, boolean keyCat) {
         GlassStyle s = state.current();
         radiusSlider.bind(s.roundness, true);
         String activeName = "主题色";
@@ -104,5 +108,6 @@ final class KeysTab {
         chosenLabel.setText(activeName);
         pressToggle.setChecked(state.theme.press);
         backspaceToggle.setChecked(backspaceIcon);
+        catToggle.setChecked(keyCat);
     }
 }

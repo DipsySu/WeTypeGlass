@@ -43,6 +43,8 @@ public final class SettingsActivity extends Activity implements StudioHost {
     private StudioSave<ThemeSettings> themeSaves;
     private boolean backspaceIcon;
     private StudioSave<Boolean> backspaceSaves;
+    private boolean keyCat;
+    private StudioSave<Boolean> catSaves;
     private StudioHistory history;
     private StudioExchange exchange;
     private StudioImage image;
@@ -100,6 +102,8 @@ public final class SettingsActivity extends Activity implements StudioHost {
         themeSaves = new StudioSave<>(persisted);
         backspaceIcon = StyleProvider.backspaceIcon(this);
         backspaceSaves = new StudioSave<>(backspaceIcon);
+        keyCat = StyleProvider.keyCat(this);
+        catSaves = new StudioSave<>(keyCat);
         Object previous = getLastNonConfigurationInstance();
         Session session = previous instanceof Session prior ? prior : null;
         history = session != null && session.history.current().equals(persisted)
@@ -153,6 +157,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
 
         preview = new KeyboardPreview(this);
         preview.setBackspaceIcon(backspaceIcon);
+        preview.setKeyCat(keyCat);
         preview.setElevation(ui.dp(6));
         preview.setOutlineAmbientShadowColor(0x50553a77);
         preview.setOutlineSpotShadowColor(0x80402a62);
@@ -387,7 +392,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
             case StudioState.THEMES -> themesTab.bind(state, ui);
             case StudioState.GRADIENT -> gradientTab.bind(state, ui);
             case StudioState.GLASS -> glassTab.bind(state, ui);
-            case StudioState.KEYS -> keysTab.bind(state, ui, backspaceIcon);
+            case StudioState.KEYS -> keysTab.bind(state, ui, backspaceIcon, keyCat);
         }
     }
 
@@ -527,6 +532,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         preview.setBackdrop(state.previewBackdrop());
         preview.setPressEnabled(state.theme.press);
         preview.setBackspaceIcon(backspaceIcon);
+        preview.setKeyCat(keyCat);
         preview.update(s.atHour(previewHour), state.light);
     }
 
@@ -561,6 +567,11 @@ public final class SettingsActivity extends Activity implements StudioHost {
     private void writeBackspaceIcon(boolean target) {
         Consumer<Boolean> completion = backspaceSaves.begin(target);
         if (completion != null) StyleProvider.saveBackspaceIcon(this, target, completion);
+    }
+
+    private void writeKeyCat() {
+        Consumer<Boolean> completion = catSaves.begin(keyCat);
+        if (completion != null) StyleProvider.saveKeyCat(this, keyCat, completion);
     }
 
     private void setTheme(ThemeSettings next) {
@@ -671,6 +682,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
                 backspaceIcon = false;
                 writeBackspaceIcon(false);
                 preview.setBackspaceIcon(false);
+                onKeyCatToggled(false);
                 updateBackdropButton();
                 setTheme(ThemeSettings.DEFAULT);
                 selectTab(StudioState.GRADIENT, true);
@@ -837,6 +849,17 @@ public final class SettingsActivity extends Activity implements StudioHost {
     }
 
     @Override
+    public boolean keyCat() { return keyCat; }
+
+    @Override
+    public void onKeyCatToggled(boolean enabled) {
+        if (enabled == keyCat) return;
+        keyCat = enabled;
+        preview.setKeyCat(enabled);
+        writeKeyCat();
+    }
+
+    @Override
     public void onPressToggled(boolean enabled) {
         state.apply(state.theme.withPress(enabled));
         showPreview(false);
@@ -957,6 +980,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         preview.discardDraft();
         save();
         writeBackspaceIcon(backspaceIcon);
+        writeKeyCat();
         super.onPause();
     }
 }

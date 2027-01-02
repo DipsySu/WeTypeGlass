@@ -49,6 +49,7 @@ final class KeyboardPreview extends View {
     private boolean dragTilt;
     private boolean expandDown;
     private boolean backspaceIcon;
+    private CatOverlay cat;
     private boolean trackingDelete;
     private boolean showChrome = true;
     private int backdrop;
@@ -187,7 +188,27 @@ final class KeyboardPreview extends View {
         if (onDraft != null) onDraft.run();
     }
 
+    void setKeyCat(boolean enabled) {
+        if (enabled == (cat != null)) return;
+        if (cat != null) cat.stop();
+        cat = enabled ? new CatOverlay() : null;
+        updateCat();
+        keyboard.discardDisplayList();
+        dirty = true;
+        invalidate();
+    }
+
+    private void updateCat() {
+        if (cat == null) return;
+        if (showChrome && isAttachedToWindow() && hasWindowFocus() && isShown()
+                && getWidth() > 0 && getHeight() > 0 && getWindowVisibility() == VISIBLE
+                && getLocalVisibleRect(visible)) {
+            cat.start(this, Math.round(-TOP * getWidth() / (float) WIDTH), 0f, light, null);
+        } else cat.stop();
+    }
+
     void updateFlow() {
+        updateCat();
         if (!draft && useShader && style.gravityActive() && hasWindowFocus() && isShown()
                 && getWindowVisibility() == VISIBLE && getLocalVisibleRect(visible)) {
             flow.start();
@@ -372,6 +393,7 @@ final class KeyboardPreview extends View {
     @Override
     protected void onDetachedFromWindow() {
         flow.stop();
+        if (cat != null) cat.stop();
         tiltX = tiltY = sensorTiltX = sensorTiltY = dragTiltX = dragTiltY = 0f;
         cancelPress();
         wallpaper.discardDisplayList();
@@ -459,8 +481,8 @@ final class KeyboardPreview extends View {
         paint.setColor(accent);
         c.drawText("雾光", 124, 151, paint);
         paint.setColor(ink);
-        c.drawText("午后", 362, 151, paint);
-        c.drawText("微光", 598, 151, paint);
+        c.drawText("午后", cat == null ? 362 : 337, 151, paint);
+        c.drawText("微光", cat == null ? 598 : 508, 151, paint);
         c.drawText("五光十色", 912, 151, paint);
         if (!showChrome) drawExpandArrow(c, ink);
         paint.setStyle(Paint.Style.FILL);
@@ -693,7 +715,10 @@ final class KeyboardPreview extends View {
                 } else if (trackingDelete) {
                     bite.selected(-dy > 90f * getHeight() / crop());
                 } else if (trackingPress) {
-                    if (!pressAt(event.getX(), event.getY())) pulse.cancel();
+                    if (!pressAt(event.getX(), event.getY())) {
+                        pulse.cancel();
+                        if (cat != null) cat.up();
+                    }
                 }
                 return true;
             }
@@ -715,6 +740,7 @@ final class KeyboardPreview extends View {
                     setPressed(false);
                     flow.typing();
                     pulse.up();
+                    if (cat != null) cat.up();
                 }
                 expandDown = false;
                 return true;
@@ -753,7 +779,7 @@ final class KeyboardPreview extends View {
     }
 
     private boolean pressAt(float x, float y) {
-        if (!pressEnabled || getWidth() <= 0 || getHeight() <= 0) return false;
+        if ((!pressEnabled && cat == null) || getWidth() <= 0 || getHeight() <= 0) return false;
         float u = x * WIDTH / getWidth();
         float v = y * crop() / getHeight() + TOP;
         int count = compact && !expanded ? 2 : ROWS.length;
@@ -764,7 +790,8 @@ final class KeyboardPreview extends View {
             for (int i = 0; i < letters.length(); i++) {
                 float cx = keyX(row, i);
                 if (Math.abs(u - cx) <= 55f) {
-                    pulse.down(cx, cy);
+                    if (pressEnabled) pulse.down(cx, cy);
+                    if (cat != null) cat.down(cx, cy);
                     return true;
                 }
             }
@@ -793,6 +820,7 @@ final class KeyboardPreview extends View {
 
     private void cancelPress() {
         trackingPress = false;
+        if (cat != null) cat.cancel();
         if (trackingDelete) deletePressed(false);
         bite.cancel();
         setPressed(false);

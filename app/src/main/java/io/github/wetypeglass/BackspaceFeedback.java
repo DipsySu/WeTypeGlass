@@ -70,8 +70,7 @@ final class BackspaceFeedback implements ViewTreeObserver.OnPreDrawListener,
                     || page.getVisibility()!=View.VISIBLE || page.getAlpha()!=1f) continue;
             View keys = page.getChildAt(0);
             String name = keys.getClass().getName();
-            if ((name.equals(DRAW+"S2ChineseQwertyKeyboard") || name.equals(DRAW+"S3EnglishQwertyKeyboard")
-                    || name.equals(DRAW+"S9DoublePinQwertyKeyboard") || name.equals(DRAW+"S17WuBiQwertyKeyboard"))
+            if (KeyboardRows.qwerty(name)
                     && keys.isShown() && keys.getWidth()==frame.getWidth() && keys.getHeight()>0) return keys;
         }
         return null;

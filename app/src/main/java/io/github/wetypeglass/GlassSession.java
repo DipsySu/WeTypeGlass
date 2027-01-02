@@ -39,6 +39,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private RenderEffect resting;
     private boolean pressEnabled;
     private boolean backspaceIcon;
+    private CatOverlay cat;
     private final PressPulse pulse = new PressPulse(() -> drawFrame(false));
     private final BackspacePulse bite;
     private final BackspaceFeedback backspace;
@@ -141,6 +142,19 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             if ("wetypeglass.test.dark".equals(editor.privateImeOptions)) return false;
         }
         return tone.daylight(service, editor, systemLight);
+    }
+
+    private CatMotion.Posture catPosture() {
+        return allowCat() ? tools.catPosture() : CatMotion.Posture.HIDDEN;
+    }
+
+    private boolean allowCat() {
+        EditorInfo editor = service.getCurrentInputEditorInfo();
+        if (editor == null) return false;
+        boolean trial = ModuleIdentity.PACKAGE.equals(editor.packageName)
+                && ("wetypeglass.test.light".equals(editor.privateImeOptions)
+                || "wetypeglass.test.dark".equals(editor.privateImeOptions));
+        return EditorTone.allowTextEffects(editor.inputType, editor.imeOptions, trial);
     }
 
     private float detectPanelHint(View root, int depth) {
@@ -274,8 +288,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             }
             ThemeSettings theme = styles.value();
             boolean light = useDaylight(theme.mode);
-            boolean icon = styles.backspaceIcon() && KeyBubbles.knownHost(root)
-                    && frame.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+            boolean portrait = frame.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+            boolean icon = styles.backspaceIcon() && portrait && KeyBubbles.knownHost(root);
             GlassStyle selected = theme.forLight(light);
             if (selected != sourceStyle) {
                 if (selected.optics.cycle() == DayCycle.AUTO && openedAt < 0) openedAt = DayCycle.localHour();
@@ -288,6 +302,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             float panelHint = richIsolated ? 0f : detectPanelHint(frame, 0);
             float extra = richIsolated ? 0f : tools.rowExtra(frame, sheet, pos[0], pos[1] + inset, pos);
 
+            float tall = sheet * 1272f / w;
+            boolean ordinary = extra != 0f || (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL);
+            boolean showCat = styles.keyCat() && portrait && ordinary && !richIsolated
+                    && KeyBubbles.knownHost(root) && allowCat();
             boolean sameSurface = applied && width == w && appliedDensity == density
                     && supportsBlur == enabled && blurPx == blur
                     && appliedMode == inspection.mode()
@@ -299,7 +317,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             boolean retryBlur = waitingForBackdrop && Backdrop.available(frame);
             if (sameSurface && sameBounds && !retryBlur && daylight == light
                     && appliedPanelHint == panelHint && style.equals(appliedStyle)
-                    && pressEnabled == theme.press && backspaceIcon == icon) {
+                    && pressEnabled == theme.press && backspaceIcon == icon && showCat == (cat != null)) {
                 if (!richIsolated) tools.bindTrial(service);
                 if (style.gravityActive() && (material != null || plateMaterial != null)) flow.start();
                 return;
@@ -385,16 +403,18 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 resting = material.resting(w, h, inset, radius, transmit, daylight, style, icon, extra, panelHint, -1f);
                 frame.setRenderEffect(tiltX == baseX && tiltY == baseY
                         ? resting : material.effect(null, tiltX, tiltY));
-                float tall = sheet * 1272f / w;
-                boolean ordinary = extra != 0f || (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL);
-                bubbles.start(root, frame, inset, daylight, style, ordinary && pressEnabled ? pulse : null,
-                        style.gravityActive() ? flow : null, tiltX, tiltY, extra);
                 if (ordinary || PanelMotion.handwritingHeight(tall)) {
                     tools.start(frame);
                     tools.bindTrial(service);
                 } else {
                     tools.stop();
                 }
+                if (showCat) {
+                    cat = new CatOverlay();
+                    cat.start(frame, inset, extra, daylight, this::catPosture);
+                }
+                bubbles.start(root, frame, inset, daylight, style, ordinary && pressEnabled ? pulse : null,
+                        style.gravityActive() ? flow : null, tiltX, tiltY, extra, cat);
                 if (ordinary && icon && pressEnabled) {
                     backspace.start(inset, extra);
                 } else {
@@ -441,6 +461,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private void onPanelSwitch() {
         flow.typing();
         backspace.cancel();
+        if (cat != null) cat.cancel();
         if (pulse.motion.active()) pulse.cancel();
     }
 
@@ -497,6 +518,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private void resetPress() {
         material = null;
         plateMaterial = null;
+        if (cat != null) {
+            cat.stop();
+            cat = null;
+        }
         backspace.stop();
         try {
             bubbles.stop();

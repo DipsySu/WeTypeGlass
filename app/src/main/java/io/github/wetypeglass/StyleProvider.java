@@ -36,6 +36,7 @@ public final class StyleProvider extends ContentProvider {
     static final String KEY_JSON = "payload";
     // 本机实验开关，不写入可分享的 ThemeSettings 与 .wtg 文件。
     static final String BACKSPACE_ICON = "backspace_icon";
+    static final String KEY_CAT = "key_cat";
     // 旧版偏好、输入法的独立缓存和 35 列兼容查询共用的可选扩展。
     static final String RAMPS = "ramps_v1";
     private static final String LEGACY_FILE = "theme-v2";
@@ -90,7 +91,7 @@ public final class StyleProvider extends ContentProvider {
 
     private static synchronized void ensureMigrated(Context app, SharedPreferences target) {
         if (migrated) return;
-        if (target.contains(KEY_JSON) || target.contains(BACKSPACE_ICON)) {
+        if (target.contains(KEY_JSON) || target.contains(BACKSPACE_ICON) || target.contains(KEY_CAT)) {
             migrated = true;
             return;
         }
@@ -99,13 +100,15 @@ public final class StyleProvider extends ContentProvider {
             // 1. 若先在未激活状态下写入了私有目录的 v2 配置，启用 LSPosed 后自动迁入托管目录。
             if (isModuleActivated(app)) {
                 Map<String, Object> prevV2 = LegacyPrefsXml.read(new File(privateDir, FILE + ".xml"));
-                if (prevV2 != null && (prevV2.containsKey(KEY_JSON) || prevV2.get(BACKSPACE_ICON) instanceof Boolean)) {
+                if (prevV2 != null && (prevV2.containsKey(KEY_JSON) || prevV2.get(BACKSPACE_ICON) instanceof Boolean
+                        || prevV2.get(KEY_CAT) instanceof Boolean)) {
                     Object payload = prevV2.get(KEY_JSON);
                     ThemeSettings decoded = payload == null || payload instanceof String
                             ? ThemeSettings.fromStoredPayload((String) payload) : null;
                     if (decoded != null) {
                         boolean icon = Boolean.TRUE.equals(prevV2.get(BACKSPACE_ICON));
                         if (target.edit().putString(KEY_JSON, decoded.toJson())
+                                .putBoolean(KEY_CAT, Boolean.TRUE.equals(prevV2.get(KEY_CAT)))
                                 .putBoolean(BACKSPACE_ICON, icon).commit()) {
                             migrated = true;
                         }
@@ -226,6 +229,10 @@ public final class StyleProvider extends ContentProvider {
         return themePrefs(context).getBoolean(BACKSPACE_ICON, false);
     }
 
+    static boolean keyCat(Context context) {
+        return themePrefs(context).getBoolean(KEY_CAT, false);
+    }
+
     static void save(Context context, ThemeSettings settings, Consumer<Boolean> callback) {
         Context app = context.getApplicationContext();
         String json = settings.toJson();
@@ -244,11 +251,19 @@ public final class StyleProvider extends ContentProvider {
     }
 
     static void saveBackspaceIcon(Context context, boolean enabled, Consumer<Boolean> callback) {
+        saveLocalFlag(context, BACKSPACE_ICON, enabled, callback);
+    }
+
+    static void saveKeyCat(Context context, boolean enabled, Consumer<Boolean> callback) {
+        saveLocalFlag(context, KEY_CAT, enabled, callback);
+    }
+
+    private static void saveLocalFlag(Context context, String key, boolean enabled, Consumer<Boolean> callback) {
         Context app = context.getApplicationContext();
         IO.execute(() -> {
             boolean ok = false;
             try {
-                ok = themePrefs(app).edit().putBoolean(BACKSPACE_ICON, enabled).commit();
+                ok = themePrefs(app).edit().putBoolean(key, enabled).commit();
             } catch (RuntimeException ignored) {
             }
             if (ok) notifyHost(app);
@@ -333,6 +348,7 @@ public final class StyleProvider extends ContentProvider {
             if (ramps != null) extras.putString(RAMPS, ramps);
         }
         extras.putBoolean(BACKSPACE_ICON, prefs.getBoolean(BACKSPACE_ICON, false));
+        extras.putBoolean(KEY_CAT, prefs.getBoolean(KEY_CAT, false));
         row.setExtras(extras);
         return row;
     }

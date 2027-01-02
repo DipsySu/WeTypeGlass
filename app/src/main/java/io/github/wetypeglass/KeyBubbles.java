@@ -26,6 +26,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
 
     private ViewGroup decor;
     private PressPulse pulse;
+    private CatOverlay cat;
     private GravityFlow flow;
     private View floated;
     private float appliedDepth = -1f;
@@ -75,7 +76,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     }
 
     void start(View root, View frame, int inset, boolean light, GlassStyle style,
-               PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY, float extra) {
+               PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY, float extra, CatOverlay cat) {
         if (!(root instanceof ViewGroup group)) return;
         decor = group;
         this.light = light;
@@ -90,6 +91,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         rowExtra = extra;
         // GlassSession has validated the stock or adjusted row geometry.
         pulse = feedback;
+        this.cat = cat;
         flow = gravity;
         decor.getViewTreeObserver().addOnGlobalLayoutListener(this);
         onGlobalLayout();
@@ -157,7 +159,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
                 isSingle.put(v, kind == 1);
                 if (attached.put(v, effect) == null) v.addOnAttachStateChangeListener(this);
             }
-            if (pulse != null || flow != null) follow(visible);
+            if (pulse != null || flow != null || cat != null) follow(visible);
         } catch (Throwable e) {
             GlassHook.warn("key bubble rendering disabled", e);
             stop();
@@ -168,20 +170,22 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         if (bubble == null && floated == null) return;
         if (floated != bubble) {
             if (flow != null) flow.typing();
+            if (floated != null && cat != null) cat.up();
             if (floated != null && pulse != null) deform(0);
             appliedDepth = -1f;
         }
         floated = bubble;
-        if (pulse == null) return;
+        if (pulse == null && cat == null) return;
         if (bubble == null) {
-            pulse.up();
+            if (pulse != null) pulse.up();
             return;
         }
         bubble.getLocationInWindow(pos);
         float scale = 1272f / sheetWidth;
         float x = (pos[0] - sheetLeft + bubble.getWidth() * 0.5f) * scale;
         float y = (pos[1] - sheetTop + bubble.getHeight()) * scale - 74f - rowExtra * 0.5f;
-        pulse.down(x, y);
+        if (pulse != null) pulse.down(x, y);
+        if (cat != null) cat.down(x, y);
     }
 
     void tilt(float x, float y) {
@@ -214,6 +218,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     public void onViewDetachedFromWindow(View v) {
         if (floated == v) {
             floated = null;
+            if (cat != null) cat.up();
             if (flow != null) flow.typing();
             if (pulse != null) pulse.up();
         }
@@ -238,6 +243,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     void stop() {
         if (decor == null) return;
         cancelPress();
+        cat = null;
         flow = null;
         floated = null;
         ViewTreeObserver tree = decor.getViewTreeObserver();

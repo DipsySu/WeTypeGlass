@@ -20,6 +20,15 @@ final class EditorTone {
         checked = pending = false;
     }
 
+    static boolean allowTextEffects(int inputType, int imeOptions, boolean studioTrial) {
+        if ((inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
+        if (!studioTrial && (imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return false;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
+        return variation != InputType.TYPE_TEXT_VARIATION_PASSWORD
+                && variation != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                && variation != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+    }
+
     private static boolean eligible(EditorInfo e) {
         if (e == null || e.inputType == InputType.TYPE_NULL
                 || "com.heytap.quicksearchbox".equals(e.packageName)
@@ -28,10 +37,7 @@ final class EditorTone {
         int variation = e.inputType & InputType.TYPE_MASK_VARIATION;
         if (type == InputType.TYPE_CLASS_NUMBER)
             return variation != InputType.TYPE_NUMBER_VARIATION_PASSWORD;
-        return type == InputType.TYPE_CLASS_TEXT
-                && variation != InputType.TYPE_TEXT_VARIATION_PASSWORD
-                && variation != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                && variation != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+        return allowTextEffects(e.inputType, e.imeOptions, false);
     }
 
     private void request(InputMethodService service, EditorInfo editor) {

@@ -4,6 +4,12 @@ package io.github.wetypeglass;
 final class KeyboardRows {
     private KeyboardRows() {}
 
+    static boolean qwerty(String name) {
+        final String prefix = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.";
+        return (prefix+"S2ChineseQwertyKeyboard").equals(name) || (prefix+"S3EnglishQwertyKeyboard").equals(name)
+                || (prefix+"S9DoublePinQwertyKeyboard").equals(name) || (prefix+"S17WuBiQwertyKeyboard").equals(name);
+    }
+
     static boolean adjustable(float tall) { return tall >= 912f && tall <= 1152f; }
 
     // Return the change per row in the material's 1272-wide coordinate system.

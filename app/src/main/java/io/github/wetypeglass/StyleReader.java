@@ -31,7 +31,7 @@ final class StyleReader {
     private static final String LEGACY = "wetypeglass-style";
     private static final String KEPT = LEGACY + "-" + ModuleIdentity.AUTHORITY;
 
-    private record Appearance(ThemeSettings theme, boolean backspaceIcon) {}
+    private record Appearance(ThemeSettings theme, boolean backspaceIcon, boolean keyCat) {}
 
     // xprefs 只在 IO 线程访问。只有主线程将结果交给仍可见的会话后才更新缓存。
     private static XSharedPreferences xprefs;
@@ -46,7 +46,7 @@ final class StyleReader {
     private boolean refresh;
     private boolean persisted;
     private GlassStatus reported;
-    private Appearance value = cached != null ? cached : new Appearance(ThemeSettings.DEFAULT, false);
+    private Appearance value = cached != null ? cached : new Appearance(ThemeSettings.DEFAULT, false, false);
     private final ContentObserver observer = new ContentObserver(MAIN) {
         @Override
         public void onChange(boolean selfChange) {
@@ -67,6 +67,8 @@ final class StyleReader {
     boolean backspaceIcon() {
         return value.backspaceIcon();
     }
+
+    boolean keyCat() { return value.keyCat(); }
 
     void load() {
         if (closed) return;
@@ -111,11 +113,12 @@ final class StyleReader {
             }
             String payload = xprefs.getString(StyleProvider.KEY_JSON, null);
             // 空文件仍需查询 Provider 以触发首次迁移；只有开关的文件已经是有效配置。
-            if (payload == null && !xprefs.contains(StyleProvider.BACKSPACE_ICON)) return null;
+            if (payload == null && !xprefs.contains(StyleProvider.BACKSPACE_ICON)
+                    && !xprefs.contains(StyleProvider.KEY_CAT)) return null;
             ThemeSettings decoded = ThemeSettings.fromStoredPayload(payload);
             if (decoded != null) {
                 boolean icon = xprefs.getBoolean(StyleProvider.BACKSPACE_ICON, false);
-                return new Appearance(decoded, icon);
+                return new Appearance(decoded, icon, xprefs.getBoolean(StyleProvider.KEY_CAT, false));
             }
         } catch (Throwable ignored) {
             // 未激活、文件未就绪或 JSON 损坏/版本过高时回退 Provider / 本地缓存
@@ -144,10 +147,11 @@ final class StyleReader {
                 }
                 Bundle extras = c.getExtras();
                 boolean icon = extras != null && extras.getBoolean(StyleProvider.BACKSPACE_ICON, false);
+                boolean cat = extras != null && extras.getBoolean(StyleProvider.KEY_CAT, false);
                 int idx = c.getColumnIndex(StyleProvider.COL_JSON);
                 if (idx >= 0) {
                     ThemeSettings decoded = ThemeSettings.tryFromJson(c.getString(idx));
-                    return decoded == null ? null : new Appearance(decoded, icon);
+                    return decoded == null ? null : new Appearance(decoded, icon, cat);
                 }
                 // 更新过程中，旧版 Provider 会忽略 projection 并返回原来的整数列。
                 int count = c.getColumnCount();
@@ -162,7 +166,7 @@ final class StyleReader {
                         catch (IllegalArgumentException ignored) { /* 保留两个端点 */ }
                     }
                 }
-                return new Appearance(theme, icon);
+                return new Appearance(theme, icon, cat);
             }
         } catch (RuntimeException ignored) {
         }
@@ -185,7 +189,8 @@ final class StyleReader {
         try {
             if (settings.equals(kept())) return;
             StyleProvider.editTheme(app.getSharedPreferences(KEPT,Context.MODE_PRIVATE),settings.theme())
-                    .putBoolean(StyleProvider.BACKSPACE_ICON,settings.backspaceIcon()).apply();
+                    .putBoolean(StyleProvider.BACKSPACE_ICON,settings.backspaceIcon())
+                    .putBoolean(StyleProvider.KEY_CAT,settings.keyCat()).apply();
         } catch (RuntimeException ignored) { /* the next read asks the module again */ }
     }
 
@@ -197,13 +202,13 @@ final class StyleReader {
         // flag may instead belong to a preview. Never import that file.
         try {
             SharedPreferences v2 = app.getSharedPreferences("wetypeglass-style-v2", Context.MODE_PRIVATE);
-            if (!v2.contains(StyleProvider.BACKSPACE_ICON)) {
+            if (!v2.contains(StyleProvider.BACKSPACE_ICON) && !v2.contains(StyleProvider.KEY_CAT)) {
                 ThemeSettings theme = ThemeSettings.tryFromJson(v2.getString(StyleProvider.KEY_JSON, null));
-                if (theme != null) return new Appearance(theme, false);
+                if (theme != null) return new Appearance(theme, false, false);
             }
             SharedPreferences p = app.getSharedPreferences(LEGACY, Context.MODE_PRIVATE);
-            return p.contains("mode") && !p.contains(StyleProvider.BACKSPACE_ICON)
-                    ? new Appearance(StyleProvider.readBase(p),false) : null;
+            return p.contains("mode") && !p.contains(StyleProvider.BACKSPACE_ICON) && !p.contains(StyleProvider.KEY_CAT)
+                    ? new Appearance(StyleProvider.readBase(p),false,false) : null;
         } catch (RuntimeException e) { return null; }
     }
 
@@ -211,7 +216,7 @@ final class StyleReader {
         try {
             SharedPreferences p = app.getSharedPreferences(KEPT,Context.MODE_PRIVATE);
             return p.contains("mode") ? new Appearance(StyleProvider.read(p),
-                    p.getBoolean(StyleProvider.BACKSPACE_ICON,false)) : null;
+                    p.getBoolean(StyleProvider.BACKSPACE_ICON,false), p.getBoolean(StyleProvider.KEY_CAT,false)) : null;
         } catch (RuntimeException e) { return null; }
     }
 

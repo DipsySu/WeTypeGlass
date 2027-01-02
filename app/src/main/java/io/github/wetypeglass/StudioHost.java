@@ -25,6 +25,8 @@ interface StudioHost {
     void onDialChanged(StudioState.Dial dial, int value, boolean recolor);
     void onStyleMutated(boolean recolor, boolean updateProfiles);
     boolean backspaceIcon();
+    boolean keyCat();
+    void onKeyCatToggled(boolean enabled);
     void onPressToggled(boolean enabled);
     void onBackspaceIconToggled(boolean enabled);
     void onBackdropChanged(int backdrop);

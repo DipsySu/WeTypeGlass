@@ -44,6 +44,7 @@ public final class GlassHook implements IXposedHookLoadPackage {
         listen("onConfigurationChanged", Configuration.class);
         listen("hideWindow");
         listen("onDestroy");
+        listen("onStartInputView", EditorInfo.class, boolean.class);
         if (Build.VERSION.SDK_INT >= 34) listenForAppearance();
         Log.i(TAG, "IME display hooks registered, build " + ModuleIdentity.VERSION_CODE);
     }
@@ -68,7 +69,6 @@ public final class GlassHook implements IXposedHookLoadPackage {
                 }
             });
             tone.enable();
-            listen("onStartInputView", EditorInfo.class, boolean.class);
         } catch (Throwable e) {
             warn("editor appearance unavailable", e);
         }
