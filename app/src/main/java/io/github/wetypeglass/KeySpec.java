@@ -14,6 +14,8 @@ final class KeySpec {
     static final int KIND_TOOL = 4;
     static final int KIND_DELETE = 5;
     static final int KIND_SPACE = 6;
+    /** 顶栏真实位图缩略图（如跨设备同步截图小图）原色直通区域，着色器跳过玻璃重着色。 */
+    static final int KIND_PASSTHROUGH = 7;
 
     final int left;
     final int top;

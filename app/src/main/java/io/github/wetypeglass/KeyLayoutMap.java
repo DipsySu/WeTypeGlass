@@ -108,10 +108,12 @@ final class KeyLayoutMap {
 
             int drawL = k.scrolledTool ? Math.max(clipMin, k.left) : k.left;
             int drawR = k.scrolledTool ? Math.min(clipMax, k.right) : k.right;
-            int gl = Math.max(0, (drawL - (k.scrolledTool ? 2 : 8)) / CELL_PX);
-            int gt = Math.max(0, (k.top - 8) / CELL_PX);
-            int gr = Math.min(GRID_W - 1, (drawR + (k.scrolledTool ? 2 : 8)) / CELL_PX);
-            int gb = Math.min(GRID_H - 1, (k.bottom + 8) / CELL_PX);
+            int padX = k.kind == KeySpec.KIND_PASSTHROUGH ? 0 : (k.scrolledTool ? 2 : 8);
+            int padY = k.kind == KeySpec.KIND_PASSTHROUGH ? 0 : 8;
+            int gl = Math.max(0, (drawL - padX) / CELL_PX);
+            int gt = Math.max(0, (k.top - padY) / CELL_PX);
+            int gr = Math.min(GRID_W - 1, (drawR + padX) / CELL_PX);
+            int gb = Math.min(GRID_H - 1, (k.bottom + padY) / CELL_PX);
             fillRect(gridPixels, gl, gt, gr, gb, code);
 
             tablePixels[idx] = packPair12(Math.max(0, k.left), Math.max(0, k.top));

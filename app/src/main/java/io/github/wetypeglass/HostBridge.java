@@ -63,6 +63,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     private ViewGroup toolbarScroller;
     private boolean deleteHeld;
     private boolean lastHeaderCandidateMode;
+    private int lastHeaderPhotoHash;
     private boolean lastToolbarScrollerShown;
     private int lastToolbarChildCount;
     private int lastToolbarFirstLeft;
@@ -208,13 +209,14 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         int toolClipRight = sheetW;
         toolbarScroller = null;
         lastHeaderCandidateMode = false;
+        lastHeaderPhotoHash = 0;
         lastToolbarScrollerShown = false;
         lastToolbarChildCount = 0;
         lastToolbarFirstLeft = Integer.MIN_VALUE;
         lastToolbarLastLeft = Integer.MIN_VALUE;
         lastToolbarScrollX = Integer.MIN_VALUE;
 
-        // 仅在主键盘可见且顶栏非选词/文本态时采集工具按钮；选词态与展开候选页彻底跳过 KIND_TOOL。
+        // 仅在主键盘可见且顶栏非选词/文本态时采集工具按钮；选词/剪贴板提示态改采集顶栏真实位图缩略图为原色直通区。
         if (hasKbKeys && kbTopInSheet > 24) {
             int maxHeaderY = Math.min(kbTopInSheet + 10, Math.round(frame.getHeight() * 0.30f));
             lastHeaderCandidateMode = isHeaderInCandidateMode(frame, originLeft, originTop, sheetW, maxHeaderY);
@@ -229,6 +231,8 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
                     flags |= PROBE_TOOLBAR;
                 }
                 captureToolbarScrollState();
+            } else {
+                lastHeaderPhotoHash = collectHeaderPhotoThumbnails(frame, originLeft, originTop, sheetW, maxHeaderY, collected);
             }
         }
 
@@ -386,7 +390,12 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             int maxHeaderY = Math.min(dy + 10, Math.round(frame.getHeight() * 0.30f));
             boolean candNow = isHeaderInCandidateMode(frame, framePos[0], framePos[1] + inset, sheetW, maxHeaderY);
             if (candNow != lastHeaderCandidateMode) return true;
-            if (!candNow) {
+            if (candNow) {
+                if (hashHeaderPhotoThumbnails(frame, framePos[0], framePos[1] + inset, sheetW, maxHeaderY)
+                        != lastHeaderPhotoHash) {
+                    return true;
+                }
+            } else {
                 if (toolbarScroller != null) {
                     boolean shown = toolbarScroller.isShown() && toolbarScroller.isAttachedToWindow();
                     if (shown != lastToolbarScrollerShown) return true;
@@ -682,6 +691,55 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         }
     }
 
+    /** 采集顶栏内真实照片/跨设备截图缩略图，标记为 KIND_PASSTHROUGH 以原色直通渲染。 */
+    private int collectHeaderPhotoThumbnails(View root, int originLeft, int originTop,
+                                             int sheetW, int maxHeaderY, List<KeySpec> out) {
+        return walkHeaderPhotos(root, originLeft, originTop, sheetW, maxHeaderY, 0, out, 0);
+    }
+
+    private int hashHeaderPhotoThumbnails(View root, int originLeft, int originTop,
+                                          int sheetW, int maxHeaderY) {
+        return walkHeaderPhotos(root, originLeft, originTop, sheetW, maxHeaderY, 0, null, 0);
+    }
+
+    private int walkHeaderPhotos(View v, int originLeft, int originTop, int sheetW, int maxHeaderY,
+                                 int depth, List<KeySpec> out, int hash) {
+        if (depth > 12 || !v.isShown() || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.25f) {
+            return hash;
+        }
+        int w = v.getWidth();
+        int h = v.getHeight();
+        if (w <= 0 || h <= 0) return hash;
+        v.getLocationInWindow(viewPos);
+        int l = viewPos[0] - originLeft;
+        int t = viewPos[1] - originTop;
+        int r = l + w;
+        int b = t + h;
+        if (t >= maxHeaderY || b <= 0 || r <= 0 || l >= sheetW) return hash;
+
+        if (v instanceof ImageView iv && w >= 36 && h >= 36 && b <= maxHeaderY + 6
+                && ImeSurface.isPhotoImageView(iv)) {
+            int cl = Math.max(0, l);
+            int ct = Math.max(0, t);
+            int cr = Math.min(sheetW, r);
+            int cb = Math.min(maxHeaderY, b);
+            if (cr - cl >= 28 && cb - ct >= 28) {
+                if (out != null && !overlapsExisting(out, cl, ct, cr, cb)) {
+                    out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_PASSTHROUGH, "header_photo", false));
+                }
+                hash = 31 * hash + ((cl << 20) ^ (ct << 12) ^ (cr << 4) ^ cb);
+            }
+            return hash;
+        }
+        if (v instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                hash = walkHeaderPhotos(group.getChildAt(i), originLeft, originTop, sheetW, maxHeaderY,
+                        depth + 1, out, hash);
+            }
+        }
+        return hash;
+    }
+
     private static boolean overlapsExisting(List<KeySpec> existing, int l, int t, int r, int b) {
         int cx = (l + r) / 2;
         int cy = (t + b) / 2;
@@ -711,6 +769,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         toolbarScroller = null;
         deleteHeld = false;
         lastHeaderCandidateMode = false;
+        lastHeaderPhotoHash = 0;
         lastToolbarScrollerShown = false;
         lastToolbarChildCount = 0;
         lastToolbarFirstLeft = Integer.MIN_VALUE;

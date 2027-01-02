@@ -22,6 +22,7 @@ KIND_ACTION = 3
 KIND_TOOL = 4
 KIND_DELETE = 5
 KIND_SPACE = 6
+KIND_PASSTHROUGH = 7
 
 FLAG_PRESSABLE = 1 << 0
 FLAG_SCROLLED_TOOL = 1 << 1
@@ -585,6 +586,29 @@ def check_candidate_no_ghost_and_tool_anti_black():
     assert luma(out_clip[85, 240]) > 205, "visible half of scrolled toolbar capsule must stay frosted glass"
     assert abs(luma(out_clip[85, 135]) - luma(out_plain[85, 135])) < 2.0, (
         "scrolled toolbar capsule must never bleed outside toolClip onto logo margin"
+    )
+
+
+    # 5. Header photo thumbnail passthrough (KIND_PASSTHROUGH = 7):
+    #    A synced screenshot thumbnail in the header bar (neutral light grey + dark text + blue accent)
+    #    must pass through with exact original RGB colors even under strong gradient tint!
+    thumb_img = np.full((h, w, 4), [232, 235, 240, 255], np.uint8)
+    draw_rect(thumb_img, 40, 180, 220, 320, [254, 254, 254, 255])
+    # Neutral light grey UI screenshot patch (210, 210, 210) that would otherwise get tinted by gradient=4!
+    draw_rect(thumb_img, 30, 66, 104, 140, [210, 210, 210, 255])
+    thumb_key = (30, 66, 104, 140, KIND_PASSTHROUGH, False)
+    out_thumb = render(
+        thumb_img, True, 0, keys=[thumb_key, kb_key], daylight=True, gradient=4, strength=90,
+        clip=[(45, 80, 90, 125), (200, 80, 240, 125)],
+    )
+    px_thumb = out_thumb[100, 65]
+    assert max(abs(int(px_thumb[0]) - 210), abs(int(px_thumb[1]) - 210), abs(int(px_thumb[2]) - 210)) <= 1, (
+        f"header photo thumbnail must pass through un-tinted: got {px_thumb}"
+    )
+    # Adjacent non-thumbnail area still receives gradient tint (not grey 210)
+    px_adj = out_thumb[100, 220]
+    assert abs(int(px_adj[2]) - int(px_adj[0])) > 12, (
+        f"non-thumbnail header area should still show glass gradient: got {px_adj}"
     )
 
 

@@ -454,6 +454,12 @@ half4 main(float2 p) {
 
             float2 lt = unpackPair12Px(keyTable.eval(float2(idx + 0.5, 0.5)));
             float2 rb = unpackPair12Px(keyTable.eval(float2(idx + 0.5, 1.5)));
+            // 顶栏真实位图缩略图（如跨设备同步截图小图）100% 原色直通，绝不被玻璃渐变染色。
+            if (keyKind == 7) {
+                if (q.x >= lt.x && q.x <= rb.x && q.y >= lt.y && q.y <= rb.y) {
+                    return half4(inputColor * cover);
+                }
+            } else {
             float2 center = 0.5 * (lt + rb);
             float2 halfSz = max(float2(1.0), 0.5 * (rb - lt));
             box = float4(center, halfSz);
@@ -501,6 +507,7 @@ half4 main(float2 p) {
                         glow = afterglow.z;
                     }
                 }
+            }
             }
         }
     }
