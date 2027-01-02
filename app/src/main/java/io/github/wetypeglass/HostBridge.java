@@ -5,15 +5,13 @@ import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
-import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,7 +63,13 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     private Object deleteKeyObject;
     private Object anchorKeyObject;
     private Object pressedKeyObject;
+    private ViewGroup toolbarScroller;
     private boolean deleteHeld;
+    private boolean lastHeaderCandidateMode;
+    private boolean lastToolbarScrollerShown;
+    private int lastToolbarChildCount;
+    private int lastToolbarFirstLeft;
+    private int lastToolbarLastLeft;
     private int lastSheetW;
     private int lastSheetH;
     private int lastKbW;
@@ -189,12 +193,25 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         }
 
         boolean hasToolbarKeys = false;
-        if (kbTopInSheet > 24) {
-            int before = collected.size();
-            collectToolbarButtons(frame, originLeft, originTop, sheetW, kbTopInSheet, collected);
-            if (collected.size() > before) {
-                hasToolbarKeys = true;
-                flags |= PROBE_TOOLBAR;
+        toolbarScroller = null;
+        lastHeaderCandidateMode = false;
+        lastToolbarScrollerShown = false;
+        lastToolbarChildCount = 0;
+        lastToolbarFirstLeft = Integer.MIN_VALUE;
+        lastToolbarLastLeft = Integer.MIN_VALUE;
+
+        // 仅在主键盘可见且顶栏非选词/文本态时采集工具按钮；选词态与展开候选页彻底跳过 KIND_TOOL，防止误采候选词变黑。
+        if (hasKbKeys && kbTopInSheet > 24) {
+            int maxHeaderY = Math.min(kbTopInSheet + 10, Math.round(frame.getHeight() * 0.30f));
+            lastHeaderCandidateMode = isHeaderInCandidateMode(frame, originLeft, originTop, sheetW, maxHeaderY);
+            if (!lastHeaderCandidateMode) {
+                int before = collected.size();
+                collectToolbarButtons(frame, originLeft, originTop, sheetW, maxHeaderY, collected);
+                if (collected.size() > before) {
+                    hasToolbarKeys = true;
+                    flags |= PROBE_TOOLBAR;
+                }
+                captureToolbarScrollState();
             }
         }
 
@@ -320,19 +337,63 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         return true;
     }
 
-    /** O(1) 布局脏检查：捕获二次测量高度变化、位置漂移或锚点键 Rect 变更。 */
+    /** O(1) 布局与顶栏滚动脏检查：捕获高度变化、锚点键变更、选词态切换与工具栏横向滑动。 */
     private boolean needsSnapshotRefresh(View kb, int sheetW, int sheetH) {
         if (kb != currentKeyboard || sheetW != lastSheetW || sheetH != lastSheetH) return true;
         if (kb == null) return false;
         if (snapshot.keys.isEmpty() || kb.getWidth() != lastKbW || kb.getHeight() != lastKbH) return true;
         frame.getLocationInWindow(framePos);
         kb.getLocationInWindow(viewPos);
-        if (viewPos[1] - (framePos[1] + inset) != lastKbDy) return true;
+        int dy = viewPos[1] - (framePos[1] + inset);
+        if (dy != lastKbDy) return true;
         if (anchorKeyObject != null && currentSchema != null) {
             Rect r = currentSchema.readDrawRect(anchorKeyObject);
             if (r == null || r.bottom != lastAnchorBottom || r.right != lastAnchorRight) return true;
         }
+        if (dy > 24) {
+            int maxHeaderY = Math.min(dy + 10, Math.round(frame.getHeight() * 0.30f));
+            boolean candNow = isHeaderInCandidateMode(frame, framePos[0], framePos[1] + inset, sheetW, maxHeaderY);
+            if (candNow != lastHeaderCandidateMode) return true;
+            if (!candNow) {
+                if (toolbarScroller != null) {
+                    boolean shown = toolbarScroller.isShown() && toolbarScroller.isAttachedToWindow();
+                    if (shown != lastToolbarScrollerShown) return true;
+                    if (shown) {
+                        int count = toolbarScroller.getChildCount();
+                        if (count != lastToolbarChildCount) return true;
+                        if (count > 0) {
+                            int firstL = toolbarScroller.getChildAt(0).getLeft();
+                            int lastL = toolbarScroller.getChildAt(count - 1).getLeft();
+                            if (firstL != lastToolbarFirstLeft || lastL != lastToolbarLastLeft) return true;
+                        }
+                    }
+                } else if (!snapshot.hasToolbarKeys) {
+                    // 此前未找到工具栏滚动容器时，检测顶栏是否新出现了工具栏容器。
+                    ViewGroup found = findToolbarScroller(frame, framePos[0], framePos[1] + inset, sheetW, maxHeaderY, 0);
+                    if (found != null) return true;
+                }
+            }
+        }
         return false;
+    }
+
+    private void captureToolbarScrollState() {
+        if (toolbarScroller == null) {
+            lastToolbarScrollerShown = false;
+            lastToolbarChildCount = 0;
+            lastToolbarFirstLeft = Integer.MIN_VALUE;
+            lastToolbarLastLeft = Integer.MIN_VALUE;
+            return;
+        }
+        lastToolbarScrollerShown = toolbarScroller.isShown() && toolbarScroller.isAttachedToWindow();
+        lastToolbarChildCount = toolbarScroller.getChildCount();
+        if (lastToolbarChildCount > 0) {
+            lastToolbarFirstLeft = toolbarScroller.getChildAt(0).getLeft();
+            lastToolbarLastLeft = toolbarScroller.getChildAt(lastToolbarChildCount - 1).getLeft();
+        } else {
+            lastToolbarFirstLeft = Integer.MIN_VALUE;
+            lastToolbarLastLeft = Integer.MIN_VALUE;
+        }
     }
 
     /**
@@ -402,16 +463,95 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     }
 
     /**
-     * 动态采集位于主键盘上方的顶栏工具按钮（涵盖标准子 View 与 SelfDrawScrollView 内的自绘按钮）。
+     * 判断顶栏当前是否处于选词/拼音/剪贴板文本态：
+     * 只要顶栏内存在非空文本的裸 TextView（不在带独立背景的胶囊按钮内，如拼音串 ImeStrikeTextView 或候选词），
+     * 即判定为选词/文本态，彻底禁用顶栏 KIND_TOOL 采集。
+     */
+    private boolean isHeaderInCandidateMode(View root, int originLeft, int originTop,
+                                            int sheetW, int maxHeaderY) {
+        return detectHeaderCandidateText(root, originLeft, originTop, sheetW, maxHeaderY, 0, false);
+    }
+
+    private boolean detectHeaderCandidateText(View v, int originLeft, int originTop,
+                                              int sheetW, int maxHeaderY, int depth, boolean insideButtonBg) {
+        if (depth > 12 || !v.isShown() || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.15f) {
+            return false;
+        }
+        int w = v.getWidth();
+        int h = v.getHeight();
+        if (w <= 0 || h <= 0) return false;
+        v.getLocationInWindow(viewPos);
+        int t = viewPos[1] - originTop;
+        int b = t + h;
+        if (t >= maxHeaderY || b <= 0) return false;
+
+        if (v instanceof TextView tv) {
+            CharSequence text = tv.getText();
+            if (text != null && text.length() > 0 && !insideButtonBg) {
+                return true;
+            }
+            return false;
+        }
+
+        // 工具栏「语音输入」等带独立背景的胶囊按钮内部允许有按钮文字，不视为候选词态。
+        boolean isButtonContainer = false;
+        if (v instanceof ViewGroup g && g.getChildCount() > 0 && v.getBackground() != null) {
+            int maxH = Math.round(maxHeaderY * 0.92f);
+            int maxW = Math.min(Math.round(sheetW * 0.40f), Math.round(maxH * 3.2f));
+            if (h >= maxHeaderY * 0.35f && h <= maxH && w >= h * 0.75f && w <= maxW) {
+                isButtonContainer = true;
+            }
+        }
+        if (v instanceof ViewGroup group) {
+            boolean nextInside = insideButtonBg || isButtonContainer;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (detectHeaderCandidateText(group.getChildAt(i), originLeft, originTop,
+                        sheetW, maxHeaderY, depth + 1, nextInside)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private ViewGroup findToolbarScroller(View v, int originLeft, int originTop,
+                                          int sheetW, int maxHeaderY, int depth) {
+        if (depth > 8 || !v.isShown() || v.getVisibility() != View.VISIBLE) return null;
+        if (v instanceof ViewGroup g && v.getHeight() > 0 && v.getHeight() <= maxHeaderY + 10) {
+            v.getLocationInWindow(viewPos);
+            int t = viewPos[1] - originTop;
+            if (t >= -4 && t < maxHeaderY && g.getChildCount() > 0 && isHorizontalScroller(g)) {
+                return g;
+            }
+        }
+        if (v instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                ViewGroup hit = findToolbarScroller(group.getChildAt(i), originLeft, originTop,
+                        sheetW, maxHeaderY, depth + 1);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isHorizontalScroller(ViewGroup g) {
+        String name = g.getClass().getName();
+        return name.contains("RecyclerView") || g.canScrollHorizontally(1) || g.canScrollHorizontally(-1);
+    }
+
+    /**
+     * 仅在常规工具栏态下动态采集顶栏按钮：
+     * 1. 带独立背景 Drawable 的圆形/胶囊按钮容器（严格按父级滚动容器可视边界裁剪，防止滑出半截鬼影）；
+     * 2. 顶栏内独立的近似正方形图标 ImageView（如左侧微信绿 Logo）；
+     * 绝不采集 TextView 或无背景候选词容器。
      */
     private void collectToolbarButtons(View root, int originLeft, int originTop,
-                                       int sheetW, int headerBottom, List<KeySpec> out) {
-        int maxHeaderY = Math.min(headerBottom + 10, Math.round(frame.getHeight() * 0.30f));
-        walkToolbar(root, originLeft, originTop, sheetW, maxHeaderY, 0, out);
+                                       int sheetW, int maxHeaderY, List<KeySpec> out) {
+        walkToolbar(root, originLeft, originTop, sheetW, maxHeaderY, 0, sheetW, 0, out);
     }
 
     private void walkToolbar(View v, int originLeft, int originTop, int sheetW, int maxHeaderY,
-                             int depth, List<KeySpec> out) {
+                             int clipL, int clipR, int depth, List<KeySpec> out) {
         if (depth > 12 || !v.isShown() || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.25f) {
             return;
         }
@@ -424,117 +564,57 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         int t = viewPos[1] - originTop;
         int r = l + w;
         int b = t + h;
-        if (t >= maxHeaderY || b <= 0 || r <= 0 || l >= sheetW) return;
+        if (t >= maxHeaderY || b <= 0 || r <= clipL || l >= clipR) return;
 
-        // 优先尝试提取横向自绘滚动工具栏（如 SelfDrawScrollView）内的可见子项矩形。
-        if (collectSelfDrawToolbarChildren(v, l, t, sheetW, maxHeaderY, out)) {
-            return;
+        // 绝不把纯文本控件（候选词、拼音串、剪贴板条）采集为工具按钮。
+        if (v instanceof TextView) return;
+
+        int nextClipL = clipL;
+        int nextClipR = clipR;
+        if (v instanceof ViewGroup g && h <= maxHeaderY + 10 && isHorizontalScroller(g)) {
+            if (toolbarScroller == null) toolbarScroller = g;
+            nextClipL = Math.max(clipL, l);
+            nextClipR = Math.min(clipR, r);
         }
 
-        int minDim = Math.max(20, Math.round(maxHeaderY * 0.28f));
-        int maxH = Math.round(maxHeaderY * 0.98f);
-        int maxW = Math.min(Math.round(sheetW * 0.42f), Math.round(maxH * 3.2f));
+        int minDim = Math.max(24, Math.round(maxHeaderY * 0.34f));
+        int maxH = Math.round(maxHeaderY * 0.92f);
+        int maxW = Math.min(Math.round(sheetW * 0.40f), Math.round(maxH * 3.2f));
         boolean buttonSize = w >= minDim && h >= minDim && h <= maxH && w <= maxW
-                && b <= maxHeaderY + 8 && l >= -4 && r <= sheetW + 4;
+                && b <= maxHeaderY + 6;
 
-        // 带独立背景的图文复合胶囊按钮（如「语音输入」）或圆形按钮容器：整块作为工具按钮收集，不拆碎内部文字/图标。
+        // 1. 带独立背景的图文复合胶囊按钮（如「语音输入」）或圆形图标按钮容器
         if (v instanceof ViewGroup group && group.getChildCount() > 0) {
-            if (buttonSize && v.getBackground() != null && !overlapsExisting(out, Math.max(0, l), Math.max(0, t),
-                    Math.min(sheetW, r), Math.min(maxHeaderY, b))) {
-                out.add(new KeySpec(Math.max(0, l), Math.max(0, t), Math.min(sheetW, r),
-                        Math.min(maxHeaderY, b), KeySpec.KIND_TOOL, "tool_capsule", false));
+            if (buttonSize && v.getBackground() != null) {
+                int cl = Math.max(nextClipL, l);
+                int ct = Math.max(0, t);
+                int cr = Math.min(nextClipR, r);
+                int cb = Math.min(maxHeaderY, b);
+                // 仅当按钮大部分留在可视区内（>= 70% 宽）才作为独立按钮绘制，滚出边缘时不留残缺胶囊。
+                if (cr - cl >= w * 0.70f && cb - ct >= minDim
+                        && !overlapsExisting(out, cl, ct, cr, cb)) {
+                    out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_TOOL, "tool_capsule", false));
+                }
                 return;
             }
             for (int i = 0; i < group.getChildCount(); i++) {
-                walkToolbar(group.getChildAt(i), originLeft, originTop, sheetW, maxHeaderY, depth + 1, out);
+                walkToolbar(group.getChildAt(i), originLeft, originTop, sheetW, maxHeaderY,
+                        nextClipL, nextClipR, depth + 1, out);
             }
             return;
         }
 
-        if (buttonSize) {
-            int cl = Math.max(0, l);
+        // 2. 独立近似正方形图标 ImageView（如左上角绿色 Logo），过滤细长装饰图标或文字。
+        if (v instanceof ImageView && buttonSize && w >= h * 0.75f && w <= h * 1.35f) {
+            int cl = Math.max(nextClipL, l);
             int ct = Math.max(0, t);
-            int cr = Math.min(sheetW, r);
+            int cr = Math.min(nextClipR, r);
             int cb = Math.min(maxHeaderY, b);
-            if (!overlapsExisting(out, cl, ct, cr, cb)) {
-                out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_TOOL, "tool_view", false));
+            if (cr - cl >= w * 0.75f && cb - ct >= minDim
+                    && !overlapsExisting(out, cl, ct, cr, cb)) {
+                out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_TOOL, "tool_logo", false));
             }
         }
-    }
-
-    private static boolean collectSelfDrawToolbarChildren(View container, int containerL, int containerT,
-                                                          int sheetW, int maxHeaderY, List<KeySpec> out) {
-        String name = container.getClass().getName();
-        if (name.startsWith("android.") || name.startsWith("androidx.")) return false;
-        List<?> children = findSelfDrawChildList(container);
-        if (children == null || children.isEmpty()) return false;
-
-        int scrollX = container.getScrollX();
-        int containerR = Math.min(sheetW, containerL + container.getWidth());
-        int containerVisL = Math.max(0, containerL);
-        int added = 0;
-        Method rectGetter = null;
-        for (Object item : children) {
-            if (item == null) continue;
-            if (rectGetter == null) rectGetter = findZeroArgRectMethod(item.getClass());
-            if (rectGetter == null) return false;
-            try {
-                if (!(rectGetter.invoke(item) instanceof Rect box)) continue;
-                int bw = box.width();
-                int bh = box.height();
-                if (bw <= 16 || bh <= 16) continue;
-                // 工具栏按钮涵盖圆形图标与「语音输入」等胶囊按钮，排除占宽过大的候选词条。
-                if (bw > bh * 3.2f || bh > bw * 1.8f || bw > sheetW * 0.42f) continue;
-                int l = containerL + box.left - scrollX;
-                int t = containerT + box.top;
-                int r = containerL + box.right - scrollX;
-                int b = containerT + box.bottom;
-                if (r <= containerVisL + 6 || l >= containerR - 6 || t < 0 || b > maxHeaderY + 6) continue;
-                int cl = Math.max(containerVisL, l);
-                int ct = Math.max(0, t);
-                int cr = Math.min(containerR, r);
-                int cb = Math.min(maxHeaderY, b);
-                if (cr - cl > 16 && cb - ct > 16 && !overlapsExisting(out, cl, ct, cr, cb)) {
-                    out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_TOOL, "tool_selfdraw", false));
-                    added++;
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        return added > 0;
-    }
-
-    private static List<?> findSelfDrawChildList(View container) {
-        for (Class<?> c = container.getClass(); c != null && !c.getName().startsWith("android."); c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers())) continue;
-                if (!LinkedList.class.isAssignableFrom(f.getType()) && !List.class.isAssignableFrom(f.getType())) {
-                    continue;
-                }
-                try {
-                    f.setAccessible(true);
-                    if (f.get(container) instanceof List<?> list && !list.isEmpty()) {
-                        Object first = list.get(0);
-                        if (first != null && !first.getClass().getName().startsWith("java.")
-                                && findZeroArgRectMethod(first.getClass()) != null) {
-                            return list;
-                        }
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-        return null;
-    }
-
-    private static Method findZeroArgRectMethod(Class<?> cls) {
-        for (Method m : cls.getMethods()) {
-            if (!Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0
-                    && m.getReturnType() == Rect.class) {
-                return m;
-            }
-        }
-        return null;
     }
 
     private static boolean overlapsExisting(List<KeySpec> existing, int l, int t, int r, int b) {
@@ -563,7 +643,13 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         deleteKeyObject = null;
         anchorKeyObject = null;
         pressedKeyObject = null;
+        toolbarScroller = null;
         deleteHeld = false;
+        lastHeaderCandidateMode = false;
+        lastToolbarScrollerShown = false;
+        lastToolbarChildCount = 0;
+        lastToolbarFirstLeft = Integer.MIN_VALUE;
+        lastToolbarLastLeft = Integer.MIN_VALUE;
         lastSheetW = lastSheetH = lastKbW = lastKbH = lastKbDy = lastAnchorBottom = lastAnchorRight = 0;
         pulse = null;
         if (bite != null) {

@@ -75,8 +75,8 @@ float3 sampleContent(float2 sheetPos) {
 
 // 自适应采集单键内部四角真实纸面底色（免疫单角角标），同时输出背景纹理方差用于照片壁纸保护。
 void probeKeyPaper(float4 box, bool isTool, out float3 paper, out float thirdDist) {
-    float ix = isTool ? box.z * 0.48 : max(box.z - max(6.0, box.z * 0.22), box.z * 0.52);
-    float iy = isTool ? box.w * 0.48 : max(box.w - max(6.0, box.w * 0.24), box.w * 0.52);
+    float ix = isTool ? box.z * 0.62 : max(box.z - max(6.0, box.z * 0.22), box.z * 0.52);
+    float iy = isTool ? box.w * 0.56 : max(box.w - max(6.0, box.w * 0.24), box.w * 0.52);
     float3 c0 = sampleContent(box.xy + float2(-ix, -iy));
     float3 c1 = sampleContent(box.xy + float2( ix, -iy));
     float3 c2 = sampleContent(box.xy + float2(-ix,  iy));
@@ -102,6 +102,19 @@ void probeKeyPaper(float4 box, bool isTool, out float3 paper, out float thirdDis
     if (d13 < bestD) { bestD = d13; paper = 0.5 * (c1 + c3); o1 = c0; o2 = c2; }
 
     thirdDist = max(bestD, min(length(o1 - paper), length(o2 - paper)));
+    // 工具按钮防图标压角反黑保护：若浅色模式下四角中最亮角为浅底而配对角恰好压到深色图标笔画，自动取最亮角为纸面色。
+    if (isTool) {
+        float l0 = luma(c0), l1 = luma(c1), l2 = luma(c2), l3 = luma(c3);
+        float3 brightest = c0;
+        float maxL = l0;
+        if (l1 > maxL) { maxL = l1; brightest = c1; }
+        if (l2 > maxL) { maxL = l2; brightest = c2; }
+        if (l3 > maxL) { maxL = l3; brightest = c3; }
+        if (luma(paper) < 0.52 && maxL > 0.76) {
+            paper = brightest;
+            thirdDist = 0.0;
+        }
+    }
 }
 
 float hostBase() {
@@ -427,6 +440,10 @@ half4 main(float2 p) {
             }
             if (validKey) {
                 hasLens = true;
+                // 浅色主题下的工具按钮即使遇到极端压角也禁止走深黑面反色保护。
+                if (isTool && day > 0.5 && luma(paint) < 0.45 && photoBlend > 0.35) {
+                    hasLens = false;
+                }
                 // 动态吃豆人退格图标：按宿主真实 delete 键尺寸等比绘制，不受 1272 坐标与竖屏限制。
                 if (backspaceIcon > 0.5 && keyKind == 5 && deleteBox.z > 4.0) {
                     float iconScale = min(box.z, box.w) / 74.0;
