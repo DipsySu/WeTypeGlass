@@ -97,6 +97,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         Configuration config = getResources().getConfiguration();
         boolean daylight = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
         previewHour = DayCycle.localHour();
+        GradientPalette.refreshMonet(this);
         ThemeSettings persisted = StyleProvider.read(this);
         themeSaves = new StudioSave<>(persisted);
         backspaceIcon = StyleProvider.backspaceIcon(this);
@@ -852,10 +853,11 @@ public final class SettingsActivity extends Activity implements StudioHost {
         syncRemoteIfUnedited();
         updateStatusBanner();
         int hour = DayCycle.localHour();
-        if (previewHour != hour) {
+        boolean monetChanged = GradientPalette.refreshMonet(this);
+        if (previewHour != hour || monetChanged) {
             previewHour = hour;
             bindActiveTab();
-            showPreview(false);
+            showPreview(true);
         }
     }
 

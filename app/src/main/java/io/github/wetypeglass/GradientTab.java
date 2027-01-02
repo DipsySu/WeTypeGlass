@@ -32,6 +32,12 @@ final class GradientTab {
     private final LinearLayout paintingGrid;
     private final List<Tile> tiles = new ArrayList<>();
 
+    private final LinearLayout wallpaperRow;
+    private final View wallpaperDot;
+    private final TextView wallpaperTitle;
+    private final View wallpaperMix;
+    private final ImageView wallpaperCheck;
+
     private final LinearLayout customRow;
     private final TextView customTitle;
     private final View customMix;
@@ -70,10 +76,29 @@ final class GradientTab {
         });
         swatches.addView(collectionSeg.view, ui.full(WRAP_CONTENT));
         classicGrid = buildGrid(0, GlassStyle.CUSTOM, 4);
-        paintingGrid = buildGrid(GlassStyle.FIRST_PAINTING, GlassStyle.MAX_GRADIENT + 1, 5);
+        paintingGrid = buildGrid(GlassStyle.FIRST_PAINTING, GlassStyle.WALLPAPER, 5);
         swatches.addView(classicGrid, ui.full(WRAP_CONTENT));
         swatches.addView(paintingGrid, ui.full(WRAP_CONTENT));
         root.addView(swatches, ui.full(WRAP_CONTENT));
+        ui.divider(root);
+
+        // 随壁纸动态配色行：零权限读取系统 Monet 色板，换壁纸后自动跟随。
+        wallpaperRow = ui.row();
+        ui.wire(wallpaperRow, () -> {
+            GlassStyle cur = host.state().current();
+            host.onGradientSelected(GlassStyle.WALLPAPER, cur.hue1, cur.hue2, true);
+        });
+        wallpaperDot = new View(host.context());
+        wallpaperRow.addView(wallpaperDot, ui.size(21, 21));
+        wallpaperTitle = ui.text("随壁纸", 15, ui.ink);
+        ui.pad(wallpaperTitle, 10, 0, 0, 0);
+        wallpaperRow.addView(wallpaperTitle, ui.flex(WRAP_CONTENT));
+        wallpaperMix = new View(host.context());
+        wallpaperRow.addView(wallpaperMix, ui.size(50, 21));
+        wallpaperCheck = new ImageView(host.context());
+        wallpaperCheck.setScaleType(ImageView.ScaleType.CENTER);
+        wallpaperRow.addView(wallpaperCheck, ui.size(26, 26));
+        root.addView(wallpaperRow, ui.full(ui.dense ? 49 : 54));
         ui.divider(root);
 
         // 内联自定义双色入口：点按展开或选中后拖动滑块，上方键盘实时联动预览。
@@ -257,6 +282,21 @@ final class GradientTab {
             t.name.setTextColor(active ? ui.sea : ui.muted);
             t.name.setTypeface(active ? Typeface.create(Typeface.DEFAULT, 600, false) : Typeface.DEFAULT);
         }
+
+        boolean isWallpaper = s.gradient == GlassStyle.WALLPAPER;
+        int[] monet = GradientPalette.monetStops();
+        GradientDrawable dot = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{monet[1], monet[2]});
+        dot.setShape(GradientDrawable.OVAL);
+        wallpaperDot.setBackground(dot);
+        wallpaperRow.setSelected(isWallpaper);
+        wallpaperTitle.setTextColor(isWallpaper ? ui.sea : ui.ink);
+        GradientDrawable monetBar = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT, new int[]{monet[0], monet[1], monet[2]});
+        monetBar.setCornerRadius(ui.dp(12));
+        monetBar.setStroke(ui.dp(.65f), 0x18233849);
+        wallpaperMix.setBackground(monetBar);
+        wallpaperCheck.setImageDrawable(isWallpaper ? ui.icon(Kind.CHECK, ui.sea, 18) : null);
 
         boolean isCustom = s.gradient == GlassStyle.CUSTOM;
         if (!isCustom) customExpanded = false;

@@ -25,10 +25,13 @@ final class GlassMaterial {
     private float lastToolTransition = Float.NaN;
     private float lastRoundBottom = Float.NaN;
     private float lastHasKeyMap = Float.NaN;
+    private float lastToolClipL = Float.NaN;
+    private float lastToolClipR;
 
     private int width;
     private int height;
     private int top;
+    private int monetRev;
     private float radius;
     private boolean blur;
     private boolean light;
@@ -41,6 +44,7 @@ final class GlassMaterial {
         shader.setInputBuffer("keyGrid", KeyLayoutMap.emptyGrid());
         shader.setInputBuffer("keyTable", KeyLayoutMap.emptyTable());
         setHasKeyMap(false);
+        setToolClip(0f, 4096f);
         setToolTransition(0f);
         setRoundBottom(false);
     }
@@ -59,9 +63,11 @@ final class GlassMaterial {
                          boolean blur, boolean light, GlassStyle style,
                          boolean icon, boolean roundBottom) {
         float rb = roundBottom ? 1f : 0f;
+        int rev = style.gradient == GlassStyle.WALLPAPER ? GradientPalette.monetRevision() : 0;
         if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light
                 && backspaceIcon == icon && style.equals(this.style)
+                && monetRev == rev
                 && lastRoundBottom == rb && lastToolTransition == 0f) {
             return rest;
         }
@@ -71,6 +77,7 @@ final class GlassMaterial {
         this.width = width;
         this.height = height;
         this.top = top;
+        this.monetRev = rev;
         this.radius = radius;
         this.blur = blur;
         this.light = light;
@@ -98,16 +105,22 @@ final class GlassMaterial {
         shader.setFloatUniform("transmission", style.transmission());
         shader.setFloatUniform("shine", style.edgeLight());
         shader.setFloatUniform("keyRadius", style.roundness * 3.5f);
+        int accent = GradientPalette.effectiveAccent(style, light);
         shader.setFloatUniform("accentRgb",
-                ((style.accent >>> 16) & 255) / 255f,
-                ((style.accent >>> 8) & 255) / 255f,
-                (style.accent & 255) / 255f);
+                ((accent >>> 16) & 255) / 255f,
+                ((accent >>> 8) & 255) / 255f,
+                (accent & 255) / 255f);
         GradientPalette.bind(shader, style);
     }
 
-    /** 绑定动态采集的键帽几何查找图；仅布局指纹变更时更新纹理，并轻量刷新静止态缓存而不重传样式 Uniform。 */
+    /** 绑定动态采集的键帽几何查找图与工具栏视口边界；仅布局指纹变更时更新纹理。 */
     boolean setKeyLayout(List<KeySpec> keys, int sheetWidth, int sheetHeight, long hash) {
-        boolean mapChanged = layoutMap.update(keys, sheetWidth, sheetHeight, hash);
+        return setKeyLayout(keys, sheetWidth, sheetHeight, 0, sheetWidth, hash);
+    }
+
+    boolean setKeyLayout(List<KeySpec> keys, int sheetWidth, int sheetHeight,
+                         int toolClipL, int toolClipR, long hash) {
+        boolean mapChanged = layoutMap.update(keys, sheetWidth, sheetHeight, toolClipL, toolClipR, hash);
         boolean active = layoutMap.active();
         if (mapChanged) {
             shader.setInputBuffer("keyGrid", layoutMap.gridShader());
@@ -115,10 +128,19 @@ final class GlassMaterial {
             rest = unpressed = null;
         }
         boolean flagChanged = setHasKeyMap(active);
-        if (flagChanged) {
+        boolean clipChanged = setToolClip(toolClipL, toolClipR);
+        if (flagChanged || clipChanged) {
             rest = unpressed = null;
         }
-        return mapChanged || flagChanged;
+        return mapChanged || flagChanged || clipChanged;
+    }
+
+    private boolean setToolClip(float left, float right) {
+        if (lastToolClipL == left && lastToolClipR == right) return false;
+        shader.setFloatUniform("toolClip", left, right);
+        lastToolClipL = left;
+        lastToolClipR = right;
+        return true;
     }
 
     /** 在样式与尺寸未变、仅键帽查找图更新后轻量重建静止态 RenderEffect（强制 toolTransition=0 避免污染缓存）。 */

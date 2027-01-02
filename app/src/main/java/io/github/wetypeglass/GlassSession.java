@@ -273,6 +273,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             boolean light = useDaylight(theme.mode);
             boolean icon = styles.backspaceIcon();
             GlassStyle selected = theme.forLight(light);
+            boolean monetChanged = selected.gradient == GlassStyle.WALLPAPER
+                    && GradientPalette.refreshMonet(service);
             if (selected != sourceStyle) {
                 if (selected.optics.cycle() == DayCycle.AUTO && openedAt < 0) openedAt = DayCycle.localHour();
                 sessionStyle = selected.atHour(openedAt);
@@ -290,7 +292,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                     && (backdrop == null || backdrop.installedOn(frame));
             boolean sameBounds = height == h && top == inset && left == frame.getLeft() && frameTop == frame.getTop();
             boolean retryBlur = waitingForBackdrop && Backdrop.available(frame, floating);
-            if (sameSurface && sameBounds && !retryBlur && daylight == light
+            if (sameSurface && sameBounds && !retryBlur && !monetChanged && daylight == light
                     && style.equals(appliedStyle)
                     && pressEnabled == theme.press && backspaceIcon == icon) {
                 if (style.gravityActive() && (material != null || plateMaterial != null)) flow.start();
@@ -383,7 +385,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                         icon && pressEnabled ? bite : null,
                         style.gravityActive() ? flow : null, icon);
                 HostBridge.Snapshot snap = hostBridge.snapshot();
-                material.setKeyLayout(snap.keys(), w, sheet, snap.hash());
+                material.setKeyLayout(snap.keys(), w, sheet, snap.toolClipLeft(), snap.toolClipRight(), snap.hash());
                 resting = material.resting(w, h, inset, radius, transmit, daylight, style, icon, floating);
                 frame.setRenderEffect(tiltX == baseX && tiltY == baseY
                         ? resting : material.effect(null, tiltX, tiltY));
@@ -436,7 +438,8 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         if (closed || !applied || appliedMode != ImeSurface.Mode.KEYS || material == null) return;
         HostBridge.Snapshot snap = hostBridge.snapshot();
         int sheet = height - top;
-        boolean layoutChanged = material.setKeyLayout(snap.keys(), width, sheet, snap.hash());
+        boolean layoutChanged = material.setKeyLayout(
+                snap.keys(), width, sheet, snap.toolClipLeft(), snap.toolClipRight(), snap.hash());
         if (layoutChanged) {
             RenderEffect updated = material.refreshResting();
             if (updated != null) resting = updated;

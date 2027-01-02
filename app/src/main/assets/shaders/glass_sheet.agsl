@@ -20,6 +20,8 @@ uniform float hasKeyMap;
 uniform float toolTransition;
 // 底部双圆角开关：0 = 贴底键盘仅顶部圆角，1 = 悬浮键盘四边全圆角。
 uniform float roundBottom;
+// 顶栏横向滚动视口左右边界 [clipLeft, clipRight]，用于滑出半截按钮无缝磨砂裁切。
+uniform float2 toolClip;
 
 const float GRID_W = 320.0;
 const float GRID_H = 160.0;
@@ -116,14 +118,23 @@ void probeKeyPaper(float4 box, bool isTool, out float3 paper, out float thirdDis
     }
 }
 
+float edgeLuma(float2 pt) {
+    // 垂直三点中值（间隔 4px），在浅色/深色下均 100% 滤除 1~3px 水平行分割线，彻底避免展开页快滑偶发单帧闪白。
+    half4 p0 = content.eval(pt - float2(0.0, 4.0));
+    half4 p1 = content.eval(pt);
+    half4 p2 = content.eval(pt + float2(0.0, 4.0));
+    float l1 = luma(float3(p1.rgb)) / max(float(p1.a), 0.001);
+    float l0 = p0.a < 0.5 ? l1 : luma(float3(p0.rgb)) / float(p0.a);
+    float l2 = p2.a < 0.5 ? l1 : luma(float3(p2.rgb)) / float(p2.a);
+    return clamp(l1, min(l0, l2), max(l0, l2));
+}
+
 float hostBase() {
     float2 offset = float2(0.0, origin);
-    half4 top = content.eval(offset + size * float2(0.50, 0.215));
-    half4 left = content.eval(offset + size * float2(0.006, 0.505));
-    half4 right = content.eval(offset + size * float2(0.994, 0.815));
-    float a = luma(float3(top.rgb)) / max(float(top.a), 0.001);
-    float b = left.a < 0.5 ? a : luma(float3(left.rgb)) / float(left.a);
-    float c = right.a < 0.5 ? a : luma(float3(right.rgb)) / float(right.a);
+    // 3 个采样点严格锚定在左右外边距并做垂直抗分割线中值，彻底避开中间滚动汉字、行分割线与首行键帽。
+    float a = edgeLuma(offset + size * float2(0.996, 0.30));
+    float b = edgeLuma(offset + size * float2(0.004, 0.52));
+    float c = edgeLuma(offset + size * float2(0.996, 0.66));
     return clamp(a, min(b, c), max(b, c));
 }
 
@@ -330,19 +341,35 @@ float marginAt(float2 p, float bg) {
             * (1.0 - smoothstep(0.035, 0.070, chromaOf(v)));
 }
 
-float4 suggestion(float2 q, float3 c, float lum, float night, float4 sheet, float4 plate) {
+float4 suggestion(float2 q, float3 c, float lum, float base, float night, float4 sheet, float4 plate) {
     float row = clamp(size.x * 0.159, size.y * 0.16, size.y * 0.27);
-    if (q.y >= row || q.y < row * 0.29) return sheet;
-    float sampleY = origin + row * 0.61;
-    float bg = luma(float3(content.eval(float2(size.x * 0.003, sampleY)).rgb));
-    float tile = luma(float3(content.eval(float2(size.x * 0.023, sampleY)).rgb));
-    if (abs(tile - bg) < 0.036) return sheet;
+    if (q.y >= row || q.y < row * 0.29 || q.x > size.x * 0.48) return sheet;
+    // 用非滚动区稳定底板亮度 base 作背景参照，避免横滑黑字经过左边缘 x=3px 时拉低 bg 触发整条闪白。
+    float bg = base;
+    float x0 = size.x * 0.023;
+    float yTop = origin + row * 0.38;
+    float yBot = origin + row * 0.80;
+    float tile = max(luma(float3(content.eval(float2(x0, yTop)).rgb)),
+                     luma(float3(content.eval(float2(x0, yBot)).rgb)));
+    // 首选词底块始终亮于背景底板；若被黑字压暗或对比不足则跳过，彻底消除横滑闪白。
+    if (tile <= bg + 0.036) return sheet;
+    // 校验当前像素与最左首选词胶囊水平连通（沿上下无字留白带抽检），防止手指按压右侧候选词起滑时被误画成纯白胶囊。
+    if (q.x > x0 + 8.0) {
+        float xm = 0.5 * (x0 + q.x);
+        float xq = mix(x0, q.x, 0.75);
+        float midL = max(luma(float3(content.eval(float2(xm, yTop)).rgb)),
+                         luma(float3(content.eval(float2(xm, yBot)).rgb)));
+        float qtrL = max(luma(float3(content.eval(float2(xq, yTop)).rgb)),
+                         luma(float3(content.eval(float2(xq, yBot)).rgb)));
+        if (min(midL, qtrL) <= bg + 0.030) return sheet;
+    }
 
     float excess = min(c.g - c.r, (c.g - c.b) * 2.40);
     float teal = c.b - c.r;
     float color = chromaOf(c);
     bool tint = excess > 0.004 && teal > 0.0 && teal < 1.25 * (c.g - c.r);
     if (!tint && color > 0.05) return sheet;
+    if (!tint && lum <= bg + 0.025) return sheet;
     float chip = clamp((lum - bg) / (tile - bg), 0.0, 1.0);
     if (!tint && ((night < 0.5 && lum < 0.76) || (night > 0.5 && lum > tile + 0.06))) return sheet;
 
@@ -405,6 +432,7 @@ half4 main(float2 p) {
     float photoBlend = 0.0;
     float push = 0.0;
     float glow = 0.0;
+    float toolMask = 1.0;
     int keyKind = 0;
     bool hasLens = false;
 
@@ -415,6 +443,7 @@ half4 main(float2 p) {
             keyKind = int(floor(float(cell.g) * 255.0 + 0.5));
             float flags = floor(float(cell.b) * 255.0 + 0.5);
             bool pressable = mod(flags, 2.0) >= 0.5;
+            bool scrolledTool = mod(floor(flags / 2.0), 2.0) >= 0.5;
 
             float2 lt = unpackPair12Px(keyTable.eval(float2(idx + 0.5, 0.5)));
             float2 rb = unpackPair12Px(keyTable.eval(float2(idx + 0.5, 1.5)));
@@ -424,13 +453,21 @@ half4 main(float2 p) {
 
             float thirdDist = 0.0;
             bool isTool = (keyKind == 4);
-            probeKeyPaper(box, isTool, paint, thirdDist);
+            float4 probeBox = box;
+            if (isTool && scrolledTool && toolClip.y > toolClip.x) {
+                float visL = max(lt.x, toolClip.x);
+                float visR = min(rb.x, toolClip.y);
+                probeBox = float4(0.5 * (visL + visR), center.y, max(2.0, 0.5 * (visR - visL)), halfSz.y);
+                toolMask = smoothstep(toolClip.x - 0.75, toolClip.x + 0.75, q.x)
+                        * (1.0 - smoothstep(toolClip.y - 0.75, toolClip.y + 0.75, q.x));
+            }
+            probeKeyPaper(probeBox, isTool, paint, thirdDist);
             photoBlend = smoothstep(0.085, 0.21, thirdDist);
 
-            bool validKey = true;
-            if (isTool) {
+            bool validKey = !(isTool && scrolledTool && toolMask < 0.001);
+            if (validKey && isTool) {
                 // 顶栏按钮防鬼影校验：若按钮纸面色与外侧缝隙几乎一致且非彩色 Logo，说明当前处于候选词态而非按钮。
-                float3 outer = sampleContent(float2(box.x, min(size.y - 2.0, box.y + box.w + 4.0 * scale)));
+                float3 outer = sampleContent(float2(probeBox.x, min(size.y - 2.0, box.y + box.w + 4.0 * scale)));
                 if (length(paint - outer) < 0.025 && chromaOf(paint) < 0.08) {
                     validKey = false;
                 }
@@ -485,8 +522,9 @@ half4 main(float2 p) {
     plate = mix(plate, float4(1.0), 0.085 * ring * shine);
 
     if (hasLens) {
-        return half4(lens(q - box.xy, box.zw, capRadius, scale, c, paint, photoBlend,
-                          keyKind, plate, push, glow, profile) * cover);
+        float4 lensOut = lens(q - box.xy, box.zw, capRadius, scale, c, paint, photoBlend,
+                              keyKind, plate, push, glow, profile);
+        return half4(mix(plate, lensOut, toolMask) * cover);
     }
 
     // 通用无硬编码自适应轮廓路径（功能区九宫格、工具栏非按钮区、未映射面板或反射降级时使用）。
@@ -495,16 +533,19 @@ half4 main(float2 p) {
     float lum = luma(c);
     float chroma = chromaOf(c);
     float neutral = neutralInk(c);
-    float face = max(adaptiveCap(lum, base, night), neutral * (1.0 - night) * step(0.19, uv.y));
+    float headerUv = clamp(size.x * 0.159 / max(size.y, 1.0), 0.16, 0.24);
+    float face = max(adaptiveCap(lum, base, night), neutral * (1.0 - night) * step(headerUv, uv.y));
     float lightInk = mix(1.0 - smoothstep(0.25, 0.705, lum), clamp((0.985 - lum) * 1.145, 0.0, 1.0), neutral);
     lightInk += 0.20 * lightInk * (1.0 - lightInk);
-    if (roundBottom < 0.5 && uv.y < 0.19 && chroma < 0.068 && night < 0.1) {
-        float strip = luma(float3(content.eval(float2(0.003 * size.x, p.y)).rgb));
-        lightInk = clamp((strip - lum) / max(0.35, strip - 0.095), 0.0, 1.0);
-        face *= smoothstep(strip, strip + 0.062, lum);
+    if (roundBottom < 0.5 && uv.y < headerUv && chroma < 0.068 && night < 0.1) {
+        // 严格使用非滚动底板基准 base，避免首选词白底或黑字滑过左边缘 x=3px 时整行闪暗/闪白。
+        lightInk = clamp((base - lum) / max(0.35, base - 0.095), 0.0, 1.0);
+        face *= smoothstep(base, base + 0.062, lum);
+        // 已有动态键帽映射时，柔化顶栏兜底亮块强度，避免起滑瞬间按压候选词白底闪出刺眼纯白方块。
+        if (hasKeyMap > 0.5 && toolTransition < 0.5) face *= 0.26;
     }
     float ink = mix(lightInk, smoothstep(max(0.37, base + 0.20), 0.79, lum), night);
-    if (night > 0.9 && uv.y < 0.19 && chroma < 0.068) {
+    if (night > 0.9 && uv.y < headerUv && chroma < 0.068) {
         ink = clamp((lum - base) / max(0.35, 0.91 - base), 0.0, 1.0);
         face = 0.0;
     }
@@ -550,6 +591,6 @@ half4 main(float2 p) {
     alpha = mix(alpha, 1.0, colorWeight);
     float4 painted = roundBottom > 0.5
             ? float4(rgb, alpha)
-            : suggestion(q, c, lum, night, float4(rgb, alpha), plate);
+            : suggestion(q, c, lum, base, night, float4(rgb, alpha), plate);
     return half4(painted * cover);
 }

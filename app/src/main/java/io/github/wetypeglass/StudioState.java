@@ -28,7 +28,11 @@ final class StudioState {
     void apply(ThemeSettings value) {
         theme = value;
         if (theme.mode != GlassStyle.AUTO) light = theme.mode == GlassStyle.LIGHT;
-        paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
+        paintings = isPainting(current().gradient);
+    }
+
+    private static boolean isPainting(int gradient) {
+        return gradient >= GlassStyle.FIRST_PAINTING && gradient < GlassStyle.WALLPAPER;
     }
 
     /** 应用精选主题的浅深外观与动效，同时保留用户当前的跟随/固定模式。 */
@@ -43,7 +47,7 @@ final class StudioState {
 
     void select(boolean light) {
         if (theme.mode == GlassStyle.AUTO) this.light = light;
-        paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
+        paintings = isPainting(current().gradient);
     }
 
     void copyToOther() {
@@ -58,7 +62,9 @@ final class StudioState {
         GlassStyle s = current();
         update(new GlassStyle(s.mode, s.transparency, s.blur, s.roundness, s.shine, s.accent,
                 preset, s.strength, hue1, hue2, s.gravity, s.optics));
-        paintings = current().gradient >= GlassStyle.FIRST_PAINTING;
+        if (preset != GlassStyle.WALLPAPER && preset != GlassStyle.CUSTOM) {
+            paintings = isPainting(preset);
+        }
     }
 
     void adjust(Dial dial, int value) {

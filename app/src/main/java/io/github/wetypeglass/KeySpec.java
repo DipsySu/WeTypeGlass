@@ -22,8 +22,14 @@ final class KeySpec {
     final int kind;
     final String id;
     final boolean pressable;
+    final boolean scrolledTool;
 
     KeySpec(int left, int top, int right, int bottom, int kind, String id, boolean pressable) {
+        this(left, top, right, bottom, kind, id, pressable, false);
+    }
+
+    KeySpec(int left, int top, int right, int bottom, int kind, String id,
+            boolean pressable, boolean scrolledTool) {
         this.left = left;
         this.top = top;
         this.right = right;
@@ -31,6 +37,7 @@ final class KeySpec {
         this.kind = kind;
         this.id = id == null ? "" : id;
         this.pressable = pressable;
+        this.scrolledTool = scrolledTool;
     }
 
     int width() {
@@ -77,9 +84,15 @@ final class KeySpec {
 
     /** 计算键帽列表的布局指纹，布局未变时跳过查找图重绘。 */
     static long layoutHash(List<KeySpec> keys, int sheetWidth, int sheetHeight) {
+        return layoutHash(keys, sheetWidth, sheetHeight, 0, sheetWidth);
+    }
+
+    static long layoutHash(List<KeySpec> keys, int sheetWidth, int sheetHeight, int toolClipL, int toolClipR) {
         long h = 0x9E3779B97F4A7C15L;
         h = mix(h, sheetWidth);
         h = mix(h, sheetHeight);
+        h = mix(h, toolClipL);
+        h = mix(h, toolClipR);
         h = mix(h, keys == null ? 0 : keys.size());
         if (keys != null) {
             for (int i = 0; i < keys.size(); i++) {
@@ -88,7 +101,7 @@ final class KeySpec {
                 h = mix(h, k.top);
                 h = mix(h, k.right);
                 h = mix(h, k.bottom);
-                h = mix(h, k.kind);
+                h = mix(h, (k.kind << 1) | (k.scrolledTool ? 1 : 0));
             }
         }
         return h;

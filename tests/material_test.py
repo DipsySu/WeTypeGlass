@@ -24,6 +24,7 @@ KIND_DELETE = 5
 KIND_SPACE = 6
 
 FLAG_PRESSABLE = 1 << 0
+FLAG_SCROLLED_TOOL = 1 << 1
 
 
 def shader_source(name):
@@ -160,8 +161,8 @@ def pack_pair12(a, b):
     return ((ca >> 4) & 0xFF, ((ca & 0xF) << 4) | ((cb >> 8) & 0xF), cb & 0xFF, 255)
 
 
-def build_key_maps(keys):
-    """Mirror KeyLayoutMap.java: 10px/cell grid + 12-bit exact pixel table."""
+def build_key_maps(keys, tool_clip=(0, 4096)):
+    """Mirror KeyLayoutMap.java: 10px/cell grid + 12-bit exact pixel table + toolbar viewport clip."""
     if not keys:
         empty = np.zeros((1, 1, 4), np.uint8)
         empty[0, 0, 3] = 255
@@ -174,24 +175,34 @@ def build_key_maps(keys):
     table = np.zeros((TABLE_H, TABLE_W, 4), np.uint8)
     table[:, :, 3] = 255
 
+    clip_l, clip_r = int(tool_clip[0]), int(tool_clip[1])
     # Pass 1: padded shadow halo + exact pixel coordinates
     for i, k in enumerate(keys):
-        l, t, r, b, kind, pressable = k
+        l, t, r, b, kind, pressable = k[:6]
+        scrolled = bool(k[6]) if len(k) > 6 else False
         idx = i + 1
-        flags = FLAG_PRESSABLE if pressable else 0
-        gl, gt = max(0, (l - 8) // CELL_PX), max(0, (t - 8) // CELL_PX)
-        gr, gb = min(GRID_W - 1, (r + 8) // CELL_PX), min(GRID_H - 1, (b + 8) // CELL_PX)
+        flags = (FLAG_PRESSABLE if pressable else 0) | (FLAG_SCROLLED_TOOL if scrolled else 0)
+        draw_l = max(clip_l, l) if scrolled else l
+        draw_r = min(clip_r, r) if scrolled else r
+        pad = 2 if scrolled else 8
+        gl, gt = max(0, (draw_l - pad) // CELL_PX), max(0, (t - 8) // CELL_PX)
+        gr, gb = min(GRID_W - 1, (draw_r + pad) // CELL_PX), min(GRID_H - 1, (b + 8) // CELL_PX)
         grid[gt : gb + 1, gl : gr + 1] = [idx, kind, flags, 255]
-        table[0, idx] = pack_pair12(l, t)
-        table[1, idx] = pack_pair12(r, b)
+        table[0, idx] = pack_pair12(max(0, l), max(0, t))
+        table[1, idx] = pack_pair12(max(0, r), max(0, b))
 
     # Pass 2: exact key interiors overwrite adjacent shadow halos
     for i, k in enumerate(keys):
-        l, t, r, b, kind, pressable = k
+        l, t, r, b, kind, pressable = k[:6]
+        scrolled = bool(k[6]) if len(k) > 6 else False
         idx = i + 1
-        flags = FLAG_PRESSABLE if pressable else 0
-        gl, gt = max(0, l // CELL_PX), max(0, t // CELL_PX)
-        gr, gb = min(GRID_W - 1, max(gl, (r - 1) // CELL_PX)), min(GRID_H - 1, max(gt, (b - 1) // CELL_PX))
+        flags = (FLAG_PRESSABLE if pressable else 0) | (FLAG_SCROLLED_TOOL if scrolled else 0)
+        draw_l = max(clip_l, l) if scrolled else l
+        draw_r = min(clip_r, r) if scrolled else r
+        if draw_r <= draw_l:
+            continue
+        gl, gt = max(0, draw_l // CELL_PX), max(0, t // CELL_PX)
+        gr, gb = min(GRID_W - 1, max(gl, (draw_r - 1) // CELL_PX)), min(GRID_H - 1, max(gt, (b - 1) // CELL_PX))
         grid[gt : gb + 1, gl : gr + 1] = [idx, kind, flags, 255]
 
     grid_img = skia.Image.fromarray(grid, **RGBA)
@@ -229,10 +240,12 @@ def render(
     backspace_pose=(0.0, 0.0, 0.0, 0.0),
     tool_transition=0.0,
     round_bottom=0.0,
+    tool_clip=None,
 ):
     height, width = original.shape[:2]
     image = skia.Image.fromarray(original, **RGBA)
-    grid_shader, table_shader, has_map = build_key_maps(keys)
+    clip_bounds = tool_clip if tool_clip is not None else (0.0, float(width))
+    grid_shader, table_shader, has_map = build_key_maps(keys, clip_bounds)
 
     builder = skia.RuntimeShaderBuilder(EFFECT)
     builder.setChild("content", image.makeShader())
@@ -254,6 +267,7 @@ def render(
     builder.setUniform("hasKeyMap", float(has_map))
     builder.setUniform("toolTransition", float(tool_transition))
     builder.setUniform("roundBottom", float(round_bottom))
+    builder.setUniform("toolClip", [float(clip_bounds[0]), float(clip_bounds[1])])
     builder.setUniform("gradient", float(gradient))
     builder.setUniform("strength", strength / 100.0)
     builder.setUniform("pattern", float(pattern))
@@ -476,6 +490,84 @@ def check_candidate_no_ghost_and_tool_anti_black():
     # Clean corner of tool button must remain bright white glass, never black!
     assert luma(out_tool[112, 520]) > 195, "toolbar button with corner-hitting dark icon must not invert to black"
 
+    # 3. Candidate horizontal scroll anti-white-flash regression:
+    #    When scrolling candidate strokes cross x=3px (0.003*w) and x=25px (0.023*w),
+    #    neither suggestion() nor the header strip fallback may flash bright white across the bar!
+    scroll_cand = np.full((h, w, 4), [232, 235, 240, 255], np.uint8)
+    draw_rect(scroll_cand, 40, 180, 220, 320, [254, 254, 254, 255])
+    # Dark scrolling character crossing the very left edge (x=0..40, y=68..126)
+    draw_rect(scroll_cand, 0, 68, 40, 126, [22, 22, 22, 255])
+    # Baseline without left-edge dark stroke vs with dark stroke at (500, 96)
+    clean_cand = np.full((h, w, 4), [232, 235, 240, 255], np.uint8)
+    draw_rect(clean_cand, 40, 180, 220, 320, [254, 254, 254, 255])
+    ref_px = render(clean_cand, True, 0, keys=[kb_key], daylight=True, gradient=4,
+                    clip=(485, 80, 515, 112))[96, 500]
+    scr_px = render(scroll_cand, True, 0, keys=[kb_key], daylight=True, gradient=4,
+                    clip=(485, 80, 515, 112))[96, 500]
+    assert abs(luma(scr_px) - luma(ref_px)) < 3.0, (
+        f"candidate scroll flashed white when glyph crossed left edge: ref={ref_px}, scr={scr_px}"
+    )
+
+    # 3b. Candidate horizontal scroll anti-dark-flash regression:
+    #     When the white primary suggestion pill crosses x=3px (0.003*w), the rest of the strip must NOT darken!
+    pill_edge = clean_cand.copy()
+    draw_rect(pill_edge, 0, 62, 160, 142, [254, 254, 254, 255])
+    edge_px = render(pill_edge, True, 0, keys=[kb_key], daylight=True, gradient=4,
+                     clip=(485, 80, 515, 112))[96, 500]
+    assert abs(luma(edge_px) - luma(ref_px)) < 3.0, (
+        f"candidate strip flashed dark when white pill crossed x=3px: ref={ref_px}, edge={edge_px}"
+    )
+
+    # 3c. Candidate touch-down press-highlight isolation regression:
+    #     Pressing a non-primary candidate on the right (x=840..940) while primary pill is on the left
+    #     must NOT trigger suggestion() white glass brick on the pressed word.
+    pressed_cand = cand.copy()
+    draw_rect(pressed_cand, 840, 62, 940, 142, [254, 254, 254, 255])
+    pressed_px = render(pressed_cand, True, 0, keys=[kb_key], daylight=True, gradient=4,
+                        clip=(870, 80, 910, 112))[96, 890]
+    assert luma(pressed_px) < luma(ref_px) + 18.0, (
+        f"pressed right-side candidate flashed harsh white brick: ref={ref_px}, pressed={pressed_px}"
+    )
+
+    # 3d. Expanded candidate panel vertical-scroll anti-full-screen-white-flash regression:
+    #     Both dark glyphs crossing center (0.50, 0.215) AND 1px horizontal divider lines simultaneously
+    #     crossing right-margin sample rows (0.30 & 0.66) must NOT destabilize hostBase()!
+    exp_clean = np.full((h, w, 4), [244, 246, 250, 255], np.uint8)
+    draw_rect(exp_clean, 0, 140, 180, h, [230, 234, 240, 255])  # left pinyin sidebar
+    exp_glyph = exp_clean.copy()
+    draw_rect(exp_glyph, 500, 150, 580, 200, [20, 20, 20, 255])  # dark kanji crossing (0.50, 0.215)
+    y_div1 = int(round(h * 0.30))
+    y_div2 = int(round(h * 0.66))
+    draw_rect(exp_glyph, 180, y_div1, w, y_div1 + 2, [214, 218, 224, 255])  # 2px row divider at 0.30
+    draw_rect(exp_glyph, 180, y_div2, w, y_div2 + 2, [214, 218, 224, 255])  # 2px row divider at 0.66
+    exp_ref = render(exp_clean, False, 0, keys=None, daylight=True, gradient=4,
+                     clip=(640, 420, 680, 460))[440, 660]
+    exp_scr = render(exp_glyph, False, 0, keys=None, daylight=True, gradient=4,
+                     clip=(640, 420, 680, 460))[440, 660]
+    assert abs(luma(exp_scr) - luma(exp_ref)) < 3.0, (
+        f"expanded candidate panel flashed white on glyph/divider crossing: ref={exp_ref}, scr={exp_scr}"
+    )
+
+    # 4. Toolbar seamless viewport clip regression:
+    #    A scrolled capsule [80..336] clipped to toolClip=(154, 1080) must render frosted glass at x=240
+    #    while leaving the margin outside toolClip (x=135, next to left logo) completely untouched!
+    clip_img = np.full((h, w, 4), [228, 232, 238, 255], np.uint8)
+    draw_rect(clip_img, 154, 40, 336, 130, [254, 254, 254, 255])
+    draw_rect(clip_img, 40, 180, 220, 320, [254, 254, 254, 255])
+    scrolled_capsule = (80, 40, 336, 130, KIND_TOOL, False, True)
+    out_clip = render(
+        clip_img, True, 0, keys=[scrolled_capsule, kb_key], tool_clip=(154, 1080),
+        daylight=True, gradient=4, clip=[(125, 75, 150, 95), (225, 75, 255, 95)],
+    )
+    out_plain = render(
+        clip_img, True, 0, keys=[kb_key], tool_clip=(154, 1080),
+        daylight=True, gradient=4, clip=(125, 75, 150, 95),
+    )
+    assert luma(out_clip[85, 240]) > 205, "visible half of scrolled toolbar capsule must stay frosted glass"
+    assert abs(luma(out_clip[85, 135]) - luma(out_plain[85, 135])) < 2.0, (
+        "scrolled toolbar capsule must never bleed outside toolClip onto logo margin"
+    )
+
 
 def check_gradients_finishes_and_plate():
     w, h = 420, 320
@@ -488,6 +580,12 @@ def check_gradients_finishes_and_plate():
     tinted = render(img, True, 0, keys=[key], daylight=True, gradient=4, strength=85, finish=2,
                     tilt=(0.15, -0.10), clip=patch_clip)[90:190, 50:170]
     assert np.mean(np.abs(base.astype(float) - tinted.astype(float))) > 8.0, "gradient + finish must visibly style glass"
+
+    # Wallpaper dynamic Monet preset (gradient=19) renders cleanly in both light & dark modes
+    wall_light = render(img, True, 0, keys=[key], daylight=True, gradient=19, strength=80, clip=patch_clip)[90:190, 50:170]
+    wall_dark = render(img, True, 0, keys=[key], daylight=False, gradient=19, strength=80, clip=patch_clip)[90:190, 50:170]
+    assert np.mean(np.abs(base.astype(float) - wall_light.astype(float))) > 5.0, "wallpaper preset must tint light glass"
+    assert luma(wall_dark[40, 40]) < 150, "wallpaper preset dark mode must keep dark frosted glass"
 
     plate_dock = render_plate(420, 300, round_bottom=0.0)
     plate_float = render_plate(420, 300, round_bottom=1.0)

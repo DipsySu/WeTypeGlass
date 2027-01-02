@@ -92,9 +92,10 @@ final class KeysTab {
     void bind(StudioState state, StudioUi ui, boolean backspaceIcon) {
         GlassStyle s = state.current();
         radiusSlider.bind(s.roundness, true);
-        String activeName = "主题色";
+        boolean followWallpaper = s.gradient == GlassStyle.WALLPAPER;
+        String activeName = followWallpaper ? "跟随壁纸" : "主题色";
         for (Swatch sw : swatches) {
-            boolean selected = s.accent == sw.color;
+            boolean selected = !followWallpaper && s.accent == sw.color;
             if (selected) activeName = sw.name;
             sw.target.setSelected(selected);
             sw.ring.setVisibility(selected ? View.VISIBLE : View.GONE);

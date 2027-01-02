@@ -25,6 +25,7 @@ final class KeyLayoutMap {
     static final int MAX_KEYS = 255;
 
     static final int FLAG_PRESSABLE = 1 << 0;
+    static final int FLAG_SCROLLED_TOOL = 1 << 1;
 
     private static BitmapShader emptyGridShader;
     private static BitmapShader emptyTableShader;
@@ -79,7 +80,7 @@ final class KeyLayoutMap {
     /**
      * 更新查找图；返回 true 表示内容发生变化，需重新绑定到着色器。
      */
-    boolean update(List<KeySpec> keys, int sheetWidth, int sheetHeight, long hash) {
+    boolean update(List<KeySpec> keys, int sheetWidth, int sheetHeight, int toolClipL, int toolClipR, long hash) {
         if (keys == null || keys.isEmpty() || sheetWidth <= 0 || sheetHeight <= 0) {
             boolean changed = hasKeys || lastHash != 0L;
             hasKeys = false;
@@ -95,33 +96,42 @@ final class KeyLayoutMap {
         Arrays.fill(tablePixels, emptyCode);
 
         int count = Math.min(keys.size(), MAX_KEYS);
-        // 第一遍：写入外扩 1 格（10px）的阴影归属区 + 写入精确整数像素坐标表
+        int clipMin = Math.max(0, toolClipL);
+        int clipMax = toolClipR > clipMin ? Math.min(sheetWidth, toolClipR) : sheetWidth;
+        // 第一遍：写入外扩阴影归属区 + 写入精确整数像素坐标表
         for (int i = 0; i < count; i++) {
             KeySpec k = keys.get(i);
             int idx = i + 1;
-            int flags = k.pressable ? FLAG_PRESSABLE : 0;
+            int flags = (k.pressable ? FLAG_PRESSABLE : 0)
+                    | (k.scrolledTool ? FLAG_SCROLLED_TOOL : 0);
             int code = 0xFF000000 | (idx << 16) | ((k.kind & 0xFF) << 8) | (flags & 0xFF);
 
-            int gl = Math.max(0, (k.left - 8) / CELL_PX);
+            int drawL = k.scrolledTool ? Math.max(clipMin, k.left) : k.left;
+            int drawR = k.scrolledTool ? Math.min(clipMax, k.right) : k.right;
+            int gl = Math.max(0, (drawL - (k.scrolledTool ? 2 : 8)) / CELL_PX);
             int gt = Math.max(0, (k.top - 8) / CELL_PX);
-            int gr = Math.min(GRID_W - 1, (k.right + 8) / CELL_PX);
+            int gr = Math.min(GRID_W - 1, (drawR + (k.scrolledTool ? 2 : 8)) / CELL_PX);
             int gb = Math.min(GRID_H - 1, (k.bottom + 8) / CELL_PX);
             fillRect(gridPixels, gl, gt, gr, gb, code);
 
-            tablePixels[idx] = packPair12(k.left, k.top);
-            tablePixels[TABLE_W + idx] = packPair12(k.right, k.bottom);
+            tablePixels[idx] = packPair12(Math.max(0, k.left), Math.max(0, k.top));
+            tablePixels[TABLE_W + idx] = packPair12(Math.max(0, k.right), Math.max(0, k.bottom));
         }
 
         // 第二遍：以精确键帽主体覆写，确保任何键帽内部像素 100% 属于自身不被邻键阴影区抢占。
         for (int i = 0; i < count; i++) {
             KeySpec k = keys.get(i);
             int idx = i + 1;
-            int flags = k.pressable ? FLAG_PRESSABLE : 0;
+            int flags = (k.pressable ? FLAG_PRESSABLE : 0)
+                    | (k.scrolledTool ? FLAG_SCROLLED_TOOL : 0);
             int code = 0xFF000000 | (idx << 16) | ((k.kind & 0xFF) << 8) | (flags & 0xFF);
 
-            int gl = Math.max(0, k.left / CELL_PX);
+            int drawL = k.scrolledTool ? Math.max(clipMin, k.left) : k.left;
+            int drawR = k.scrolledTool ? Math.min(clipMax, k.right) : k.right;
+            if (drawR <= drawL) continue;
+            int gl = Math.max(0, drawL / CELL_PX);
             int gt = Math.max(0, k.top / CELL_PX);
-            int gr = Math.min(GRID_W - 1, Math.max(gl, (k.right - 1) / CELL_PX));
+            int gr = Math.min(GRID_W - 1, Math.max(gl, (drawR - 1) / CELL_PX));
             int gb = Math.min(GRID_H - 1, Math.max(gt, (k.bottom - 1) / CELL_PX));
             fillRect(gridPixels, gl, gt, gr, gb, code);
         }

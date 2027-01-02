@@ -44,11 +44,12 @@ final class MistArtwork extends Drawable {
     private MistArtwork(int preset, GlassStyle style, float radius, boolean sky, boolean light) {
         this.radius = radius;
         boolean painting = preset >= GlassStyle.FIRST_PAINTING;
-        int[] p = painting ? GradientPalette.COLORS[preset]
+        int[] p = preset == GlassStyle.WALLPAPER ? GradientPalette.monetStops()
+                : painting ? GradientPalette.COLORS[preset]
                 : preset == GlassStyle.CUSTOM ? style.customStops() : ART[preset];
         id = preset;
         if (sky) {
-            // Dissolve the same colours into the page, with a quiet band behind the title.
+            // 将当前渐变柔和溶入页首背景，标题区保留通透浅/深过渡带。
             float amount = preset==0 ? 0 : (light ? .63f : .27f)*style.strength/100f;
             int neutral = light ? 0xfff1f3fa : 0xff151e2b;
             int left = mix(neutral,p[1],amount), center = mix(neutral,p[2],amount);

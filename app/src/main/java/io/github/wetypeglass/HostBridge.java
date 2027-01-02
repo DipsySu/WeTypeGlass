@@ -31,8 +31,8 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     static final int PROBE_ADAPTIVE_SKIN = GlassStatus.PROBE_ADAPTIVE_SKIN;
 
     record Snapshot(List<KeySpec> keys, KeySpec deleteKey, long hash, int probeFlags,
-                    boolean hasKeyboardKeys, boolean hasToolbarKeys) {
-        static final Snapshot EMPTY = new Snapshot(Collections.emptyList(), null, 0L, 0, false, false);
+                    boolean hasKeyboardKeys, boolean hasToolbarKeys, int toolClipLeft, int toolClipRight) {
+        static final Snapshot EMPTY = new Snapshot(Collections.emptyList(), null, 0L, 0, false, false, 0, 0);
     }
 
     private static final Map<Class<?>, SelfDrawSchema> SCHEMAS = new ConcurrentHashMap<>();
@@ -204,6 +204,8 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         }
 
         boolean hasToolbarKeys = false;
+        int toolClipLeft = 0;
+        int toolClipRight = sheetW;
         toolbarScroller = null;
         lastHeaderCandidateMode = false;
         lastToolbarScrollerShown = false;
@@ -218,7 +220,10 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             lastHeaderCandidateMode = isHeaderInCandidateMode(frame, originLeft, originTop, sheetW, maxHeaderY);
             if (!lastHeaderCandidateMode) {
                 int before = collected.size();
-                collectToolbarButtons(frame, originLeft, originTop, sheetW, maxHeaderY, collected);
+                int[] scrollerClip = {0, sheetW};
+                collectToolbarButtons(frame, originLeft, originTop, sheetW, maxHeaderY, scrollerClip, collected);
+                toolClipLeft = scrollerClip[0];
+                toolClipRight = scrollerClip[1];
                 if (collected.size() > before) {
                     hasToolbarKeys = true;
                     flags |= PROBE_TOOLBAR;
@@ -227,9 +232,10 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             }
         }
 
-        long hash = KeySpec.layoutHash(collected, sheetW, sheetH);
+        long hash = KeySpec.layoutHash(collected, sheetW, sheetH, toolClipLeft, toolClipRight);
         Snapshot next = new Snapshot(
-                Collections.unmodifiableList(collected), deleteSpec, hash, flags, hasKbKeys, hasToolbarKeys);
+                Collections.unmodifiableList(collected), deleteSpec, hash, flags,
+                hasKbKeys, hasToolbarKeys, toolClipLeft, toolClipRight);
         return updateSnapshot(next, notifyIfChanged);
     }
 
@@ -595,14 +601,15 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         return name.contains("RecyclerView") || g.canScrollHorizontally(1) || g.canScrollHorizontally(-1);
     }
 
-    /** 仅在常规工具栏态下动态采集顶栏按钮，绝不采集 TextView 或无背景候选词容器。 */
+    /** 仅在常规工具栏态下动态采集顶栏按钮，记录滚动视口边界以支持滑出半截按钮的无缝玻璃裁切。 */
     private void collectToolbarButtons(View root, int originLeft, int originTop,
-                                       int sheetW, int maxHeaderY, List<KeySpec> out) {
-        walkToolbar(root, originLeft, originTop, sheetW, maxHeaderY, 0, sheetW, 0, out);
+                                       int sheetW, int maxHeaderY, int[] scrollerClip, List<KeySpec> out) {
+        walkToolbar(root, originLeft, originTop, sheetW, maxHeaderY, 0, sheetW, false, scrollerClip, 0, out);
     }
 
     private void walkToolbar(View v, int originLeft, int originTop, int sheetW, int maxHeaderY,
-                             int clipL, int clipR, int depth, List<KeySpec> out) {
+                             int clipL, int clipR, boolean inScroller, int[] scrollerClip,
+                             int depth, List<KeySpec> out) {
         if (depth > 12 || !v.isShown() || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.25f) {
             return;
         }
@@ -621,10 +628,16 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
 
         int nextClipL = clipL;
         int nextClipR = clipR;
+        boolean nextInScroller = inScroller;
         if (v instanceof ViewGroup g && h <= maxHeaderY + 10 && isHorizontalScroller(g)) {
-            if (toolbarScroller == null) toolbarScroller = g;
+            if (toolbarScroller == null) {
+                toolbarScroller = g;
+                scrollerClip[0] = Math.max(0, l);
+                scrollerClip[1] = Math.min(sheetW, r);
+            }
             nextClipL = Math.max(clipL, l);
             nextClipR = Math.min(clipR, r);
+            nextInScroller = true;
         }
 
         int minDim = Math.max(24, Math.round(maxHeaderY * 0.34f));
@@ -639,15 +652,20 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
                 int ct = Math.max(0, t);
                 int cr = Math.min(nextClipR, r);
                 int cb = Math.min(maxHeaderY, b);
-                if (cr - cl >= w * 0.70f && cb - ct >= minDim
+                // 滚动区内的按钮保留真实未裁切圆角几何，由着色器按 toolClip 视口无缝裁切；非滚动按钮要求完整可见。
+                float minVisible = nextInScroller ? Math.max(16f, w * 0.20f) : w * 0.70f;
+                if (cr - cl >= minVisible && cb - ct >= minDim
                         && !overlapsExisting(out, cl, ct, cr, cb)) {
-                    out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_TOOL, "tool_capsule", false));
+                    int specL = nextInScroller ? Math.max(0, l) : cl;
+                    int specR = nextInScroller ? Math.min(4095, r) : cr;
+                    out.add(new KeySpec(specL, ct, specR, cb, KeySpec.KIND_TOOL, "tool_capsule",
+                            false, nextInScroller));
                 }
                 return;
             }
             for (int i = 0; i < group.getChildCount(); i++) {
                 walkToolbar(group.getChildAt(i), originLeft, originTop, sheetW, maxHeaderY,
-                        nextClipL, nextClipR, depth + 1, out);
+                        nextClipL, nextClipR, nextInScroller, scrollerClip, depth + 1, out);
             }
             return;
         }
@@ -659,7 +677,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             int cb = Math.min(maxHeaderY, b);
             if (cr - cl >= w * 0.75f && cb - ct >= minDim
                     && !overlapsExisting(out, cl, ct, cr, cb)) {
-                out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_TOOL, "tool_logo", false));
+                out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_TOOL, "tool_logo", false, false));
             }
         }
     }

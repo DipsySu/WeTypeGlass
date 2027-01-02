@@ -422,7 +422,7 @@ final class KeyboardPreview extends View {
         int paper = source ? 0xffe0e1e6 : light ? 0xffd9dce0 : 0xff0f1010;
         int cap = source ? 0xfffcfcfc : light ? 0xeaffffff : 0x2affffff;
         int ink = source || light ? 0xff191919 : 0xffededed;
-        int accent = source ? 0xff26a86b : style.accent;
+        int accent = source ? 0xff26a86b : GradientPalette.effectiveAccent(style, light);
         paint.setColor(paper);
         if (!source) paint.setAlpha(255 - Math.round(style.transmission() * (light ? 66f : 111f)));
         c.drawRect(0, 0, WIDTH, HEIGHT, paint);

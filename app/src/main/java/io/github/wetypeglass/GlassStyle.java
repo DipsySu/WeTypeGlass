@@ -6,8 +6,9 @@ import java.util.Objects;
 final class GlassStyle {
     static final int AUTO = 0, LIGHT = 1, DARK = 2;
     // 持久化在设置、收藏与 .wtg 主题文件中的渐变编号。
-    static final int MAX_GRADIENT = 18, CUSTOM = 8;
+    static final int MAX_GRADIENT = 19, CUSTOM = 8;
     static final int FIRST_PAINTING = 9;
+    static final int WALLPAPER = 19;
     static final int DEFAULT_HUE1 = 200, DEFAULT_HUE2 = 320;
     static final int DEFAULT_GRADIENT_STRENGTH = 75;
     static final GlassStyle DEFAULT = new GlassStyle(AUTO, 44, 23, 8, 50, 0xff07c160,
@@ -115,11 +116,7 @@ final class GlassStyle {
         return Math.min(high, Math.max(low, value));
     }
 
-    /**
-     * The four stops of the user's gradient, pale like the Glacier and Wisteria
-     * presets it shares a pattern with: white, the first hue, the hue halfway
-     * round the shorter arc, and the second hue.
-     */
+    /** 自定义双色渐变的四色色标：白底、起始色、短弧中点色与结束色。 */
     int[] customStops() {
         int arc = ((hue2 - hue1 + 540) % 360) - 180;
         int middle = (hue1 + arc / 2 + 360) % 360;

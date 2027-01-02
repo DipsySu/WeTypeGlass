@@ -11,6 +11,7 @@ final class PlateMaterial {
     private int width;
     private int height;
     private int top;
+    private int monetRev;
     private float radius;
     private boolean blur;
     private boolean light;
@@ -20,15 +21,17 @@ final class PlateMaterial {
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style, boolean roundBottom) {
+        int rev = style.gradient == GlassStyle.WALLPAPER ? GradientPalette.monetRevision() : 0;
         if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light
-                && this.roundBottom == roundBottom && style.equals(this.style)) {
+                && this.roundBottom == roundBottom && this.monetRev == rev && style.equals(this.style)) {
             return rest;
         }
         configure(width, height, top, radius, blur, light, style, roundBottom);
         this.width = width;
         this.height = height;
         this.top = top;
+        this.monetRev = rev;
         this.radius = radius;
         this.blur = blur;
         this.light = light;
