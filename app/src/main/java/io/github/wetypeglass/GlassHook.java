@@ -24,11 +24,10 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
-/** 挂载微信输入法窗口生命周期（含悬浮键盘 PopupWindow）、光标文本外观回调与签名受限实时换肤广播接收器。 */
+/** 挂载微信输入法窗口生命周期（自动适配任意 InputMethodService 子类与悬浮键盘 PopupWindow）、光标外观与实时换肤广播。 */
 public final class GlassHook implements IXposedHookLoadPackage {
     static final String TAG = "WeTypeGlass";
     private static final String PKG = "com.tencent.wetype";
-    private static final String SERVICE = "com.tencent.wetype.plugin.hld.WxHldService";
     private InputMethodService activeService;
     private GlassSession current;
     private final ArrayMap<View, GlassSession> floatingSessions = new ArrayMap<>();
@@ -40,8 +39,7 @@ public final class GlassHook implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam app) {
-        if (Build.VERSION.SDK_INT < 33 || !PKG.equals(app.packageName)
-                || !(PKG + ":hld").equals(app.processName)) return;
+        if (Build.VERSION.SDK_INT < 33 || !PKG.equals(app.packageName)) return;
         listen("setInputView", View.class);
         listen("showWindow", boolean.class);
         listen("onWindowShown");
@@ -168,11 +166,9 @@ public final class GlassHook implements IXposedHookLoadPackage {
             XposedBridge.hookMethod(method, new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
-                    if (p.hasThrowable() || !SERVICE.equals(p.thisObject.getClass().getName())) return;
+                    if (p.hasThrowable() || !(p.thisObject instanceof InputMethodService ime)) return;
                     try {
-                        if (p.thisObject instanceof InputMethodService ime) {
-                            activeService = ime;
-                        }
+                        activeService = ime;
                         if (name.equals("onConfigurationChanged")) {
                             if (current != null) current.schedule();
                             scheduleFloating();
@@ -191,7 +187,7 @@ public final class GlassHook implements IXposedHookLoadPackage {
                                 programs.clear();
                             }
                         } else {
-                            attach((InputMethodService) p.thisObject);
+                            attach(ime);
                         }
                     } catch (Throwable e) {
                         programs.clear();

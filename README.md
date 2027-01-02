@@ -8,7 +8,7 @@
 
 **[下载 2.5.1 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/15-2.5.1/WeTypeGlass-2.5.1.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [主题画廊](https://github.com/DipsySu/WeTypeGlass/blob/main/gallery/README.md) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
 
-<sub>Android 13+　·　LSPosed　·　微信输入法默认皮肤</sub>
+<sub>Android 13+　·　LSPosed　·　微信输入法（动态键帽几何与自适应纸色）</sub>
 
 <p>
   <img src="docs/images/light-green.png" width="48%" alt="浅色键盘，原色玻璃，微信绿首选词">
@@ -135,7 +135,7 @@ Android 14 及以上会尝试根据输入框的正文颜色判断背景，浅色
 
 ## 兼容性与隐私
 
-**已实测**　OPPO Find X9 Pro（PLG110，ColorOS 17 / Android 17）、Xiaomi 13（Android 17），微信输入法 4.0.2（60201），默认皮肤、竖屏 26 键、数字面板及表情/贴纸富媒体隔离。2.5.1 的单手键帽、工具栏与可选退格反馈也已合入；其他机型、输入法版本、自定义皮肤、横屏和手写布局仍待进一步验证。[查看渲染与性能验证说明](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/OPTICS_VALIDATION.md)
+**已实测**　Xiaomi 13（Android 17）微信输入法 4.0.2（60201）下已实测动态键帽查找图与纸色自适应：竖屏自定义高度九宫格（`1080 × 788`）、数字键盘、横屏悬浮键盘、顶栏圆形与胶囊按钮、表情/贴纸富媒体隔离及设置页预览均已验证；OPPO Find X9 Pro（ColorOS 17 / Android 17）已覆盖 2.5.1 竖屏 26 键、单手键盘与工具栏。其他机型、未来微信输入法新版本与高纹理照片壁纸皮肤仍待持续实测。[查看渲染与性能验证说明](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/OPTICS_VALIDATION.md)
 
 雾光是独立的第三方外观模块。键位、触摸范围和候选排序沿用微信输入法的设置。模块不记录输入内容、按键或剪贴板，不截屏，无网络和存储权限。配色与收藏保存在本机，重力感应读数不保存、不上传。[查看隐私说明](https://github.com/DipsySu/WeTypeGlass/blob/main/listing/PRIVACY.md)
 

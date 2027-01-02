@@ -46,7 +46,7 @@ final class RuntimeStatusDialog {
             boolean active = StyleProvider.isModuleActivated(host);
             status.setText(!active ? "模块尚未在 LSPosed 启用，勾选微信输入法作用域并重载输入法后生效"
                     : !granted ? "已保存到本机，请确认已安装微信输入法"
-                    : "已启用免重载实时同步，更换主题即时生效，无需强停输入法");
+                    : "已启用动态结构探测与免重载热同步，适配微信输入法版本升级与任意尺寸");
         };
         SharedPreferences reports = StyleProvider.reports(host);
         SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
@@ -83,24 +83,25 @@ final class RuntimeStatusDialog {
             out.append("\n模块：输入法里运行的仍是旧版本（").append(s.module).append("），请重载微信输入法");
         } else if (s.backdrop == GlassStatus.SKIPPED) {
             out.append("\n键盘：").append(s.width).append(" × ").append(s.sheet)
-                    .append("，未套用玻璃（悬浮、全屏或过矮布局保持原样）");
+                    .append("，未套用玻璃（全屏或过矮布局保持原样）");
         } else if (s.backdrop == GlassStatus.FAILED) {
             out.append("\n键盘：").append(s.width).append(" × ").append(s.sheet)
                     .append("，玻璃效果未能启用");
         } else {
             out.append("\n键盘：").append(s.width).append(" × ").append(s.sheet)
-                    .append(s.fits() ? "，键位比例匹配" : "，键位比例不匹配，键帽沿用原轮廓");
+                    .append(s.hasProbe(GlassStatus.PROBE_KEY_MAP) ? "（动态键帽几何已接管）"
+                            : "（通用自适应轮廓）");
             out.append("\n背景：").append(s.backdrop == GlassStatus.BLURRED ? "系统模糊"
                     : s.backdrop == GlassStatus.CLEAR ? "未叠加系统模糊"
                     : "不透明底板，系统模糊未开启或不可用");
+            out.append("\n探测：").append(formatProbes(s));
         }
         try {
             PackageInfo ime = host.getPackageManager().getPackageInfo(StyleProvider.TARGET, 0);
-            out.append("\n气泡：微信输入法 ").append(ime.versionName)
-                    .append(ime.getLongVersionCode() == KeyBubbles.VERIFIED_HOST_VERSION
-                            ? "（精确适配）" : "（特征自动适配）");
+            out.append("\n宿主：微信输入法 ").append(ime.versionName)
+                    .append("（").append(ime.getLongVersionCode()).append(" · 动态适配）");
         } catch (Exception e) {
-            out.append("\n气泡：未找到微信输入法");
+            out.append("\n宿主：未找到微信输入法");
         }
         out.append("\n表情：富媒体分层隔离（氛围底板 + 原色表情包）");
         if (s != null && time > 0) {
@@ -108,5 +109,20 @@ final class RuntimeStatusDialog {
                     : DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS));
         }
         return out.toString();
+    }
+
+    private static String formatProbes(GlassStatus s) {
+        StringBuilder p = new StringBuilder();
+        appendProbe(p, "键帽", s.hasProbe(GlassStatus.PROBE_KEY_MAP));
+        appendProbe(p, "按压", s.hasProbe(GlassStatus.PROBE_PRESS_HOOK));
+        appendProbe(p, "退格", s.hasProbe(GlassStatus.PROBE_DELETE_KEY));
+        appendProbe(p, "顶栏", s.hasProbe(GlassStatus.PROBE_TOOLBAR));
+        appendProbe(p, "纸色", s.hasProbe(GlassStatus.PROBE_ADAPTIVE_SKIN));
+        return p.toString();
+    }
+
+    private static void appendProbe(StringBuilder out, String label, boolean ok) {
+        if (out.length() > 0) out.append("  ");
+        out.append(label).append(ok ? "✓" : "○");
     }
 }

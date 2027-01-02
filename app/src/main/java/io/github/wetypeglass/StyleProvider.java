@@ -237,7 +237,8 @@ public final class StyleProvider extends ContentProvider {
                 p.getInt("width", 0),
                 p.getInt("sheet", 0),
                 p.getInt("backdrop", 0),
-                p.getInt("module", 0));
+                p.getInt("module", 0),
+                p.getInt("probes", 0));
     }
 
     static long statusTime(Context context) {
@@ -262,6 +263,7 @@ public final class StyleProvider extends ContentProvider {
                         .putInt("sheet", s.sheet)
                         .putInt("backdrop", s.backdrop)
                         .putInt("module", s.module)
+                        .putInt("probes", s.probes)
                         .putLong("time", System.currentTimeMillis())
                         .apply();
             }

@@ -3,9 +3,12 @@ package io.github.wetypeglass;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 
-/** 键盘主玻璃着色器封装，复用编译后的 RuntimeShader 并缓存静止态快照。 */
+import java.util.List;
+
+/** 键盘主玻璃着色器封装：复用编译后的 RuntimeShader，管理双表键帽查找图与静止态快照缓存。 */
 final class GlassMaterial {
     private final RuntimeShader shader = new RuntimeShader(ShaderSources.GLASS_SHEET);
+    private final KeyLayoutMap layoutMap = new KeyLayoutMap();
 
     private float lastX = Float.NaN;
     private float lastY;
@@ -19,10 +22,13 @@ final class GlassMaterial {
     private float lastTurn;
     private float lastTravel;
     private float lastGone;
-    private float lastPanelHint = Float.NaN;
-    private float lastToolOffset = Float.NaN;
     private float lastToolTransition = Float.NaN;
     private float lastRoundBottom = Float.NaN;
+    private float lastHasKeyMap = Float.NaN;
+    private float lastDelX = Float.NaN;
+    private float lastDelY;
+    private float lastDelW;
+    private float lastDelH;
 
     private int width;
     private int height;
@@ -36,7 +42,10 @@ final class GlassMaterial {
     private RenderEffect unpressed;
 
     GlassMaterial() {
-        setHints(0f, -1f);
+        shader.setInputBuffer("keyGrid", KeyLayoutMap.emptyGrid());
+        shader.setInputBuffer("keyTable", KeyLayoutMap.emptyTable());
+        setHasKeyMap(false);
+        setDeleteBox(null);
         setToolTransition(0f);
         setRoundBottom(false);
     }
@@ -48,33 +57,20 @@ final class GlassMaterial {
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style) {
-        return resting(width, height, top, radius, blur, light, style, false, 0f, -1f, false);
-    }
-
-    RenderEffect resting(int width, int height, int top, float radius,
-                         boolean blur, boolean light, GlassStyle style, boolean icon) {
-        return resting(width, height, top, radius, blur, light, style, icon, 0f, -1f, false);
+        return resting(width, height, top, radius, blur, light, style, false, false);
     }
 
     RenderEffect resting(int width, int height, int top, float radius,
                          boolean blur, boolean light, GlassStyle style,
-                         boolean icon, float panelHint, float toolOffset) {
-        return resting(width, height, top, radius, blur, light, style, icon, panelHint, toolOffset, false);
-    }
-
-    RenderEffect resting(int width, int height, int top, float radius,
-                         boolean blur, boolean light, GlassStyle style,
-                         boolean icon, float panelHint, float toolOffset, boolean roundBottom) {
+                         boolean icon, boolean roundBottom) {
         float rb = roundBottom ? 1f : 0f;
         if (rest != null && this.width == width && this.height == height && this.top == top
                 && this.radius == radius && this.blur == blur && this.light == light
                 && backspaceIcon == icon && style.equals(this.style)
-                && lastPanelHint == panelHint && lastToolOffset == toolOffset
                 && lastRoundBottom == rb && lastToolTransition == 0f) {
             return rest;
         }
         configure(width, height, top, radius, blur, light, style, icon);
-        setHints(panelHint, toolOffset);
         setRoundBottom(roundBottom);
         setToolTransition(0f);
         this.width = width;
@@ -114,18 +110,43 @@ final class GlassMaterial {
         GradientPalette.bind(shader, style);
     }
 
-    /** 传入宿主侧探测的面板类型提示与工具栏水平偏移。 */
-    void setHints(float panelHint, float toolOffset) {
-        if (lastPanelHint != panelHint) {
+    /** 绑定动态采集的键帽几何查找图与退格键位置；仅布局指纹变更时更新纹理。 */
+    boolean setKeyLayout(List<KeySpec> keys, KeySpec deleteKey, int sheetWidth, int sheetHeight, long hash) {
+        boolean mapChanged = layoutMap.update(keys, sheetWidth, sheetHeight, hash);
+        boolean active = layoutMap.active();
+        if (mapChanged) {
+            shader.setInputBuffer("keyGrid", layoutMap.gridShader());
+            shader.setInputBuffer("keyTable", layoutMap.tableShader());
             rest = unpressed = null;
-            shader.setFloatUniform("panelHint", panelHint);
-            lastPanelHint = panelHint;
         }
-        if (lastToolOffset != toolOffset) {
+        boolean flagChanged = setHasKeyMap(active);
+        boolean delChanged = setDeleteBox(deleteKey);
+        if (flagChanged || delChanged) {
             rest = unpressed = null;
-            shader.setFloatUniform("toolOffset", toolOffset);
-            lastToolOffset = toolOffset;
         }
+        return mapChanged || flagChanged || delChanged;
+    }
+
+    private boolean setHasKeyMap(boolean enabled) {
+        float val = enabled ? 1f : 0f;
+        if (lastHasKeyMap == val) return false;
+        shader.setFloatUniform("hasKeyMap", val);
+        lastHasKeyMap = val;
+        return true;
+    }
+
+    private boolean setDeleteBox(KeySpec deleteKey) {
+        float cx = deleteKey == null ? 0f : deleteKey.centerX();
+        float cy = deleteKey == null ? 0f : deleteKey.centerY();
+        float hw = deleteKey == null ? 0f : deleteKey.halfWidth();
+        float hh = deleteKey == null ? 0f : deleteKey.halfHeight();
+        if (lastDelX == cx && lastDelY == cy && lastDelW == hw && lastDelH == hh) return false;
+        shader.setFloatUniform("deleteBox", cx, cy, hw, hh);
+        lastDelX = cx;
+        lastDelY = cy;
+        lastDelW = hw;
+        lastDelH = hh;
+        return true;
     }
 
     /** 功能区展开/收起双区过渡锁：1 = 展开/功能区态，-1 = 收起回键盘态，0 = 常规。 */

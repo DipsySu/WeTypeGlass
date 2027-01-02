@@ -56,7 +56,7 @@ public final class MaterialBench {
         changed(old, m.effect(null, .1f, .08f), "new style at same tilt");
 
         // Backspace pose invalidation when backspaceIcon is enabled.
-        m.resting(1272, 1008, 0, 35f, true, false, a, true);
+        m.resting(1272, 1008, 0, 35f, true, false, a, true, false);
         RenderEffect bsIdle = m.effect(null, .1f, .08f);
         BackspaceMotion bs = new BackspaceMotion();
         bs.pressed(true, 100);
@@ -89,10 +89,16 @@ public final class MaterialBench {
         changed(get(m, a), m.resting(1272, 1008, 0, 35f, false, false, a), "blur");
         changed(get(m, a), m.resting(1272, 1008, 0, 35f, true, true, a), "daylight");
         changed(get(m, a), get(m, c), "style");
-        changed(m.resting(1272, 1008, 0, 35f, true, false, a, false),
-                m.resting(1272, 1008, 0, 35f, true, false, a, true), "backspaceIcon");
-        changed(m.resting(1272, 1008, 0, 35f, true, false, a, false, 0f, -1f),
-                m.resting(1272, 1008, 0, 35f, true, false, a, false, 1f, -1f), "panelHint");
+        changed(m.resting(1272, 1008, 0, 35f, true, false, a, false, false),
+                m.resting(1272, 1008, 0, 35f, true, false, a, true, false), "backspaceIcon");
+        changed(m.resting(1272, 1008, 0, 35f, true, false, a, false, false),
+                m.resting(1272, 1008, 0, 35f, true, false, a, false, true), "roundBottom");
+        KeySpec k1 = new KeySpec(10, 200, 120, 350, KeySpec.KIND_LETTER, "q", true);
+        KeySpec del = new KeySpec(1100, 575, 1255, 725, KeySpec.KIND_DELETE, "delete", true);
+        java.util.List<KeySpec> layout = java.util.Arrays.asList(k1, del);
+        RenderEffect noMap = m.resting(1272, 1008, 0, 35f, true, false, a, true, false);
+        m.setKeyLayout(layout, del, 1272, 1008, KeySpec.layoutHash(layout, 1272, 1008));
+        changed(noMap, m.resting(1272, 1008, 0, 35f, true, false, a, true, false), "keyLayout");
         RenderEffect before = get(m, a);
         m.configure(990, 800, 0, 28f, false, true, c);
         changed(before, get(m, b), "external configure");

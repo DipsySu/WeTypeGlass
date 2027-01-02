@@ -82,7 +82,7 @@ final class KeysTab {
         pressToggle = ui.toggle(root, "液态玻璃按压反馈", "浅深色共用，连点上方字母可预览彩光余晖",
                 host.state().theme.press, host::onPressToggled);
         ui.divider(root);
-        backspaceToggle = ui.toggle(root, "吃豆人退格键（实验）", "仅限竖屏 26 键，动效跟随按压反馈开关",
+        backspaceToggle = ui.toggle(root, "吃豆人退格键（实验）", "自动适配退格键位置，动效跟随按压反馈开关",
                 host.backspaceIcon(), host::onBackspaceIconToggled);
     }
 

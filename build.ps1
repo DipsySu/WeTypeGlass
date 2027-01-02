@@ -181,6 +181,10 @@ try {
             "$app\java\io\github\wetypeglass\PressMotion.java", "$tests\PressMotionTest.java",
             "$app\java\io\github\wetypeglass\PanelMotion.java", "$tests\PanelMotionTest.java",
             "$app\java\io\github\wetypeglass\GlassStatus.java", "$tests\GlassStatusTest.java",
+            "$tests\stubs\android\graphics\Rect.java",
+            "$app\java\io\github\wetypeglass\KeySpec.java",
+            "$app\java\io\github\wetypeglass\KeyLayoutMap.java",
+            "$app\java\io\github\wetypeglass\SelfDrawSchema.java", "$tests\DynamicDeHardcodeTest.java",
             "$app\java\io\github\wetypeglass\ImeSurface.java", "$tests\ImeSurfaceTest.java")
         Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform",
             'io.github.wetypeglass.EditorToneTest')
@@ -198,6 +202,7 @@ try {
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PressMotionTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PanelMotionTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStatusTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.DynamicDeHardcodeTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', "$($testClasses.FullName);$platform", 'io.github.wetypeglass.ImeSurfaceTest')
         if ($SkipSkia) {
             Write-Warning 'Skipped material_test.py (-SkipSkia). Run without -SkipSkia in CI or a Skia environment.'

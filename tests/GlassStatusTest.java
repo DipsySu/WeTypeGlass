@@ -14,13 +14,23 @@ public final class GlassStatusTest {
         GlassStatus back = GlassStatus.decode(home.encode());
         if (!home.equals(back) || home.hashCode() != back.hashCode()) throw new AssertionError("round trip");
         String[][] refused = {
-                null, {}, {"1272", "1008", "2"}, {"1272", "1008", "2", "9", "1"},
+                null, {}, {"1272", "1008", "2"}, {"1272", "1008", "2", "9", "1", "0"},
                 {"1272", "1008", "2", "-9"}, {"1272", "", "2", "9"}, {"1272", "1e3", "2", "9"},
                 {"0", "1008", "2", "9"}, {"1272", "0", "2", "9"}, {"1272", "1008", "2", "1234567890"},
                 {"1272", null, "2", "9"}, {"1272", " 1008", "2", "9"}
         };
         for (String[] bad : refused)
             if (GlassStatus.decode(bad) != null) throw new AssertionError("accepted a malformed report");
+        GlassStatus probed = new GlassStatus(1080, 720, GlassStatus.BLURRED, 9,
+                GlassStatus.PROBE_KEY_MAP | GlassStatus.PROBE_PRESS_HOOK | GlassStatus.PROBE_TOOLBAR);
+        if (!probed.fits() || !probed.hasProbe(GlassStatus.PROBE_KEY_MAP)
+                || probed.hasProbe(GlassStatus.PROBE_DELETE_KEY)) {
+            throw new AssertionError("probe bitmask");
+        }
+        GlassStatus probedBack = GlassStatus.decode(probed.encode());
+        if (!probed.equals(probedBack) || probed.hashCode() != probedBack.hashCode()) {
+            throw new AssertionError("probed round trip");
+        }
         GlassStatus wild = GlassStatus.decode(new String[] {"999999999", "999999999", "7", "9"});
         if (wild == null || wild.width != 16384 || wild.sheet != 16384 || wild.backdrop != GlassStatus.SOLID)
             throw new AssertionError("out-of-range report");

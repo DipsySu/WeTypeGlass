@@ -9,12 +9,11 @@ import java.util.function.IntConsumer;
 
 /**
  * 抑制微信输入法展开/收起功能区时字母与功能图标重叠引发的明暗闪动，
- * 并同步向着色器报告功能区双区过渡态（1 = 展开/功能区，-1 = 收起回键盘，0 = 常规），
- * 消除顶栏与下方键区分帧切换带来的短暂割裂感。
+ * 并同步向着色器报告功能区双区过渡态（1 = 展开/功能区，-1 = 收起回键盘，0 = 常规）。
+ * 纯按页面容器结构识别，不依赖写死的 rl 资源 ID 或 S10SettingsKeyboard 类名。
  */
 final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
     private static final String KEYBOARD_PREFIX = "com.tencent.wetype.plugin.hld.keyboard.";
-    private static final String SETTINGS_KEYBOARD = KEYBOARD_PREFIX + "S10SettingsKeyboard";
     private final PanelMotion motion = new PanelMotion();
     private final Runnable onSwitch;
     private final IntConsumer onTransitionState;
@@ -34,7 +33,7 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
     void start(View frame) {
         if (observer != null) return;
         try {
-            FrameLayout group = findPagesContainer(frame);
+            FrameLayout group = findByStructure(frame, 0);
             if (group == null) return;
             this.frame = frame;
             pages = group;
@@ -46,21 +45,15 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
         }
     }
 
-    private static FrameLayout findPagesContainer(View frame) {
-        int id = frame.getResources().getIdentifier("rl", "id", StyleProvider.TARGET);
-        if (id != 0 && frame.findViewById(id) instanceof FrameLayout known) {
-            return known;
-        }
-        return findByStructure(frame, 0);
-    }
-
     private static FrameLayout findByStructure(View view, int depth) {
-        if (depth > 5 || !(view instanceof ViewGroup group)) return null;
-        if (view instanceof FrameLayout fl && fl.getChildCount() >= 1 && fl.getChildCount() <= 3) {
-            View first = fl.getChildAt(0);
-            if (first instanceof FrameLayout inner && inner.getChildCount() == 1
-                    && inner.getChildAt(0).getClass().getName().startsWith(KEYBOARD_PREFIX)) {
-                return fl;
+        if (depth > 6 || !(view instanceof ViewGroup group)) return null;
+        if (view instanceof FrameLayout fl && fl.getChildCount() >= 1 && fl.getChildCount() <= 4) {
+            for (int i = 0; i < fl.getChildCount(); i++) {
+                View slot = fl.getChildAt(i);
+                if (slot instanceof FrameLayout inner && inner.getChildCount() == 1
+                        && inner.getChildAt(0).getClass().getName().startsWith(KEYBOARD_PREFIX)) {
+                    return fl;
+                }
             }
         }
         for (int i = 0; i < group.getChildCount(); i++) {
@@ -79,15 +72,23 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
                 && !gridName.equals(keysName);
     }
 
+    /** 通过特征判断当前可见页是否为非自绘功能/设置网格页（而非按键输入页）。 */
     private boolean isSettingsVisible() {
         if (pages == null || !pages.isShown()) return false;
         for (int i = pages.getChildCount() - 1; i >= 0; i--) {
             View child = pages.getChildAt(i);
             if (child.getVisibility() != View.VISIBLE || child.getAlpha() < 0.5f) continue;
-            if (SETTINGS_KEYBOARD.equals(child.getClass().getName())) return true;
-            if (child instanceof ViewGroup g && g.getChildCount() == 1
-                    && SETTINGS_KEYBOARD.equals(g.getChildAt(0).getClass().getName())
-                    && g.getChildAt(0).getVisibility() == View.VISIBLE) {
+            View page = child;
+            if (child instanceof ViewGroup g && g.getChildCount() == 1) {
+                page = g.getChildAt(0);
+            }
+            if (page.getVisibility() != View.VISIBLE) continue;
+            String name = page.getClass().getName();
+            if (!name.startsWith(KEYBOARD_PREFIX)) continue;
+            // 非 selfdraw 包下的键盘子页且包含多个子控件（或名字含 Settings/Tool）视为功能面板页。
+            if (!name.contains(".selfdraw.")
+                    && (name.contains("Settings") || name.contains("Tool")
+                    || (page instanceof ViewGroup vg && vg.getChildCount() > 0))) {
                 return true;
             }
         }

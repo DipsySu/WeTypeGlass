@@ -315,7 +315,7 @@ final class KeyboardPreview extends View {
                 ownsMaterial = true;
             }
             material.configure(WIDTH, HEIGHT, 0, 28f, true, light, style, backspaceIcon);
-            material.setHints(1f, -1f);
+            bindPreviewKeys(material);
             effectDirty = true;
             dirty = false;
         }
@@ -621,6 +621,49 @@ final class KeyboardPreview extends View {
         c.drawPath(path, paint);
         paint.setStyle(Paint.Style.FILL);
         c.restoreToCount(save);
+    }
+
+    /** 将示例键盘的真实按键矩形列表注入动态查找图，使预览与真实输入法共享同一套无硬编码渲染管线。 */
+    private void bindPreviewKeys(GlassMaterial target) {
+        java.util.ArrayList<KeySpec> keys = new java.util.ArrayList<>(36);
+        KeySpec deleteKey = null;
+        int count = compact && !expanded ? 2 : ROWS.length;
+        for (int row = 0; row < count; row++) {
+            String letters = ROWS[row];
+            float y = rowY(row);
+            if (row == 2) {
+                keys.add(new KeySpec(Math.round(90 - 76), Math.round(y - 78),
+                        Math.round(90 + 76), Math.round(y + 75), KeySpec.KIND_MODIFIER, "shift", true));
+            }
+            for (int i = 0; i < letters.length(); i++) {
+                float x = keyX(row, i);
+                keys.add(new KeySpec(Math.round(x - 54), Math.round(y - 78),
+                        Math.round(x + 54), Math.round(y + 75), KeySpec.KIND_LETTER,
+                        String.valueOf(letters.charAt(i)), true));
+            }
+            if (row == 2) {
+                deleteKey = new KeySpec(Math.round(1182 - 76), Math.round(y - 78),
+                        Math.round(1182 + 76), Math.round(y + 75), KeySpec.KIND_DELETE, "delete", true);
+                keys.add(deleteKey);
+            }
+        }
+        if (expanded) {
+            float y = 837f;
+            addBottomSpec(keys, 100.5f, y, 167, KeySpec.KIND_MODIFIER, "123");
+            addBottomSpec(keys, 256f, y, 105, KeySpec.KIND_MODIFIER, "emoji");
+            addBottomSpec(keys, 381f, y, 105, KeySpec.KIND_LETTER, "comma");
+            addBottomSpec(keys, 651.5f, y, 393, KeySpec.KIND_SPACE, "space");
+            addBottomSpec(keys, 928.5f, y, 121, KeySpec.KIND_MODIFIER, "lang");
+            addBottomSpec(keys, 1132.5f, y, 247, KeySpec.KIND_ACTION, "enter");
+        }
+        long hash = KeySpec.layoutHash(keys, WIDTH, HEIGHT);
+        target.setKeyLayout(keys, deleteKey, WIDTH, HEIGHT, hash);
+    }
+
+    private static void addBottomSpec(java.util.ArrayList<KeySpec> out, float cx, float cy,
+                                      float width, int kind, String id) {
+        out.add(new KeySpec(Math.round(cx - width * 0.5f), Math.round(cy - 78),
+                Math.round(cx + width * 0.5f), Math.round(cy + 75), kind, id, true));
     }
 
     private void drawBottomRow(Canvas c, boolean source, int cap, int ink, float radius) {
