@@ -537,16 +537,35 @@ def check_candidate_no_ghost_and_tool_anti_black():
     draw_rect(exp_clean, 0, 140, 180, h, [230, 234, 240, 255])  # left pinyin sidebar
     exp_glyph = exp_clean.copy()
     draw_rect(exp_glyph, 500, 150, 580, 200, [20, 20, 20, 255])  # dark kanji crossing (0.50, 0.215)
-    y_div1 = int(round(h * 0.30))
-    y_div2 = int(round(h * 0.66))
-    draw_rect(exp_glyph, 180, y_div1, w, y_div1 + 2, [214, 218, 224, 255])  # 2px row divider at 0.30
-    draw_rect(exp_glyph, 180, y_div2, w, y_div2 + 2, [214, 218, 224, 255])  # 2px row divider at 0.66
+    y_div1 = int(round(h * 0.233))
+    y_div2 = int(round(h * 0.548))
+    draw_rect(exp_glyph, 180, y_div1, w, y_div1 + 2, [214, 218, 224, 255])  # 2px row divider at 0.233
+    draw_rect(exp_glyph, 180, y_div2, w, y_div2 + 2, [214, 218, 224, 255])  # 2px row divider at 0.548
     exp_ref = render(exp_clean, False, 0, keys=None, daylight=True, gradient=4,
                      clip=(640, 420, 680, 460))[440, 660]
     exp_scr = render(exp_glyph, False, 0, keys=None, daylight=True, gradient=4,
                      clip=(640, 420, 680, 460))[440, 660]
     assert abs(luma(exp_scr) - luma(exp_ref)) < 3.0, (
         f"expanded candidate panel flashed white on glyph/divider crossing: ref={exp_ref}, scr={exp_scr}"
+    )
+
+    # 3f. Settings menu (S10SettingsKeyboard) horizontal-swipe anti-flash regression:
+    #     When two rows of white rounded menu cards (y=208..408 & y=456..656) sweep across x=1076 (0.996*w)
+    #     and x=4 (0.004*w) during horizontal paging, hostBase() must remain stable so cards never flash!
+    menu_rest = np.full((h, w, 4), [232, 235, 240, 255], np.uint8)
+    for cx in (68, 316, 564, 812):
+        draw_rect(menu_rest, cx, 208, cx + 200, 408, [254, 254, 254, 255])
+        draw_rect(menu_rest, cx, 456, cx + 200, 656, [254, 254, 254, 255])
+    menu_swipe = np.full((h, w, 4), [232, 235, 240, 255], np.uint8)
+    for cx in (-40, 208, 456, 704, 952):
+        draw_rect(menu_swipe, max(0, cx), 208, min(w, cx + 200), 408, [254, 254, 254, 255])
+        draw_rect(menu_swipe, max(0, cx), 456, min(w, cx + 200), 656, [254, 254, 254, 255])
+    m_rest_px = render(menu_rest, False, 0, keys=None, daylight=True, gradient=4,
+                       clip=(360, 260, 400, 300))[280, 380]
+    m_swipe_px = render(menu_swipe, False, 0, keys=None, daylight=True, gradient=4,
+                        clip=(260, 260, 300, 300))[280, 280]
+    assert luma(m_rest_px) > 220 and luma(m_swipe_px) > 220 and abs(luma(m_swipe_px) - luma(m_rest_px)) < 5.0, (
+        f"settings menu cards flashed during horizontal swipe: rest={m_rest_px}, swipe={m_swipe_px}"
     )
 
     # 3e. Primary suggestion halo/white-bar bleed regression:

@@ -131,10 +131,12 @@ float edgeLuma(float2 pt) {
 
 float hostBase() {
     float2 offset = float2(0.0, origin);
-    // 3 个采样点严格锚定在左右外边距并做垂直抗分割线中值，彻底避开中间滚动汉字、行分割线与首行键帽。
-    float a = edgeLuma(offset + size * float2(0.996, 0.30));
-    float b = edgeLuma(offset + size * float2(0.004, 0.52));
-    float c = edgeLuma(offset + size * float2(0.996, 0.66));
+    // 锚定在主区上沿左右安全空走廊 (0.23) 与右中走廊 (0.55) 并做垂直抗分割线中值：
+    // - 菜单页左右翻页时两排白卡片位于 0.26..0.52 / 0.58..0.83，三点全部避开，彻底消除翻页闪烁；
+    // - 展开多行候选页上下快滑时右侧两留白点 (0.996) 稳守面板底色且抗 1px 分割线，消除整屏闪白。
+    float a = edgeLuma(offset + size * float2(0.996, 0.233));
+    float b = edgeLuma(offset + size * float2(0.004, 0.233));
+    float c = edgeLuma(offset + size * float2(0.996, 0.548));
     return clamp(a, min(b, c), max(b, c));
 }
 
