@@ -8,7 +8,7 @@
 
 **[下载 2.5.1 APK](https://github.com/DipsySu/WeTypeGlass/releases/download/15-2.5.1/WeTypeGlass-2.5.1.apk)** · [LSPosed 仓库](https://github.com/Xposed-Modules-Repo/io.github.dipsysu.wetypeglass/releases/latest) · [主题画廊](https://github.com/DipsySu/WeTypeGlass/blob/main/gallery/README.md) · [更新记录](https://github.com/DipsySu/WeTypeGlass/blob/main/CHANGELOG.md)
 
-<sub>Android 13+　·　LSPosed　·　微信输入法（动态键帽几何与自适应纸色）</sub>
+<sub>Android 13+　·　LSPosed（libxposed API 102）　·　微信输入法（动态键帽几何与自适应纸色）</sub>
 
 <p>
   <img src="docs/images/light-green.png" width="48%" alt="浅色键盘，原色玻璃，微信绿首选词">

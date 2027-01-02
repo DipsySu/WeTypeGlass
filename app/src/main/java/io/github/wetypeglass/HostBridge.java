@@ -16,16 +16,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
+import io.github.libxposed.api.XposedInterface;
 
 /**
- * 统一的动态宿主桥接层（零版本锁、零混淆名硬编码）：
- * 1. 动态发现可见自绘键盘的键集合与精确绘制 Rect，以及顶栏工具按钮 Rect，供着色器查找图与退格图标定位；
- * 2. 观察键对象的绘制状态切换（normal <-> press），驱动全布局（竖屏/横屏/悬浮/九宫格/数字/符号/数字顶行）
- *    的按压下沉回弹、彩光余晖与退格吃豆人动效；
- * 3. 绝不拦截触摸分发、绝不读取或修改输入文字与按键事件。
+ * 统一的动态宿主桥接层（纯 libxposed API 102、零版本锁、零混淆名硬编码）：
+ * 1. 动态发现可见自绘键盘的键集合与精确绘制 Rect，以及常态顶栏工具按钮 Rect；
+ * 2. 通过 XposedInterface 观察键对象绘制状态切换（normal <-> press），支持多会话（贴底+悬浮）并发与热重载清理；
+ * 3. 对无 Map 字段的非键盘大视图做结构级负缓存，避免非自绘面板每帧重复反射扫描。
  */
 final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     static final int PROBE_KEY_MAP = GlassStatus.PROBE_KEY_MAP;
@@ -41,13 +41,16 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     }
 
     private static final Map<Class<?>, SelfDrawSchema> SCHEMAS = new ConcurrentHashMap<>();
+    private static final Set<Class<?>> NON_KEYBOARD_CLASSES = ConcurrentHashMap.newKeySet();
     private static final Set<Class<?>> HOOKED_KEY_CLASSES = ConcurrentHashMap.newKeySet();
-    private static volatile HostBridge active;
+    private static final CopyOnWriteArrayList<HostBridge> ACTIVE = new CopyOnWriteArrayList<>();
 
     private final View frame;
+    private final XposedInterface xposed;
+    private final Consumer<XposedInterface.HookHandle> onKeyHook;
+    private final Runnable onSnapshotChanged;
     private final int[] framePos = new int[2];
     private final int[] viewPos = new int[2];
-    private final Runnable onSnapshotChanged;
 
     private ViewGroup decor;
     private ViewTreeObserver tree;
@@ -55,7 +58,6 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     private BackspacePulse bite;
     private GravityFlow flow;
     private boolean backspaceIconEnabled;
-    private boolean useSheetPixels;
     private int inset;
 
     private View currentKeyboard;
@@ -70,18 +72,29 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     private int lastToolbarChildCount;
     private int lastToolbarFirstLeft;
     private int lastToolbarLastLeft;
+    private int lastToolbarScrollX;
     private int lastSheetW;
     private int lastSheetH;
     private int lastKbW;
     private int lastKbH;
     private int lastKbDy;
+    private float lastKbScaleX = 1f;
+    private float lastKbScaleY = 1f;
     private int lastAnchorBottom;
     private int lastAnchorRight;
     private Snapshot snapshot = Snapshot.EMPTY;
 
-    HostBridge(View frame, Runnable onSnapshotChanged) {
+    HostBridge(View frame, XposedInterface xposed,
+               Consumer<XposedInterface.HookHandle> onKeyHook, Runnable onSnapshotChanged) {
         this.frame = frame;
+        this.xposed = xposed;
+        this.onKeyHook = onKeyHook;
         this.onSnapshotChanged = onSnapshotChanged;
+    }
+
+    static void clearStaticHooks() {
+        HOOKED_KEY_CLASSES.clear();
+        ACTIVE.clear();
     }
 
     Snapshot snapshot() {
@@ -89,7 +102,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     }
 
     void start(View root, int inset, PressPulse pulse, BackspacePulse bite, GravityFlow flow,
-               boolean backspaceIconEnabled, boolean useSheetPixels) {
+               boolean backspaceIconEnabled) {
         stop();
         if (!(root instanceof ViewGroup group)) return;
         this.decor = group;
@@ -98,8 +111,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         this.bite = bite;
         this.flow = flow;
         this.backspaceIconEnabled = backspaceIconEnabled;
-        this.useSheetPixels = useSheetPixels;
-        active = this;
+        ACTIVE.addIfAbsent(this);
         tree = frame.getViewTreeObserver();
         tree.addOnPreDrawListener(this);
         refreshSnapshot(false);
@@ -131,6 +143,8 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         lastKbW = kb == null ? 0 : kb.getWidth();
         lastKbH = kb == null ? 0 : kb.getHeight();
         lastKbDy = 0;
+        lastKbScaleX = 1f;
+        lastKbScaleY = 1f;
         lastAnchorBottom = 0;
         lastAnchorRight = 0;
 
@@ -148,6 +162,8 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             kbTopInSheet = dy;
             float scaleX = kb.getScaleX() > 0.1f ? kb.getScaleX() : 1f;
             float scaleY = kb.getScaleY() > 0.1f ? kb.getScaleY() : 1f;
+            lastKbScaleX = scaleX;
+            lastKbScaleY = scaleY;
             Object actionObj = schema.readActionButton(kb);
             Map<String, Object> visibleKeys = schema.readVisibleKeys(kb, kb.getWidth(), kb.getHeight());
             int maxBottomRaw = -1;
@@ -199,8 +215,9 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         lastToolbarChildCount = 0;
         lastToolbarFirstLeft = Integer.MIN_VALUE;
         lastToolbarLastLeft = Integer.MIN_VALUE;
+        lastToolbarScrollX = Integer.MIN_VALUE;
 
-        // 仅在主键盘可见且顶栏非选词/文本态时采集工具按钮；选词态与展开候选页彻底跳过 KIND_TOOL，防止误采候选词变黑。
+        // 仅在主键盘可见且顶栏非选词/文本态时采集工具按钮；选词态与展开候选页彻底跳过 KIND_TOOL。
         if (hasKbKeys && kbTopInSheet > 24) {
             int maxHeaderY = Math.min(kbTopInSheet + 10, Math.round(frame.getHeight() * 0.30f));
             lastHeaderCandidateMode = isHeaderInCandidateMode(frame, originLeft, originTop, sheetW, maxHeaderY);
@@ -234,30 +251,44 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         Class<?> cls = kb.getClass();
         SelfDrawSchema cached = SCHEMAS.get(cls);
         if (cached != null) return cached;
+        if (NON_KEYBOARD_CLASSES.contains(cls)) return null;
+        if (!SelfDrawSchema.hasMapField(cls)) {
+            NON_KEYBOARD_CLASSES.add(cls);
+            return null;
+        }
         SelfDrawSchema discovered = SelfDrawSchema.discover(kb, kb.getWidth(), kb.getHeight());
         if (discovered != null) SCHEMAS.put(cls, discovered);
         return discovered;
     }
 
-    private static void ensureKeyClassHooked(SelfDrawSchema schema) {
-        if (schema.stateField == null || schema.paintSetters.isEmpty()) return;
+    private void ensureKeyClassHooked(SelfDrawSchema schema) {
+        if (xposed == null || schema.stateField == null || schema.paintSetters.isEmpty()) return;
         if (!HOOKED_KEY_CLASSES.add(schema.keyClass)) return;
         boolean hookedAny = false;
         for (Method setter : schema.paintSetters) {
             try {
-                XposedBridge.hookMethod(setter, new XC_MethodHook() {
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (param.hasThrowable() || param.thisObject == null) return;
-                        HostBridge current = active;
-                        if (current != null) current.onKeyStateUpdated(param.thisObject);
-                    }
-                });
+                String hookId = "key:" + schema.keyClass.getName() + "#" + setter.getName();
+                XposedInterface.HookHandle handle = xposed.hook(setter)
+                        .setId(hookId)
+                        .intercept(chain -> {
+                            Object result = chain.proceed();
+                            Object target = chain.getThisObject();
+                            if (target != null) dispatchKeyStateUpdated(target);
+                            return result;
+                        });
+                if (handle != null && onKeyHook != null) onKeyHook.accept(handle);
                 hookedAny = true;
             } catch (Throwable ignored) {
             }
         }
         if (!hookedAny) HOOKED_KEY_CLASSES.remove(schema.keyClass);
+    }
+
+    private static void dispatchKeyStateUpdated(Object keyObj) {
+        for (int i = 0; i < ACTIVE.size(); i++) {
+            HostBridge bridge = ACTIVE.get(i);
+            bridge.onKeyStateUpdated(keyObj);
+        }
     }
 
     private void onKeyStateUpdated(Object keyObj) {
@@ -280,21 +311,18 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
                 int sheetW = frame.getWidth();
                 int sheetH = frame.getHeight() - inset;
                 if (sheetW <= 0 || sheetH <= 0) return;
+                float scaleX = kb.getScaleX() > 0.1f ? kb.getScaleX() : 1f;
+                float scaleY = kb.getScaleY() > 0.1f ? kb.getScaleY() : 1f;
                 // 跳过三行高的左侧标点滚动条，仅对单行/双行键帽触发下压回弹。
-                if (box.height() > sheetH * 0.36f) return;
+                if (box.height() * scaleY > sheetH * 0.36f) return;
                 frame.getLocationInWindow(framePos);
                 kb.getLocationInWindow(viewPos);
-                float px = viewPos[0] - framePos[0] + box.exactCenterX();
-                float py = viewPos[1] - (framePos[1] + inset) + box.exactCenterY();
+                float px = viewPos[0] - framePos[0] + box.exactCenterX() * scaleX;
+                float py = viewPos[1] - (framePos[1] + inset) + box.exactCenterY() * scaleY;
                 if (py < 0f || py > sheetH) return;
                 pressedKeyObject = keyObj;
                 if (flow != null) flow.typing();
-                if (useSheetPixels) {
-                    pulse.down(px, py);
-                } else {
-                    float scale = 1272f / sheetW;
-                    pulse.down(px * scale, py * scale);
-                }
+                pulse.down(px, py);
             } else if (keyObj == pressedKeyObject) {
                 pressedKeyObject = null;
                 if (flow != null) flow.typing();
@@ -337,11 +365,14 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         return true;
     }
 
-    /** O(1) 布局与顶栏滚动脏检查：捕获高度变化、锚点键变更、选词态切换与工具栏横向滑动。 */
+    /** O(1) 布局、缩放与顶栏滚动脏检查。 */
     private boolean needsSnapshotRefresh(View kb, int sheetW, int sheetH) {
         if (kb != currentKeyboard || sheetW != lastSheetW || sheetH != lastSheetH) return true;
         if (kb == null) return false;
         if (snapshot.keys.isEmpty() || kb.getWidth() != lastKbW || kb.getHeight() != lastKbH) return true;
+        float sx = kb.getScaleX() > 0.1f ? kb.getScaleX() : 1f;
+        float sy = kb.getScaleY() > 0.1f ? kb.getScaleY() : 1f;
+        if (sx != lastKbScaleX || sy != lastKbScaleY) return true;
         frame.getLocationInWindow(framePos);
         kb.getLocationInWindow(viewPos);
         int dy = viewPos[1] - (framePos[1] + inset);
@@ -359,6 +390,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
                     boolean shown = toolbarScroller.isShown() && toolbarScroller.isAttachedToWindow();
                     if (shown != lastToolbarScrollerShown) return true;
                     if (shown) {
+                        if (toolbarScroller.getScrollX() != lastToolbarScrollX) return true;
                         int count = toolbarScroller.getChildCount();
                         if (count != lastToolbarChildCount) return true;
                         if (count > 0) {
@@ -368,7 +400,6 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
                         }
                     }
                 } else if (!snapshot.hasToolbarKeys) {
-                    // 此前未找到工具栏滚动容器时，检测顶栏是否新出现了工具栏容器。
                     ViewGroup found = findToolbarScroller(frame, framePos[0], framePos[1] + inset, sheetW, maxHeaderY, 0);
                     if (found != null) return true;
                 }
@@ -383,9 +414,11 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             lastToolbarChildCount = 0;
             lastToolbarFirstLeft = Integer.MIN_VALUE;
             lastToolbarLastLeft = Integer.MIN_VALUE;
+            lastToolbarScrollX = Integer.MIN_VALUE;
             return;
         }
         lastToolbarScrollerShown = toolbarScroller.isShown() && toolbarScroller.isAttachedToWindow();
+        lastToolbarScrollX = toolbarScroller.getScrollX();
         lastToolbarChildCount = toolbarScroller.getChildCount();
         if (lastToolbarChildCount > 0) {
             lastToolbarFirstLeft = toolbarScroller.getChildAt(0).getLeft();
@@ -396,9 +429,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         }
     }
 
-    /**
-     * 按浮层布局结构探测长按退格弹出的「滑动清空」提示选中态（不写死 floatview.g 类名和 1272 像素）。
-     */
+    /** 按浮层布局结构探测长按退格弹出的「滑动清空」提示选中态。 */
     private void probeClearAllHint() {
         if (decor == null || bite == null || snapshot.deleteKey == null) return;
         KeySpec del = snapshot.deleteKey;
@@ -416,7 +447,6 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             int boxRight = viewPos[0] + box.getWidth();
             int boxBottom = viewPos[1] + box.getHeight();
             int sheetW = Math.max(1, frame.getWidth());
-            // 位于退格键右上方邻近区域且宽度在键盘宽度 15%~45% 之间的单行提示浮窗
             boolean nearDelete = Math.abs(boxRight - delScreenRight) < sheetW * 0.14f
                     && boxBottom >= delScreenTop - del.height() * 0.8f
                     && boxBottom <= delScreenTop + del.height() * 1.4f;
@@ -429,7 +459,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         }
     }
 
-    /** 查找当前可见的自绘键盘 View（无需硬编码 rl 容器 ID 或具体键盘子类名）。 */
+    /** 查找当前可见的自绘键盘 View（带无 Map 字段结构级负缓存，避免非自绘面板每帧全量反射）。 */
     private static View findVisibleSelfDrawKeyboard(View root, int sheetW, int sheetH) {
         if (root == null || !root.isShown() || root.getAlpha() < 0.5f) return null;
         return searchSelfDraw(root, sheetW, sheetH, 0);
@@ -442,14 +472,21 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         int w = v.getWidth();
         int h = v.getHeight();
         if (w >= sheetW * 0.55f && h >= sheetH * 0.42f) {
-            if (SCHEMAS.containsKey(v.getClass())) return v;
-            String name = v.getClass().getName();
-            if (!name.startsWith("android.") && !name.startsWith("androidx.")
-                    && !(v instanceof ViewGroup g && g.getChildCount() > 2)) {
-                SelfDrawSchema probe = SelfDrawSchema.discover(v, w, h);
-                if (probe != null) {
-                    SCHEMAS.put(v.getClass(), probe);
-                    return v;
+            Class<?> cls = v.getClass();
+            if (SCHEMAS.containsKey(cls)) return v;
+            if (!NON_KEYBOARD_CLASSES.contains(cls)) {
+                String name = cls.getName();
+                if (!name.startsWith("android.") && !name.startsWith("androidx.")
+                        && !(v instanceof ViewGroup g && g.getChildCount() > 2)) {
+                    if (!SelfDrawSchema.hasMapField(cls)) {
+                        NON_KEYBOARD_CLASSES.add(cls);
+                    } else {
+                        SelfDrawSchema probe = SelfDrawSchema.discover(v, w, h);
+                        if (probe != null) {
+                            SCHEMAS.put(cls, probe);
+                            return v;
+                        }
+                    }
                 }
             }
         }
@@ -464,8 +501,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
 
     /**
      * 判断顶栏当前是否处于选词/拼音/剪贴板文本态：
-     * 只要顶栏内存在非空文本的裸 TextView（不在带独立背景的胶囊按钮内，如拼音串 ImeStrikeTextView 或候选词），
-     * 即判定为选词/文本态，彻底禁用顶栏 KIND_TOOL 采集。
+     * 只要顶栏内存在非空文本的裸 TextView（不在带独立背景的胶囊按钮内），即禁用顶栏 KIND_TOOL 采集。
      */
     private boolean isHeaderInCandidateMode(View root, int originLeft, int originTop,
                                             int sheetW, int maxHeaderY) {
@@ -487,13 +523,9 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
 
         if (v instanceof TextView tv) {
             CharSequence text = tv.getText();
-            if (text != null && text.length() > 0 && !insideButtonBg) {
-                return true;
-            }
-            return false;
+            return text != null && text.length() > 0 && !insideButtonBg;
         }
 
-        // 工具栏「语音输入」等带独立背景的胶囊按钮内部允许有按钮文字，不视为候选词态。
         boolean isButtonContainer = false;
         if (v instanceof ViewGroup g && g.getChildCount() > 0 && v.getBackground() != null) {
             int maxH = Math.round(maxHeaderY * 0.92f);
@@ -539,12 +571,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         return name.contains("RecyclerView") || g.canScrollHorizontally(1) || g.canScrollHorizontally(-1);
     }
 
-    /**
-     * 仅在常规工具栏态下动态采集顶栏按钮：
-     * 1. 带独立背景 Drawable 的圆形/胶囊按钮容器（严格按父级滚动容器可视边界裁剪，防止滑出半截鬼影）；
-     * 2. 顶栏内独立的近似正方形图标 ImageView（如左侧微信绿 Logo）；
-     * 绝不采集 TextView 或无背景候选词容器。
-     */
+    /** 仅在常规工具栏态下动态采集顶栏按钮，绝不采集 TextView 或无背景候选词容器。 */
     private void collectToolbarButtons(View root, int originLeft, int originTop,
                                        int sheetW, int maxHeaderY, List<KeySpec> out) {
         walkToolbar(root, originLeft, originTop, sheetW, maxHeaderY, 0, sheetW, 0, out);
@@ -566,7 +593,6 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         int b = t + h;
         if (t >= maxHeaderY || b <= 0 || r <= clipL || l >= clipR) return;
 
-        // 绝不把纯文本控件（候选词、拼音串、剪贴板条）采集为工具按钮。
         if (v instanceof TextView) return;
 
         int nextClipL = clipL;
@@ -583,14 +609,12 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         boolean buttonSize = w >= minDim && h >= minDim && h <= maxH && w <= maxW
                 && b <= maxHeaderY + 6;
 
-        // 1. 带独立背景的图文复合胶囊按钮（如「语音输入」）或圆形图标按钮容器
         if (v instanceof ViewGroup group && group.getChildCount() > 0) {
             if (buttonSize && v.getBackground() != null) {
                 int cl = Math.max(nextClipL, l);
                 int ct = Math.max(0, t);
                 int cr = Math.min(nextClipR, r);
                 int cb = Math.min(maxHeaderY, b);
-                // 仅当按钮大部分留在可视区内（>= 70% 宽）才作为独立按钮绘制，滚出边缘时不留残缺胶囊。
                 if (cr - cl >= w * 0.70f && cb - ct >= minDim
                         && !overlapsExisting(out, cl, ct, cr, cb)) {
                     out.add(new KeySpec(cl, ct, cr, cb, KeySpec.KIND_TOOL, "tool_capsule", false));
@@ -604,7 +628,6 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
             return;
         }
 
-        // 2. 独立近似正方形图标 ImageView（如左上角绿色 Logo），过滤细长装饰图标或文字。
         if (v instanceof ImageView && buttonSize && w >= h * 0.75f && w <= h * 1.35f) {
             int cl = Math.max(nextClipL, l);
             int ct = Math.max(0, t);
@@ -634,7 +657,7 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
     }
 
     void stop() {
-        if (active == this) active = null;
+        ACTIVE.remove(this);
         if (tree != null && tree.isAlive()) tree.removeOnPreDrawListener(this);
         tree = null;
         decor = null;
@@ -650,7 +673,9 @@ final class HostBridge implements ViewTreeObserver.OnPreDrawListener {
         lastToolbarChildCount = 0;
         lastToolbarFirstLeft = Integer.MIN_VALUE;
         lastToolbarLastLeft = Integer.MIN_VALUE;
+        lastToolbarScrollX = Integer.MIN_VALUE;
         lastSheetW = lastSheetH = lastKbW = lastKbH = lastKbDy = lastAnchorBottom = lastAnchorRight = 0;
+        lastKbScaleX = lastKbScaleY = 1f;
         pulse = null;
         if (bite != null) {
             bite.cancel();

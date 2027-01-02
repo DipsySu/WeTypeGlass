@@ -13,6 +13,8 @@ import android.view.inputmethod.EditorInfo;
 
 import java.util.function.Consumer;
 
+import io.github.libxposed.api.XposedInterface;
+
 /**
  * 单次可见键盘会话（支持贴底竖屏/横屏键盘与悬浮小键盘）：
  * - 按键面板：整板应用键帽玻璃着色器（GlassMaterial）+ 气泡/自绘按压彩光 + 可选退格反馈 + 功能区双区同步；
@@ -64,6 +66,7 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private long declinedAt;
     private int seenWidth;
     private int seenSheet;
+    private int seenProbes;
     private int visibleTop = -1;
     private int width;
     private int height;
@@ -80,23 +83,20 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
     private final ToolPanel tools = new ToolPanel(this::onPanelSwitch, this::onToolTransition);
     private final boolean insets;
 
-    GlassSession(InputMethodService ime, View view, EditorTone hint, boolean measured, GlassPrograms programs) {
-        this(ime, view, hint, measured, programs, false);
-    }
-
     GlassSession(InputMethodService ime, View view, EditorTone hint, boolean measured,
-                 GlassPrograms programs, boolean floating) {
+                 GlassPrograms programs, boolean floating,
+                 XposedInterface xposed, Consumer<XposedInterface.HookHandle> onKeyHook) {
         service = ime;
         frame = view;
         this.floating = floating;
         this.programs = programs;
         bite = new BackspacePulse(frame, () -> drawFrame(false));
-        hostBridge = new HostBridge(frame, this::onHostSnapshotChanged);
+        hostBridge = new HostBridge(frame, xposed, onKeyHook, this::onHostSnapshotChanged);
         bubbles = new KeyBubbles(programs);
         flow = new GravityFlow(frame, this::tiltFrame);
         tone = hint;
         insets = measured;
-        styles = new StyleReader(ime, style -> schedule());
+        styles = new StyleReader(ime, xposed, style -> schedule());
         wm = ime.getSystemService(WindowManager.class);
     }
 
@@ -176,8 +176,6 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             if (next.backgroundLayer() != plateTarget || next.richOverlay() != appliedRichOverlay) {
                 schedule();
             }
-        } else if (next.mode() == ImeSurface.Mode.KEYS) {
-            hostBridge.refreshSnapshot(true);
         }
     }
 
@@ -378,14 +376,14 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 material = programs.sheet();
                 toolTransition = 0f;
                 bubbles.start(root, frame, inset, daylight, style, pressEnabled ? pulse : null,
-                        style.gravityActive() ? flow : null, tiltX, tiltY, true);
+                        style.gravityActive() ? flow : null, tiltX, tiltY);
                 if (!floating) tools.start(frame);
                 else tools.stop();
                 hostBridge.start(root, inset, pressEnabled ? pulse : null,
                         icon && pressEnabled ? bite : null,
-                        style.gravityActive() ? flow : null, icon, true);
+                        style.gravityActive() ? flow : null, icon);
                 HostBridge.Snapshot snap = hostBridge.snapshot();
-                material.setKeyLayout(snap.keys(), snap.deleteKey(), w, sheet, snap.hash());
+                material.setKeyLayout(snap.keys(), w, sheet, snap.hash());
                 resting = material.resting(w, h, inset, radius, transmit, daylight, style, icon, floating);
                 frame.setRenderEffect(tiltX == baseX && tiltY == baseY
                         ? resting : material.effect(null, tiltX, tiltY));
@@ -438,14 +436,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         if (closed || !applied || appliedMode != ImeSurface.Mode.KEYS || material == null) return;
         HostBridge.Snapshot snap = hostBridge.snapshot();
         int sheet = height - top;
-        boolean layoutChanged = material.setKeyLayout(snap.keys(), snap.deleteKey(), width, sheet, snap.hash());
+        boolean layoutChanged = material.setKeyLayout(snap.keys(), width, sheet, snap.hash());
         if (layoutChanged) {
-            boolean transmit = supportsBlur && (appliedStyle.blur == 0 || appliedStyle.transparency == 0 || backdrop != null);
-            float radius = floating
-                    ? Math.min(18f * appliedDensity, Math.min(width * 0.055f, sheet * 0.11f))
-                    : Math.min(10f * appliedDensity, Math.min(width * 0.0275f, sheet * 0.11f));
-            resting = material.resting(width, height, top, radius, transmit, daylight, appliedStyle,
-                    backspaceIcon, floating);
+            RenderEffect updated = material.refreshResting();
+            if (updated != null) resting = updated;
             drawFrame(false);
         }
         if (!floating) {
@@ -456,13 +450,13 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
 
     private void reportCurrentStatus(int w, int sheet, boolean transmit) {
         HostBridge.Snapshot snap = hostBridge.snapshot();
-        int probes = snap.probeFlags();
-        if (snap.hasKeyboardKeys()) probes |= GlassStatus.PROBE_ADAPTIVE_SKIN;
-        if (bubbles.seenBubble()) probes |= GlassStatus.PROBE_BUBBLE;
+        seenProbes |= snap.probeFlags();
+        if (snap.hasKeyboardKeys()) seenProbes |= GlassStatus.PROBE_ADAPTIVE_SKIN;
+        if (bubbles.seenBubble()) seenProbes |= GlassStatus.PROBE_BUBBLE;
         styles.report(new GlassStatus(
                 w, sheet,
                 backdrop != null ? GlassStatus.BLURRED : transmit ? GlassStatus.CLEAR : GlassStatus.SOLID,
-                ModuleIdentity.VERSION_CODE, probes));
+                ModuleIdentity.VERSION_CODE, seenProbes));
     }
 
     private void onToolTransition(int state) {

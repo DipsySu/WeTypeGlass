@@ -2,11 +2,8 @@ package io.github.wetypeglass;
 
 import android.content.ContentResolver;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.database.ContentObserver;
 import android.database.Cursor;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -14,12 +11,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-import de.robv.android.xposed.XSharedPreferences;
+import io.github.libxposed.api.XposedInterface;
 
 /**
- * 运行于微信输入法进程的配置读取器：
- * 优先通过 LSPosed 原生 XSharedPreferences 读取（每次 reload 仅校验 mtime），
- * 读取或解码失败时自动回退至 ContentProvider 与本地缓存（含 2.5.x 旧缓存迁移）。
+ * 运行于微信输入法进程的配置读取器（纯 libxposed API 102）：
+ * - 直接挂载 XposedInterface.getRemotePreferences() 与 OnSharedPreferenceChangeListener，实现毫秒级免重载实时换肤；
+ * - 进程本地缓存最近一次有效主题，确保首帧零闪烁；
+ * - 通过 StyleProvider 单向回传有界运行状态快照。
  */
 final class StyleReader {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
@@ -29,35 +27,29 @@ final class StyleReader {
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final String KEPT = "wetypeglass-style-v2";
-    private static final String LEGACY_KEPT = "wetypeglass-style";
 
     private record Appearance(ThemeSettings theme, boolean backspaceIcon) {}
 
-    // xprefs 与 settled 仅在 IO 线程访问；cached 为不可变对象，主线程安全读取。
-    private static XSharedPreferences xprefs;
-    private static boolean settled;
     private static volatile Appearance cached = new Appearance(ThemeSettings.DEFAULT, false);
 
     private final Context app;
     private final ContentResolver resolver;
+    private final XposedInterface xposed;
     private final Consumer<ThemeSettings> changed;
     private volatile boolean closed;
-    private boolean watching;
     private boolean reading;
     private boolean refresh;
-    private boolean persisted;
+    private boolean settled;
     private GlassStatus reported;
+    private SharedPreferences remotePrefs;
     private Appearance value = cached;
-    private final ContentObserver observer = new ContentObserver(MAIN) {
-        @Override
-        public void onChange(boolean selfChange) {
-            load();
-        }
-    };
+    private final SharedPreferences.OnSharedPreferenceChangeListener remoteListener =
+            (prefs, key) -> load();
 
-    StyleReader(Context context, Consumer<ThemeSettings> changed) {
+    StyleReader(Context context, XposedInterface xposed, Consumer<ThemeSettings> changed) {
         this.app = context.getApplicationContext();
         this.resolver = app.getContentResolver();
+        this.xposed = xposed;
         this.changed = changed;
     }
 
@@ -78,10 +70,8 @@ final class StyleReader {
         reading = true;
         IO.execute(() -> {
             if (closed) return;
-            Appearance read = fetchFromXPrefs();
-            if (read == null) read = fetchFromProvider();
+            Appearance read = fetchFromRemotePreferences();
             if (read != null) keep(read);
-            // 仅在进程首次未读到可信来源时回退本地缓存；后续单次读取失败保留当前有效外观。
             else if (!settled) read = kept();
             settled = true;
             Appearance result = read;
@@ -103,56 +93,26 @@ final class StyleReader {
         });
     }
 
-    private Appearance fetchFromXPrefs() {
+    private Appearance fetchFromRemotePreferences() {
         try {
-            if (xprefs == null) {
-                xprefs = new XSharedPreferences(ModuleIdentity.PACKAGE, StyleProvider.FILE);
-            } else {
-                xprefs.reload();
+            if (remotePrefs == null && xposed != null
+                    && (xposed.getFrameworkProperties() & XposedInterface.PROP_CAP_REMOTE) != 0) {
+                SharedPreferences prefs = xposed.getRemotePreferences(StyleProvider.FILE);
+                if (prefs != null) {
+                    prefs.registerOnSharedPreferenceChangeListener(remoteListener);
+                    remotePrefs = prefs;
+                }
             }
-            String payload = xprefs.getString(StyleProvider.KEY_JSON, null);
-            // 空文件仍需查询 Provider 以触发首次迁移；只有开关的文件已经是有效配置。
-            if (payload == null && !xprefs.contains(StyleProvider.BACKSPACE_ICON)) return null;
+            SharedPreferences prefs = remotePrefs;
+            if (prefs == null) return null;
+            String payload = prefs.getString(StyleProvider.KEY_JSON, null);
+            if (payload == null && !prefs.contains(StyleProvider.BACKSPACE_ICON)) return null;
             ThemeSettings decoded = ThemeSettings.fromStoredPayload(payload);
             if (decoded != null) {
-                boolean icon = xprefs.getBoolean(StyleProvider.BACKSPACE_ICON, false);
+                boolean icon = prefs.getBoolean(StyleProvider.BACKSPACE_ICON, false);
                 return new Appearance(decoded, icon);
             }
         } catch (Throwable ignored) {
-            // 未激活、文件未就绪或 JSON 损坏/版本过高时回退 Provider / 本地缓存
-        }
-        return null;
-    }
-
-    private Appearance fetchFromProvider() {
-        if (!watching) {
-            try {
-                resolver.registerContentObserver(StyleProvider.URI, false, observer);
-                watching = true;
-            } catch (RuntimeException ignored) {
-            }
-        }
-        try (Cursor c = resolver.query(StyleProvider.URI, null, null, null, null)) {
-            if (c != null && c.moveToFirst()) {
-                if (!persisted) {
-                    try {
-                        resolver.takePersistableUriPermission(
-                                StyleProvider.URI, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        persisted = true;
-                    } catch (RuntimeException ignored) {
-                    }
-                }
-                int idx = c.getColumnIndex(StyleProvider.COL_JSON);
-                if (idx >= 0) {
-                    ThemeSettings decoded = ThemeSettings.tryFromJson(c.getString(idx));
-                    if (decoded != null) {
-                        Bundle extras = c.getExtras();
-                        boolean icon = extras != null && extras.getBoolean(StyleProvider.BACKSPACE_ICON, false);
-                        return new Appearance(decoded, icon);
-                    }
-                }
-            }
-        } catch (RuntimeException ignored) {
         }
         return null;
     }
@@ -187,11 +147,6 @@ final class StyleReader {
             if (decoded != null) {
                 return new Appearance(decoded, p.getBoolean(StyleProvider.BACKSPACE_ICON, false));
             }
-            SharedPreferences legacy = app.getSharedPreferences(LEGACY_KEPT, Context.MODE_PRIVATE);
-            if (legacy.contains("mode")) {
-                return new Appearance(StyleProvider.readLegacy(legacy),
-                        legacy.getBoolean(StyleProvider.BACKSPACE_ICON, false));
-            }
             return null;
         } catch (RuntimeException e) {
             return null;
@@ -201,12 +156,13 @@ final class StyleReader {
     void stop() {
         closed = true;
         IO.execute(() -> {
-            if (watching) {
+            SharedPreferences prefs = remotePrefs;
+            if (prefs != null) {
                 try {
-                    resolver.unregisterContentObserver(observer);
-                } catch (RuntimeException ignored) {
+                    prefs.unregisterOnSharedPreferenceChangeListener(remoteListener);
+                } catch (Throwable ignored) {
                 }
-                watching = false;
+                remotePrefs = null;
             }
         });
     }

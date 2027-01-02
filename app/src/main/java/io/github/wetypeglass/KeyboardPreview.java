@@ -657,7 +657,7 @@ final class KeyboardPreview extends View {
             addBottomSpec(keys, 1132.5f, y, 247, KeySpec.KIND_ACTION, "enter");
         }
         long hash = KeySpec.layoutHash(keys, WIDTH, HEIGHT);
-        target.setKeyLayout(keys, deleteKey, WIDTH, HEIGHT, hash);
+        target.setKeyLayout(keys, WIDTH, HEIGHT, hash);
     }
 
     private static void addBottomSpec(java.util.ArrayList<KeySpec> out, float cx, float cy,

@@ -8,24 +8,24 @@ import android.widget.TextView;
 
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
-/** 运行状态诊断弹窗与首页激活/版本提示计算。 */
+/** 运行状态诊断弹窗与首页激活/版本提示计算（基于 libxposed API 102 XposedService）。 */
 final class RuntimeStatusDialog {
     private RuntimeStatusDialog() {}
 
     /** 返回首页需要提示的异常文案；已激活且版本正常时返回 null。 */
     static String bannerMessage(Activity host, boolean granted, long installed) {
         if (!StyleProvider.isModuleActivated(host)) {
-            return "尚未在 LSPosed 激活，请勾选微信输入法并重载 · 查看状态";
+            return "尚未连接 LSPosed（需 API 102+），请在管理器中启用模块 · 查看状态";
         }
         if (!granted) {
             return "未检测到微信输入法，请安装后重试 · 查看状态";
         }
         GlassStatus s = validStatus(host, installed);
         if (s != null && s.module != ModuleIdentity.VERSION_CODE) {
-            return "模块已更新，请重载微信输入法使新版本生效 · 查看状态";
+            return "模块已更新，若未自动热重载请重载微信输入法 · 查看状态";
         }
         if (s == null) {
-            return "已激活，调出一次微信输入法即可确认连接 · 查看状态";
+            return "已连接 API 102，调出一次微信输入法即可确认状态 · 查看状态";
         }
         return null;
     }
@@ -44,20 +44,26 @@ final class RuntimeStatusDialog {
         Runnable refresh = () -> {
             runtime.setText(runtimeText(host, granted, installed));
             boolean active = StyleProvider.isModuleActivated(host);
-            status.setText(!active ? "模块尚未在 LSPosed 启用，勾选微信输入法作用域并重载输入法后生效"
+            status.setText(!active ? "模块尚未连接到 libxposed API 102 框架，请在管理器启用本模块"
                     : !granted ? "已保存到本机，请确认已安装微信输入法"
-                    : "已启用动态结构探测与免重载热同步，适配微信输入法版本升级与任意尺寸");
+                    : "已启用 libxposed API 102 RemotePreferences 实时同步、热重载与动态结构探测");
         };
         SharedPreferences reports = StyleProvider.reports(host);
         SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
             runtime.removeCallbacks(refresh);
             runtime.post(refresh);
         };
+        Runnable serviceListener = () -> {
+            runtime.removeCallbacks(refresh);
+            runtime.post(refresh);
+        };
         picker.setOnDismissListener(d -> {
             reports.unregisterOnSharedPreferenceChangeListener(listener);
+            StyleProvider.removeServiceListener(serviceListener);
             runtime.removeCallbacks(refresh);
         });
         reports.registerOnSharedPreferenceChangeListener(listener);
+        StyleProvider.addServiceListener(serviceListener);
         refresh.run();
         picker.show();
     }
@@ -73,14 +79,18 @@ final class RuntimeStatusDialog {
     private static String runtimeText(Activity host, boolean granted, long installed) {
         StringBuilder out = new StringBuilder();
         boolean active = StyleProvider.isModuleActivated(host);
-        out.append("同步：").append(active ? "XSharedPreferences + 实时广播（免重载）" : "未在 LSPosed 激活");
+        String fw = StyleProvider.frameworkLabel();
+        out.append("框架：").append(active
+                ? (fw != null ? fw : "libxposed API 102")
+                        + (StyleProvider.hasRemotePreferences() ? "（RemotePreferences 实时同步）" : "（无 RemotePreferences）")
+                : "未连接（需 libxposed API 102）");
         GlassStatus s = validStatus(host, installed);
         long time = StyleProvider.statusTime(host);
         long now = System.currentTimeMillis();
         if (s == null) {
-            out.append("\n键盘：").append(active ? "等待调出微信输入法上报状态" : "请先激活并重载微信输入法");
+            out.append("\n键盘：").append(active ? "等待调出微信输入法上报状态" : "请先在管理器启用模块");
         } else if (s.module != ModuleIdentity.VERSION_CODE) {
-            out.append("\n模块：输入法里运行的仍是旧版本（").append(s.module).append("），请重载微信输入法");
+            out.append("\n模块：输入法里运行的仍是旧版本（").append(s.module).append("），请触发热重载或重载输入法");
         } else if (s.backdrop == GlassStatus.SKIPPED) {
             out.append("\n键盘：").append(s.width).append(" × ").append(s.sheet)
                     .append("，未套用玻璃（全屏或过矮布局保持原样）");
@@ -99,7 +109,8 @@ final class RuntimeStatusDialog {
         try {
             PackageInfo ime = host.getPackageManager().getPackageInfo(StyleProvider.TARGET, 0);
             out.append("\n宿主：微信输入法 ").append(ime.versionName)
-                    .append("（").append(ime.getLongVersionCode()).append(" · 动态适配）");
+                    .append("（").append(ime.getLongVersionCode()).append(" · 动态适配")
+                    .append(active && StyleProvider.isScopeActive() ? " · 作用域已锁定" : "").append("）");
         } catch (Exception e) {
             out.append("\n宿主：未找到微信输入法");
         }

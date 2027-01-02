@@ -1,11 +1,12 @@
 # 版本记录
 
-## 未发布（动态去硬编码架构）
+## 2.6.0（libxposed API 102 + 动态去硬编码架构）
 
-- **去版本锁与动态结构探测**　移除 `60201` 宿主版本锁、`WxHldService` / `:hld` 进程后缀以及写死的混淆类名与方法名（`selfdraw.j`、`u1/c0/t/t1`、`floatview.A/D/g`、`rl`）。新增 `SelfDrawSchema` 与统一宿主桥接 `HostBridge`，通过运行时实例结构特征自动发现自绘键集合、视觉绘制矩形与按压状态回调，并在「运行状态」弹窗展示各项动态探测命中情况。
-- **双表键帽查找图替代 1272 竖屏坐标**　新增 `KeySpec` 与 `KeyLayoutMap`（API 33+ `FILTER_MODE_NEAREST` 双表 `BitmapShader`，零尺寸归一化耦合），彻底删除 `glass_sheet.agsl` 中 300+ 行写死的 1272 竖屏 `keyBox()` / `portrait()` / `toolCentre()` 坐标硬编码。自定义键盘高度、九宫格、数字、符号、横屏、悬浮键盘与顶栏圆形/胶囊工具按钮均享有完整 3D 玻璃镜片与按压动效。
+- **升级纯 libxposed API 102 与原生热重载**　彻底移除 Legacy Xposed API 82/93（`assets/xposed_init`、`MODE_WORLD_READABLE`、`XSharedPreferences` 及自定义签名广播权限，APK 回归零权限）。全面迁移至 `io.github.libxposed:api:102.0.0` + `service:102.0.0`、`META-INF/xposed/{module.prop,java_init.list,scope.list}`、`RemotePreferences` 跨进程实时同步、`staticScope=true` 锁定微信输入法作用域，以及 `autoHotReload=true` 原子替换 Hook（模块升级免重启微信输入法）。
+- **去版本锁与动态结构探测**　移除 `60201` 宿主版本锁、`WxHldService` / `:hld` 进程后缀以及写死的混淆类名与方法名（`selfdraw.j`、`u1/c0/t/t1`、`floatview.A/D/g`、`rl`）。新增 `SelfDrawSchema` 与统一宿主桥接 `HostBridge`（含无 Map 类结构级负缓存、多会话独立按压分发与缩放坐标校正），并在「运行状态」弹窗展示真实 API 102 框架状态与各项动态探测命中情况。
+- **双表键帽查找图替代 1272 竖屏坐标**　新增 `KeySpec` 与 `KeyLayoutMap`（API 33+ `FILTER_MODE_NEAREST` 双表 `BitmapShader`，复用数组缓冲并支持最高 3200px 超宽平板横屏），彻底删除 `glass_sheet.agsl` 中 300+ 行写死的 1272 竖屏坐标硬编码。自定义键盘高度、九宫格、数字、符号、横屏、悬浮键盘与顶栏圆形/胶囊工具按钮均享有完整 3D 玻璃镜片与按压动效。
 - **每键局部纸色自适应与纹理保护**　彻底删除 `gap()` / `letterPaint()` / `modifierPaint()` / `toolPaint()` 默认皮肤灰阶 RGB 硬编码，改由每键内部四角稳健采样实时提取纸面底色与文字墨水，兼容官方灰阶调整与纯色/渐变微信皮肤，并对高纹理照片壁纸自动平滑保护避免脏字。
-- **候选栏选词与顶栏横滑修复**　选词态与展开候选网格不再误采候选词/拼音文本为顶栏工具按钮，彻底消除候选字黑底反色胶囊与横滑切割；常态工具栏新增 O(1) 横向滚动实时追踪与防黑保护，同步重构 Skia 像素回归测试集 `tests/material_test.py`。
+- **候选栏选词与顶栏横滑修复**　选词态与展开候选网格不再误采候选词/拼音文本为顶栏工具按钮，彻底消除候选字黑底反色胶囊与横滑切割；常态工具栏新增 O(1) 横向滚动实时追踪与防黑保护，消除打字期重复状态写盘，同步重构 Skia 像素回归测试集 `tests/material_test.py`。
 
 ## 2.5.1
 

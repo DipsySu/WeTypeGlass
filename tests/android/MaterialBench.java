@@ -97,8 +97,8 @@ public final class MaterialBench {
         KeySpec del = new KeySpec(1100, 575, 1255, 725, KeySpec.KIND_DELETE, "delete", true);
         java.util.List<KeySpec> layout = java.util.Arrays.asList(k1, del);
         RenderEffect noMap = m.resting(1272, 1008, 0, 35f, true, false, a, true, false);
-        m.setKeyLayout(layout, del, 1272, 1008, KeySpec.layoutHash(layout, 1272, 1008));
-        changed(noMap, m.resting(1272, 1008, 0, 35f, true, false, a, true, false), "keyLayout");
+        m.setKeyLayout(layout, 1272, 1008, KeySpec.layoutHash(layout, 1272, 1008));
+        changed(noMap, m.refreshResting(), "keyLayout");
         RenderEffect before = get(m, a);
         m.configure(990, 800, 0, 28f, false, true, c);
         changed(before, get(m, b), "external configure");

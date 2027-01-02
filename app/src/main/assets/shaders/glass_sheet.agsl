@@ -8,7 +8,6 @@ uniform float frost;
 uniform float daylight;
 uniform float backspaceIcon;
 uniform float4 backspacePose;
-uniform float4 deleteBox;
 uniform float transmission;
 uniform float shine;
 uniform float keyRadius;
@@ -22,7 +21,7 @@ uniform float toolTransition;
 // 底部双圆角开关：0 = 贴底键盘仅顶部圆角，1 = 悬浮键盘四边全圆角。
 uniform float roundBottom;
 
-const float GRID_W = 256.0;
+const float GRID_W = 320.0;
 const float GRID_H = 160.0;
 const float CELL_PX = 10.0;
 const float MIN_FACE = 0.465;
@@ -407,7 +406,6 @@ half4 main(float2 p) {
     float push = 0.0;
     float glow = 0.0;
     int keyKind = 0;
-    bool isCircleTool = false;
     bool hasLens = false;
 
     if (hasKeyMap > 0.5 && toolTransition < 0.5) {
@@ -417,7 +415,6 @@ half4 main(float2 p) {
             keyKind = int(floor(float(cell.g) * 255.0 + 0.5));
             float flags = floor(float(cell.b) * 255.0 + 0.5);
             bool pressable = mod(flags, 2.0) >= 0.5;
-            isCircleTool = mod(floor(flags / 2.0), 2.0) >= 0.5;
 
             float2 lt = unpackPair12Px(keyTable.eval(float2(idx + 0.5, 0.5)));
             float2 rb = unpackPair12Px(keyTable.eval(float2(idx + 0.5, 1.5)));
@@ -445,7 +442,7 @@ half4 main(float2 p) {
                     hasLens = false;
                 }
                 // 动态吃豆人退格图标：按宿主真实 delete 键尺寸等比绘制，不受 1272 坐标与竖屏限制。
-                if (backspaceIcon > 0.5 && keyKind == 5 && deleteBox.z > 4.0) {
+                if (backspaceIcon > 0.5 && keyKind == 5 && box.z > 4.0) {
                     float iconScale = min(box.z, box.w) / 74.0;
                     if (all(lessThan(abs(q - box.xy), float2(44.0, 36.0) * iconScale))) {
                         float pen = luma(paint) < 0.48 ? 0.937 : 0.072;
@@ -465,9 +462,7 @@ half4 main(float2 p) {
     }
 
     float3 profile = float3(0.0);
-    float capRadius = (keyKind == 4)
-            ? (isCircleTool ? min(box.z, box.w) : min(box.z, box.w))
-            : keyRadius * scale;
+    float capRadius = (keyKind == 4) ? min(box.z, box.w) : keyRadius * scale;
     if (hasLens) {
         box.zw -= float2(7.0 * scale * push);
         box.y += 7.0 * scale * push;

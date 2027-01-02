@@ -24,7 +24,6 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     private GravityFlow flow;
     private View floated;
     private boolean seenAnyBubble;
-    private boolean useSheetPixels;
     private float appliedDepth = -1f;
     private GlassStyle style;
     private boolean light;
@@ -71,14 +70,13 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     }
 
     void start(View root, View frame, int inset, boolean light, GlassStyle style,
-               PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY, boolean useSheetPixels) {
+               PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY) {
         if (!(root instanceof ViewGroup group)) return;
         decor = group;
         this.light = light;
         this.style = style;
         this.tiltX = tiltX;
         this.tiltY = tiltY;
-        this.useSheetPixels = useSheetPixels;
         frame.getLocationInWindow(pos);
         sheetLeft = pos[0];
         sheetTop = pos[1] + inset;
@@ -158,12 +156,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         // 单键弹出气泡底边落在被按键帽底部附近，按键中心大约在气泡底边上方半个键高处。
         float keyOffset = bubble.getHeight() * 0.22f;
         float py = pos[1] - sheetTop + bubble.getHeight() - keyOffset;
-        if (useSheetPixels) {
-            pulse.down(px, py);
-        } else {
-            float scale = 1272f / Math.max(1, sheetWidth);
-            pulse.down(px * scale, (pos[1] - sheetTop + bubble.getHeight()) * scale - 74f);
-        }
+        pulse.down(px, py);
     }
 
     void tilt(float x, float y) {

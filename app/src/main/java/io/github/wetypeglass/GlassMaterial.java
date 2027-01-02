@@ -25,10 +25,6 @@ final class GlassMaterial {
     private float lastToolTransition = Float.NaN;
     private float lastRoundBottom = Float.NaN;
     private float lastHasKeyMap = Float.NaN;
-    private float lastDelX = Float.NaN;
-    private float lastDelY;
-    private float lastDelW;
-    private float lastDelH;
 
     private int width;
     private int height;
@@ -45,7 +41,6 @@ final class GlassMaterial {
         shader.setInputBuffer("keyGrid", KeyLayoutMap.emptyGrid());
         shader.setInputBuffer("keyTable", KeyLayoutMap.emptyTable());
         setHasKeyMap(false);
-        setDeleteBox(null);
         setToolTransition(0f);
         setRoundBottom(false);
     }
@@ -110,8 +105,8 @@ final class GlassMaterial {
         GradientPalette.bind(shader, style);
     }
 
-    /** 绑定动态采集的键帽几何查找图与退格键位置；仅布局指纹变更时更新纹理。 */
-    boolean setKeyLayout(List<KeySpec> keys, KeySpec deleteKey, int sheetWidth, int sheetHeight, long hash) {
+    /** 绑定动态采集的键帽几何查找图；仅布局指纹变更时更新纹理，并轻量刷新静止态缓存而不重传样式 Uniform。 */
+    boolean setKeyLayout(List<KeySpec> keys, int sheetWidth, int sheetHeight, long hash) {
         boolean mapChanged = layoutMap.update(keys, sheetWidth, sheetHeight, hash);
         boolean active = layoutMap.active();
         if (mapChanged) {
@@ -120,11 +115,18 @@ final class GlassMaterial {
             rest = unpressed = null;
         }
         boolean flagChanged = setHasKeyMap(active);
-        boolean delChanged = setDeleteBox(deleteKey);
-        if (flagChanged || delChanged) {
+        if (flagChanged) {
             rest = unpressed = null;
         }
-        return mapChanged || flagChanged || delChanged;
+        return mapChanged || flagChanged;
+    }
+
+    /** 在样式与尺寸未变、仅键帽查找图更新后轻量重建静止态 RenderEffect（避免重传全部颜色/渐变 Uniform）。 */
+    RenderEffect refreshResting() {
+        if (style == null) return null;
+        if (rest != null) return rest;
+        rest = effect(null, style.optics.horizontal(0), style.optics.vertical(0));
+        return rest;
     }
 
     private boolean setHasKeyMap(boolean enabled) {
@@ -132,20 +134,6 @@ final class GlassMaterial {
         if (lastHasKeyMap == val) return false;
         shader.setFloatUniform("hasKeyMap", val);
         lastHasKeyMap = val;
-        return true;
-    }
-
-    private boolean setDeleteBox(KeySpec deleteKey) {
-        float cx = deleteKey == null ? 0f : deleteKey.centerX();
-        float cy = deleteKey == null ? 0f : deleteKey.centerY();
-        float hw = deleteKey == null ? 0f : deleteKey.halfWidth();
-        float hh = deleteKey == null ? 0f : deleteKey.halfHeight();
-        if (lastDelX == cx && lastDelY == cy && lastDelW == hw && lastDelH == hh) return false;
-        shader.setFloatUniform("deleteBox", cx, cy, hw, hh);
-        lastDelX = cx;
-        lastDelY = cy;
-        lastDelW = hw;
-        lastDelH = hh;
         return true;
     }
 

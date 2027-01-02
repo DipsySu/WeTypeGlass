@@ -19,6 +19,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Invoke-BuildTool([string] $Program, [string[]] $Arguments) {
     & $Program @Arguments
@@ -28,6 +29,37 @@ function Invoke-BuildTool([string] $Program, [string[]] $Arguments) {
 function ConvertTo-JavaStringLiteral([string] $Text) {
     $escaped = $Text.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", "\n`"`n            + `"")
     return '"' + $escaped + '"'
+}
+
+function Get-MavenAarClassesJar([string] $Artifact, [string] $Version, [string] $ExpectedSha256,
+        [string] $DepsDir, [string] $WorkDir) {
+    $aar = Join-Path $DepsDir "$Artifact-$Version.aar"
+    $jarOut = Join-Path $DepsDir "$Artifact-$Version-classes.jar"
+    if (!(Test-Path -LiteralPath $aar -PathType Leaf)) {
+        $url = "https://repo1.maven.org/maven2/io/github/libxposed/$Artifact/$Version/$Artifact-$Version.aar"
+        $tmp = Join-Path $WorkDir "$Artifact-$Version.aar"
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp -TimeoutSec 60
+        if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -cne $ExpectedSha256) {
+            throw "libxposed $Artifact-$Version AAR hash mismatch."
+        }
+        Copy-Item -LiteralPath $tmp -Destination $aar
+    }
+    if ((Get-FileHash -LiteralPath $aar -Algorithm SHA256).Hash -cne $ExpectedSha256) {
+        throw "Unexpected libxposed $Artifact-$Version AAR at $aar"
+    }
+    if (!(Test-Path -LiteralPath $jarOut -PathType Leaf)) {
+        $zip = [IO.Compression.ZipFile]::OpenRead($aar)
+        try {
+            $entry = $zip.GetEntry('classes.jar')
+            if (!$entry) { throw "Missing classes.jar inside $aar" }
+            $inStream = $entry.Open()
+            try {
+                $outStream = [IO.File]::Create($jarOut)
+                try { $inStream.CopyTo($outStream) } finally { $outStream.Dispose() }
+            } finally { $inStream.Dispose() }
+        } finally { $zip.Dispose() }
+    }
+    return $jarOut
 }
 
 function Write-ShaderSources([string] $ShaderDir, [string] $OutFile) {
@@ -94,30 +126,33 @@ $app = Join-Path $PSScriptRoot 'app\src\main'
 $manifest = [xml](Get-Content -LiteralPath "$app\AndroidManifest.xml" -Raw -Encoding utf8)
 $android = 'http://schemas.android.com/apk/res/android'
 $releaseId = $manifest.manifest.GetAttribute('package')
+$xposedProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.libxposed.service.XposedProvider' }
 $styleProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.wetypeglass.StyleProvider' }
 $shareProvider = $manifest.manifest.application.provider | Where-Object { $_.GetAttribute('name', $android) -ceq 'io.github.wetypeglass.ThemeShareProvider' }
-$syncPermission = @($manifest.manifest.permission) | Where-Object { $_ -and $_.GetAttribute('name', $android) -ceq "$releaseId.permission.THEME_SYNC" } | Select-Object -First 1
-$syncUsesPermission = @($manifest.manifest.'uses-permission') | Where-Object { $_ -and $_.GetAttribute('name', $android) -ceq "$releaseId.permission.THEME_SYNC" } | Select-Object -First 1
 if ($releaseId -cne 'io.github.dipsysu.wetypeglass' -or
-        $styleProvider.GetAttribute('authorities', $android) -cne "$releaseId.style" -or
-        $shareProvider.GetAttribute('authorities', $android) -cne "$releaseId.share" -or
-        !$syncPermission -or !$syncUsesPermission) {
-    throw 'Unexpected release application ID, provider authority, or sync permission.'
+        !$xposedProvider -or $xposedProvider.GetAttribute('authorities', $android) -cne "$releaseId.XposedService" -or
+        !$styleProvider -or $styleProvider.GetAttribute('authorities', $android) -cne "$releaseId.style" -or
+        !$shareProvider -or $shareProvider.GetAttribute('authorities', $android) -cne "$releaseId.share") {
+    throw 'Unexpected release application ID or provider authority.'
 }
 $applicationId = if ($Release -or $LocalReleaseId) { $releaseId } else { 'io.github.wetypeglass' }
 $authority = "$applicationId.style"
-$syncPermName = "$applicationId.permission.THEME_SYNC"
 $manifest.manifest.SetAttribute('package', $applicationId)
 if (!$Release -and !$LocalReleaseId) {
     $null = $manifest.manifest.application.SetAttribute('label', $android, '微信键盘·雾光（开发版）')
+    $null = $xposedProvider.SetAttribute('authorities', $android, "$applicationId.XposedService")
     $null = $styleProvider.SetAttribute('authorities', $android, $authority)
     $null = $shareProvider.SetAttribute('authorities', $android, "$applicationId.share")
-    $null = $syncPermission.SetAttribute('name', $android, $syncPermName)
-    $null = $syncUsesPermission.SetAttribute('name', $android, $syncPermName)
 }
 $version = $manifest.manifest.GetAttribute('versionName', $android)
 if ($version -notmatch '^\d+\.\d+\.\d+([.-][A-Za-z0-9.-]+)?$') { throw 'Invalid manifest versionName.' }
-$entry = (Get-Content -LiteralPath "$app\assets\xposed_init" -Raw).Trim().Replace('.', '/')
+$xposedMetaDir = "$app\resources\META-INF\xposed"
+foreach ($req in 'module.prop', 'java_init.list', 'scope.list') {
+    if (!(Test-Path -LiteralPath (Join-Path $xposedMetaDir $req) -PathType Leaf)) {
+        throw "Missing libxposed API 102 metadata file: META-INF/xposed/$req"
+    }
+}
+$entry = (Get-Content -LiteralPath "$xposedMetaDir\java_init.list" -Raw -Encoding utf8).Trim().Replace('.', '/')
 $src = @(Get-ChildItem -LiteralPath "$app\java" -Recurse -File -Filter '*.java' | ForEach-Object { $_.FullName })
 if (!$src.Count) { throw 'Module Java source not found.' }
 foreach ($path in @("$bin\javac.exe", "$bin\java.exe", "$bin\keytool.exe", "$bin\jar.exe",
@@ -153,7 +188,6 @@ if ($Release) {
     $apk = Join-Path $dist 'WeTypeGlass.apk'
     $signer = @('--ks', $key, '--ks-key-alias', 'wetypeglass-dev', '--ks-pass', 'pass:android')
 }
-$api = Join-Path $cache 'deps\api-82.jar'
 New-Item -ItemType Directory -Force -Path "$cache\deps", "$work\classes", "$work\dex", "$work\gen", $dist | Out-Null
 
 try {
@@ -211,18 +245,20 @@ try {
         }
     }
 
-    $apiHash = 'F48C635F1C7469FDEC0E00AD2EA0B7A6B2F5B55065784A35B7CA3A84615E8E25'
-    if (!(Test-Path -LiteralPath $api)) {
-        $url = 'https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar'
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$work\api.jar" -TimeoutSec 60
-        if ((Get-FileHash -LiteralPath "$work\api.jar").Hash -ne $apiHash) { throw 'Xposed 82 JAR hash mismatch.' }
-        Copy-Item -LiteralPath "$work\api.jar" -Destination $api
-    }
-    if ((Get-FileHash -LiteralPath $api).Hash -ne $apiHash) { throw "Unexpected Xposed 82 JAR at $api" }
+    $depsDir = Join-Path $cache 'deps'
+    $apiJar = Get-MavenAarClassesJar -Artifact 'api' -Version '102.0.0' `
+        -ExpectedSha256 '423484A6E1807E7A423C4B88FCD8176D104318259D91791877FED88FE91479D0' `
+        -DepsDir $depsDir -WorkDir $work
+    $serviceJar = Get-MavenAarClassesJar -Artifact 'service' -Version '102.0.0' `
+        -ExpectedSha256 'A665E4AF4638924047F5D5CB610553E15BC2C0EA2CE64A27AFB6DEE257FF014C' `
+        -DepsDir $depsDir -WorkDir $work
+    $interfaceJar = Get-MavenAarClassesJar -Artifact 'interface' -Version '102.0.0' `
+        -ExpectedSha256 '4E0B76D6050BE1D3DC0D35525180AD7D9B60A47FD8D8FE1D18C2BDC840BE9DDB' `
+        -DepsDir $depsDir -WorkDir $work
 
     $manifest.Save("$work\AndroidManifest.xml")
     $versionCode = [int] $manifest.manifest.GetAttribute('versionCode', $android)
-    "package io.github.wetypeglass; final class ModuleIdentity { static final String PACKAGE = `"$applicationId`"; static final String AUTHORITY = `"$authority`"; static final String ACTION_THEME_CHANGED = `"$applicationId.ACTION_THEME_CHANGED`"; static final String PERMISSION_THEME_SYNC = `"$syncPermName`"; static final int VERSION_CODE = $versionCode; }" |
+    "package io.github.wetypeglass; final class ModuleIdentity { static final String PACKAGE = `"$applicationId`"; static final String AUTHORITY = `"$authority`"; static final int VERSION_CODE = $versionCode; }" |
         Set-Content -LiteralPath "$work\gen\ModuleIdentity.java" -Encoding utf8
     Write-ShaderSources -ShaderDir "$app\assets\shaders" -OutFile "$work\gen\ShaderSources.java"
 
@@ -231,17 +267,23 @@ try {
         '--manifest', "$work\AndroidManifest.xml", '-A', "$app\assets", '--java', "$work\gen", "$work\res.zip")
     $src += @(Get-ChildItem -LiteralPath "$work\gen" -Recurse -File -Filter '*.java' | ForEach-Object { $_.FullName })
     Invoke-BuildTool "$bin\javac.exe" (@('--release', '17', '-proc:none', '-encoding', 'UTF-8',
-        '-classpath', "$platform;$api", '-d', "$work\classes") + $src)
+        '-classpath', "$platform;$apiJar;$serviceJar;$interfaceJar", '-d', "$work\classes") + $src)
     Invoke-BuildTool "$bin\jar.exe" @('--create', '--file', "$work\module.jar", '--no-manifest', '-C', "$work\classes", '.')
+    # api-102 为 compileOnly（仅通过 --classpath 提供），service-102 与 interface-102 随模块打包入 DEX。
     Invoke-BuildTool "$bin\java.exe" @('-cp', "$tools\lib\d8.jar", 'com.android.tools.r8.D8',
-        '--release', '--min-api', '33', '--lib', $platform, '--classpath', $api, '--output', "$work\dex", "$work\module.jar")
+        '--release', '--min-api', '33', '--lib', $platform, '--classpath', $apiJar,
+        '--output', "$work\dex", "$work\module.jar", $serviceJar, $interfaceJar)
     $types = @(& "$tools\dexdump.exe" "$work\dex\classes.dex" | Select-String 'Class descriptor')
-    if ($LASTEXITCODE -ne 0 -or !($types -match "L$entry;")) { throw 'Missing Xposed entry in DEX.' }
-    if ($types -match 'Lde/robv/android/xposed/') { throw 'Xposed API bundled by mistake.' }
+    if ($LASTEXITCODE -ne 0 -or !($types -match "L$entry;")) { throw 'Missing libxposed entry in DEX.' }
+    if (!($types -match 'Lio/github/libxposed/service/XposedProvider;')) { throw 'Missing libxposed XposedProvider in DEX.' }
+    if ($types -match 'Lio/github/libxposed/api/') { throw 'libxposed API bundled into DEX by mistake.' }
+    if ($types -match 'Lde/robv/android/xposed/') { throw 'Legacy Xposed API bundled by mistake.' }
     $dexText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$work\dex\classes.dex"))
     if (!$dexText.Contains("content://$authority/theme")) { throw 'Wrong style authority in DEX.' }
     Invoke-BuildTool "$bin\jar.exe" @('--update', '--file', "$work\module.apk",
         '--no-compress', '-C', "$work\dex", 'classes.dex')
+    Invoke-BuildTool "$bin\jar.exe" @('--update', '--file', "$work\module.apk",
+        '--no-compress', '-C', "$app\resources", 'META-INF/xposed')
     Invoke-BuildTool "$tools\zipalign.exe" @('-f', '4', "$work\module.apk", "$work\aligned.apk")
 
     if (!$Release -and !(Test-Path -LiteralPath $key)) {

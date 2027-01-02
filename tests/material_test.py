@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHADER_DIR = ROOT / "app/src/main/assets/shaders"
 JAVA_DIR = ROOT / "app/src/main/java/io/github/wetypeglass"
 
-GRID_W = 256
+GRID_W = 320
 GRID_H = 160
 CELL_PX = 10
 TABLE_W = 256
@@ -24,7 +24,6 @@ KIND_DELETE = 5
 KIND_SPACE = 6
 
 FLAG_PRESSABLE = 1 << 0
-FLAG_CIRCLE_TOOL = 1 << 1
 
 
 def shader_source(name):
@@ -179,9 +178,7 @@ def build_key_maps(keys):
     for i, k in enumerate(keys):
         l, t, r, b, kind, pressable = k
         idx = i + 1
-        flags = (FLAG_PRESSABLE if pressable else 0) | (
-            FLAG_CIRCLE_TOOL if (kind == KIND_TOOL and (r - l) <= (b - t) * 1.28) else 0
-        )
+        flags = FLAG_PRESSABLE if pressable else 0
         gl, gt = max(0, (l - 8) // CELL_PX), max(0, (t - 8) // CELL_PX)
         gr, gb = min(GRID_W - 1, (r + 8) // CELL_PX), min(GRID_H - 1, (b + 8) // CELL_PX)
         grid[gt : gb + 1, gl : gr + 1] = [idx, kind, flags, 255]
@@ -192,9 +189,7 @@ def build_key_maps(keys):
     for i, k in enumerate(keys):
         l, t, r, b, kind, pressable = k
         idx = i + 1
-        flags = (FLAG_PRESSABLE if pressable else 0) | (
-            FLAG_CIRCLE_TOOL if (kind == KIND_TOOL and (r - l) <= (b - t) * 1.28) else 0
-        )
+        flags = FLAG_PRESSABLE if pressable else 0
         gl, gt = max(0, l // CELL_PX), max(0, t // CELL_PX)
         gr, gb = min(GRID_W - 1, max(gl, (r - 1) // CELL_PX)), min(GRID_H - 1, max(gt, (b - 1) // CELL_PX))
         grid[gt : gb + 1, gl : gr + 1] = [idx, kind, flags, 255]
@@ -214,7 +209,6 @@ def render(
     inset,
     *,
     keys=None,
-    delete_box=(0.0, 0.0, 0.0, 0.0),
     clip=None,
     density=2.75,
     daylight=True,
@@ -251,7 +245,6 @@ def render(
     builder.setUniform("daylight", float(daylight))
     builder.setUniform("backspaceIcon", float(backspace_icon))
     builder.setUniform("backspacePose", list(backspace_pose))
-    builder.setUniform("deleteBox", list(delete_box))
     builder.setUniform("transmission", transparency / 44.0)
     builder.setUniform("shine", shine / 50.0)
     builder.setUniform("keyRadius", roundness * 3.5)
@@ -394,23 +387,22 @@ def check_press_afterglow_and_backspace():
     delete = (880, 200, 1060, 340, KIND_DELETE, True)
     draw_rect(img, 100, 200, 240, 340, [95, 95, 98, 255])
     draw_rect(img, 880, 200, 1060, 340, [65, 65, 68, 255])
-    del_box = (970.0, 270.0, 90.0, 70.0)
 
-    idle = render(img, True, 0, keys=[letter, delete], delete_box=del_box, daylight=False, gradient=4,
+    idle = render(img, True, 0, keys=[letter, delete], daylight=False, gradient=4,
                   clip=(155, 255, 185, 285))
     pressed = render(
-        img, True, 0, keys=[letter, delete], delete_box=del_box, daylight=False, gradient=4,
+        img, True, 0, keys=[letter, delete], daylight=False, gradient=4,
         press=(170.0, 270.0, 0.9), clip=(155, 255, 185, 285),
     )
     assert luma(pressed[270, 170]) < luma(idle[270, 170]) - 8, "pressed key should darken/sink"
 
     pac = render(
-        img, True, 0, keys=[letter, delete], delete_box=del_box, daylight=False, gradient=4,
+        img, True, 0, keys=[letter, delete], daylight=False, gradient=4,
         backspace_icon=1.0, backspace_pose=(0.0, 0.0, 0.0, 0.0), clip=(920, 240, 1020, 300),
     )
     # Pacman dot sits to the left of delete center: verify bright icon pixels rendered on delete key
     patch = pac[240:300, 920:1020]
-    assert np.max(luma(patch)) > 190, "dynamic deleteBox pacman icon not rendered"
+    assert np.max(luma(patch)) > 190, "dynamic delete pacman icon not rendered"
 
 
 def check_adaptive_skins_and_photo_guard():

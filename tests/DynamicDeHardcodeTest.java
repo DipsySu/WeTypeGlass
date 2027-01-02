@@ -160,5 +160,14 @@ public final class DynamicDeHardcodeTest {
         if (schema.readActionButton(host) != visible.get("enter")) {
             throw new AssertionError("action button mismatch");
         }
+        if (!SelfDrawSchema.hasMapField(ObfuscatedKeyboardHost.class)) {
+            throw new AssertionError("keyboard class should report hasMapField=true");
+        }
+        if (SelfDrawSchema.hasMapField(ObfuscatedKeyNode.class)) {
+            throw new AssertionError("non-map class should report hasMapField=false");
+        }
+        if (KeyLayoutMap.GRID_W < 320) {
+            throw new AssertionError("key grid width should support ultra-wide tablets (>=3200px)");
+        }
     }
 }

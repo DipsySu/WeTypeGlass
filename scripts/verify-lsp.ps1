@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param(
     [string] $Stage = (Join-Path $PSScriptRoot '../dist/lsposed'),
@@ -74,27 +74,40 @@ if ($LASTEXITCODE -or !$badging[0].StartsWith("package: name='$($plan.packageNam
 $tree = (& "$bin/aapt2.exe" dump xmltree --file AndroidManifest.xml $apk) -join [Environment]::NewLine
 if ($LASTEXITCODE -or $tree -match 'android.intent.category.LAUNCHER' -or
         $tree -notmatch 'android:exported\([^)]+\)=false' -or
-        $tree -notmatch '(?s)"xposedmodule".*?android:value\([^)]+\)=true') { throw 'Unexpected module manifest.' }
+        $tree -match '"xposedmodule"') { throw 'Unexpected module manifest.' }
 Assert-LspPermissions $tree $plan.packageName
-foreach ($item in @('xposedscope','de.robv.android.xposed.category.MODULE_SETTINGS','io.github.wetypeglass.SettingsActivity',
-        'io.github.wetypeglass.StyleProvider',"$($plan.packageName).style",'/theme')) {
+foreach ($item in @('de.robv.android.xposed.category.MODULE_SETTINGS','io.github.wetypeglass.SettingsActivity',
+        'io.github.wetypeglass.GlassApp','io.github.libxposed.service.XposedProvider',
+        "$($plan.packageName).XposedService",'io.github.wetypeglass.StyleProvider',
+        "$($plan.packageName).style",'/theme')) {
     if (!$tree.Contains('"' + $item + '"')) { throw "Missing manifest entry: $item" }
 }
-$resources = (& "$bin/aapt2.exe" dump resources $apk) -join [Environment]::NewLine
-if ($LASTEXITCODE -or $resources -notmatch '(?s)array/xposed_scope.*?\["com\.tencent\.wetype"\]') { throw 'Check WeType scope.' }
 
 $zip = [IO.Compression.ZipFile]::OpenRead($apk)
 try {
-    $entry = [IO.StreamReader]::new($zip.GetEntry('assets/xposed_init').Open())
+    if ($zip.GetEntry('assets/xposed_init') -ne $null) { throw 'Legacy assets/xposed_init must not exist.' }
+    $entry = [IO.StreamReader]::new($zip.GetEntry('META-INF/xposed/java_init.list').Open())
     try { $hook = $entry.ReadToEnd().Trim() } finally { $entry.Dispose() }
     if ($hook -cne 'io.github.wetypeglass.GlassHook') { throw 'Unexpected module entry.' }
+    $propReader = [IO.StreamReader]::new($zip.GetEntry('META-INF/xposed/module.prop').Open())
+    try { $prop = $propReader.ReadToEnd() } finally { $propReader.Dispose() }
+    if ($prop -notmatch 'minApiVersion=102' -or $prop -notmatch 'targetApiVersion=102' -or $prop -notmatch 'autoHotReload=true') {
+        throw 'Unexpected META-INF/xposed/module.prop.'
+    }
+    $scopeReader = [IO.StreamReader]::new($zip.GetEntry('META-INF/xposed/scope.list').Open())
+    try { $scope = $scopeReader.ReadToEnd().Trim() } finally { $scopeReader.Dispose() }
+    if ($scope -cne 'com.tencent.wetype') { throw 'Check WeType scope.list.' }
     $stream = [IO.StreamReader]::new($zip.GetEntry('classes.dex').Open(), [Text.Encoding]::ASCII)
     try { $dex = $stream.ReadToEnd() } finally { $stream.Dispose() }
     if (!$dex.Contains("content://$($plan.packageName).style/theme") -or $dex.Contains('content://io.github.wetypeglass.style/theme')) {
         throw 'Wrong settings channel in the IME.'
     }
-    foreach ($type in 'SettingsActivity','StyleProvider','GlassHook') {
+    foreach ($type in 'SettingsActivity','StyleProvider','GlassHook','GlassApp') {
         if (!$dex.Contains("Lio/github/wetypeglass/$type;")) { throw "Missing $type in APK." }
+    }
+    if (!$dex.Contains('Lio/github/libxposed/service/XposedProvider;')) { throw 'Missing XposedProvider in APK.' }
+    if ($dex.Contains('Lio/github/libxposed/api/') -or $dex.Contains('Lde/robv/android/xposed/')) {
+        throw 'Unexpected Xposed API bundled in DEX.'
     }
 } finally { $zip.Dispose() }
 Write-Host "Verified $($plan.packageName) $($plan.tag) | $sha"

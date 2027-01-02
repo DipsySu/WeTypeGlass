@@ -51,6 +51,19 @@ final class SelfDrawSchema {
         this.paintSetters = Collections.unmodifiableList(paintSetters);
     }
 
+    /** 快速结构检查：判断类继承链中是否存在非静态 Map 字段，供结构级负缓存过滤非键盘 View。 */
+    static boolean hasMapField(Class<?> cls) {
+        if (cls == null) return false;
+        for (Class<?> c = cls; c != null && c != Object.class && !c.getName().startsWith("android."); c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers()) && Map.class.isAssignableFrom(f.getType())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** 基于活体键盘实例动态探测其自绘键集合、绘制矩形、状态字段与绘制态写入方法。 */
     static SelfDrawSchema discover(Object keyboardView, int viewWidth, int viewHeight) {
         if (keyboardView == null || viewWidth <= 0 || viewHeight <= 0) return null;

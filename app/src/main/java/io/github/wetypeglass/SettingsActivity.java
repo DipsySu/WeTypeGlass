@@ -85,6 +85,9 @@ public final class SettingsActivity extends Activity implements StudioHost {
     private final Runnable persist = this::writeTheme;
     private final SharedPreferences.OnSharedPreferenceChangeListener reportListener =
             (prefs, key) -> runOnUiThread(this::updateStatusBanner);
+    private final Runnable serviceListener = () -> runOnUiThread(() -> {
+        updateStatusBanner();
+    });
 
     @Override
     protected void onCreate(Bundle bundle) {
@@ -872,6 +875,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         super.onResume();
         granted = StyleProvider.grant(this);
         StyleProvider.reports(this).registerOnSharedPreferenceChangeListener(reportListener);
+        StyleProvider.addServiceListener(serviceListener);
         updateStatusBanner();
         int hour = DayCycle.localHour();
         if (previewHour != hour) {
@@ -884,6 +888,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
     @Override
     protected void onPause() {
         StyleProvider.reports(this).unregisterOnSharedPreferenceChangeListener(reportListener);
+        StyleProvider.removeServiceListener(serviceListener);
         compare(false);
         preview.discardDraft();
         save();

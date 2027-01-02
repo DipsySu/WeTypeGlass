@@ -5,30 +5,32 @@ import android.graphics.BitmapShader;
 import android.graphics.Color;
 import android.graphics.Shader;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
  * 紧凑双表键帽几何查找图（API 33+ FILTER_MODE_NEAREST，零尺寸归一化耦合）：
- * - keyGrid（256×160，每格固定 10×10 真实像素，覆盖最大 2560×1600 键盘区域）：
+ * - keyGrid（320×160，每格固定 10×10 真实像素，覆盖最大 3200×1600 手机/平板横屏键盘区域）：
  *   R=键帽索引(1..255)，G=键帽类型(1..6)，B=标志位，A=255；
- *   纯整数数组光栅化（零 Canvas 密度/变换干扰），先铺外扩 10px 阴影搜索区再覆写精确键帽主体。
+ *   复用实例级纯整数数组光栅化（零每帧大数组 GC 与逐像素 JNI 拷贝），先铺外扩阴影区再覆写精确键帽主体。
  * - keyTable（256×2，2 KB）：以 12-bit × 2 直接存储每个键帽的精确整数像素坐标 (left, top) 与 (right, bottom)。
  * 仅在布局指纹变更时分配新不可变 Bitmap（DENSITY_NONE），避免原地修改已上传 GPU 的纹理缓存。
  */
 final class KeyLayoutMap {
     static final int CELL_PX = 10;
-    static final int GRID_W = 256;
+    static final int GRID_W = 320;
     static final int GRID_H = 160;
     static final int TABLE_W = 256;
     static final int TABLE_H = 2;
     static final int MAX_KEYS = 255;
 
     static final int FLAG_PRESSABLE = 1 << 0;
-    static final int FLAG_CIRCLE_TOOL = 1 << 1;
 
     private static BitmapShader emptyGridShader;
     private static BitmapShader emptyTableShader;
 
+    private final int[] gridPixels = new int[GRID_W * GRID_H];
+    private final int[] tablePixels = new int[TABLE_W * TABLE_H];
     private BitmapShader gridShader;
     private BitmapShader tableShader;
     private long lastHash = Long.MIN_VALUE;
@@ -88,20 +90,16 @@ final class KeyLayoutMap {
             return false;
         }
 
-        int[] gridPixels = new int[GRID_W * GRID_H];
         int emptyCode = 0xFF000000;
-        java.util.Arrays.fill(gridPixels, emptyCode);
-
-        Bitmap tableBitmap = createDataBitmap(TABLE_W, TABLE_H);
-        tableBitmap.eraseColor(emptyCode);
+        Arrays.fill(gridPixels, emptyCode);
+        Arrays.fill(tablePixels, emptyCode);
 
         int count = Math.min(keys.size(), MAX_KEYS);
         // 第一遍：写入外扩 1 格（10px）的阴影归属区 + 写入精确整数像素坐标表
         for (int i = 0; i < count; i++) {
             KeySpec k = keys.get(i);
             int idx = i + 1;
-            int flags = (k.pressable ? FLAG_PRESSABLE : 0)
-                    | (k.kind == KeySpec.KIND_TOOL && k.width() <= k.height() * 1.28f ? FLAG_CIRCLE_TOOL : 0);
+            int flags = k.pressable ? FLAG_PRESSABLE : 0;
             int code = 0xFF000000 | (idx << 16) | ((k.kind & 0xFF) << 8) | (flags & 0xFF);
 
             int gl = Math.max(0, (k.left - 8) / CELL_PX);
@@ -110,16 +108,15 @@ final class KeyLayoutMap {
             int gb = Math.min(GRID_H - 1, (k.bottom + 8) / CELL_PX);
             fillRect(gridPixels, gl, gt, gr, gb, code);
 
-            tableBitmap.setPixel(idx, 0, packPair12(k.left, k.top));
-            tableBitmap.setPixel(idx, 1, packPair12(k.right, k.bottom));
+            tablePixels[idx] = packPair12(k.left, k.top);
+            tablePixels[TABLE_W + idx] = packPair12(k.right, k.bottom);
         }
 
         // 第二遍：以精确键帽主体覆写，确保任何键帽内部像素 100% 属于自身不被邻键阴影区抢占。
         for (int i = 0; i < count; i++) {
             KeySpec k = keys.get(i);
             int idx = i + 1;
-            int flags = (k.pressable ? FLAG_PRESSABLE : 0)
-                    | (k.kind == KeySpec.KIND_TOOL && k.width() <= k.height() * 1.28f ? FLAG_CIRCLE_TOOL : 0);
+            int flags = k.pressable ? FLAG_PRESSABLE : 0;
             int code = 0xFF000000 | (idx << 16) | ((k.kind & 0xFF) << 8) | (flags & 0xFF);
 
             int gl = Math.max(0, k.left / CELL_PX);
@@ -131,6 +128,8 @@ final class KeyLayoutMap {
 
         Bitmap gridBitmap = createDataBitmap(GRID_W, GRID_H);
         gridBitmap.setPixels(gridPixels, 0, GRID_W, 0, 0, GRID_W, GRID_H);
+        Bitmap tableBitmap = createDataBitmap(TABLE_W, TABLE_H);
+        tableBitmap.setPixels(tablePixels, 0, TABLE_W, 0, 0, TABLE_W, TABLE_H);
 
         gridShader = nearestShader(gridBitmap);
         tableShader = nearestShader(tableBitmap);
