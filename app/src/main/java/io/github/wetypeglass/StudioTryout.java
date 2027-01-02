@@ -5,6 +5,8 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -30,6 +32,7 @@ final class StudioTryout {
     private final LinearLayout choices, sliders;
     private final HorizontalScrollView strip;
     private final Runnable publish, commit;
+    private final Handler main = new Handler(Looper.getMainLooper());
 
     private StudioTryout(Activity host, StudioUi ui, StudioState state, Runnable publish, Runnable commit) {
         this.host = host;
@@ -91,13 +94,15 @@ final class StudioTryout {
             picker.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
             field.requestFocus();
-            field.post(this::showKeyboard);
-            strip.post(this::revealColor);
+            main.post(this::showKeyboard);
+            main.post(this::revealColor);
         });
-        picker.setOnDismissListener(ignored -> {
-            field.removeCallbacks(publish);
+        picker.onRelease(() -> {
+            main.removeCallbacksAndMessages(null);
             field.setText("");
             field.clearFocus();
+        });
+        picker.setOnDismissListener(ignored -> {
             commit.run();
             closed.run();
         });
@@ -163,11 +168,11 @@ final class StudioTryout {
         state.adjust(kind,value);
         // Coalesce writes without waiting for the finger to stop moving.
         // Only a finished gesture enters StudioHistory.
-        if (!field.getHandler().hasCallbacks(publish)) field.postDelayed(publish,48);
+        if (!main.hasCallbacks(publish)) main.postDelayed(publish,48);
     }
 
     private void finishEdit() {
-        field.removeCallbacks(publish);
+        main.removeCallbacks(publish);
         commit.run();
     }
 
@@ -177,7 +182,7 @@ final class StudioTryout {
         InputMethodManager input = host.getSystemService(InputMethodManager.class);
         WindowInsets insets = field.getRootWindowInsets();
         if (insets == null || !insets.isVisible(WindowInsets.Type.ime())) {
-            field.post(this::showKeyboard);
+            main.post(this::showKeyboard);
         } else if (panel.canReset() && knownIme(input) && input.isActive(field)) {
             // WeType 4.0.2 keeps preedit across a plain restartInput. A
             // change of text variation discards it. Never insert a marker,

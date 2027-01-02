@@ -66,7 +66,7 @@
 
 图片只在本机处理，限 48 MiB 以内、长边不超过 32,768 像素且总像素不超过 6,400 万的静态图。主题文件不含原图或路径。旧版 `.wtg` 文件可直接导入。普通双色和预设默认导出 JSON v2，也可点「另存为旧版兼容文件（v1）」生成 `WeTypeGlass/1`。多色渐变使用行式 `WeTypeGlass/2`。任一套用了「保留原调」时才导出 `WeTypeGlass/3`，接收方需要支持原调的版本。给 2.5.0 分享时可在选图后选「雾光双色」，应用后另存为旧版兼容文件。
 
-正式版功能见上方的 2.5.0 说明。开发进度、实测范围和已知问题见[路线图](ROADMAP.md)与[真机记录](docs/OPTICS_VALIDATION.md)。
+正式版功能见上方的 2.5.0 说明。开发进度、实测范围和已知问题见[路线图](https://github.com/DipsySu/WeTypeGlass/blob/main/ROADMAP.md)与[真机记录](https://github.com/DipsySu/WeTypeGlass/blob/main/docs/OPTICS_VALIDATION.md)。
 
 ### 试用和分享主题
 

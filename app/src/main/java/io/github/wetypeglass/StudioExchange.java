@@ -223,7 +223,7 @@ final class StudioExchange {
             StudioUi.Picker sheet = ui.new Picker("分享图");
             ImageView image = new ImageView(host);
             image.setImageBitmap(card.image());
-            sheet.setOnDismissListener(ignored -> image.setImageDrawable(null));
+            sheet.onRelease(() -> image.setImageDrawable(null));
             image.setContentDescription(name + "，浅色与深色键盘分享图");
             image.setAdjustViewBounds(true);
             image.setMaxHeight(Math.round(host.getResources().getDisplayMetrics().heightPixels * .58f));

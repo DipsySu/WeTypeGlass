@@ -5,6 +5,8 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import android.widget.Toast;
 import android.content.SharedPreferences;
@@ -67,13 +69,15 @@ final class RuntimeStatusDialog {
                     : "已启用免重载实时同步，更换主题即时生效，无需强停输入法");
         };
         SharedPreferences reports = StyleProvider.reports(host);
+        Handler main = new Handler(Looper.getMainLooper());
         SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
-            runtime.removeCallbacks(refresh);
-            runtime.post(refresh);
+            if (!picker.isShowing()) return;
+            main.removeCallbacks(refresh);
+            main.post(refresh);
         };
-        picker.setOnDismissListener(d -> {
+        picker.onRelease(() -> {
             reports.unregisterOnSharedPreferenceChangeListener(listener);
-            runtime.removeCallbacks(refresh);
+            main.removeCallbacks(refresh);
         });
         reports.registerOnSharedPreferenceChangeListener(listener);
         refresh.run();

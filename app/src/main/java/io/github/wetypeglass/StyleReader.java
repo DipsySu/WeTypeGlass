@@ -134,14 +134,7 @@ final class StyleReader {
         String[] projection = {StyleProvider.COL_JSON};
         try (Cursor c = resolver.query(StyleProvider.URI, projection, null, null, null)) {
             if (c != null && c.moveToFirst()) {
-                if (!persisted) {
-                    try {
-                        resolver.takePersistableUriPermission(
-                                StyleProvider.URI, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        persisted = true;
-                    } catch (RuntimeException ignored) {
-                    }
-                }
+                keepGrant();
                 Bundle extras = c.getExtras();
                 boolean icon = extras != null && extras.getBoolean(StyleProvider.BACKSPACE_ICON, false);
                 int idx = c.getColumnIndex(StyleProvider.COL_JSON);
@@ -169,12 +162,25 @@ final class StyleReader {
         return null;
     }
 
+    // The fast XPrefs path can read a theme without ever querying the provider.
+    // The status endpoint still needs its read grant after the temporary grant expires.
+    private void keepGrant() {
+        if (persisted) return;
+        try {
+            resolver.takePersistableUriPermission(StyleProvider.URI, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            persisted = true;
+        } catch (RuntimeException ignored) {
+            // A later visit to settings can grant persistable access.
+        }
+    }
+
     void report(GlassStatus status) {
         if (closed) return;
         IO.execute(() -> {
-            if (status.equals(reported)) return;
+            if (status.equals(reported) && persisted) return;
             try (Cursor ignored = resolver.query(
                     StyleProvider.URI, null, GlassStatus.SELECTION, status.encode(), null)) {
+                keepGrant();
                 reported = status;
             } catch (RuntimeException ignored) {
             }

@@ -12,6 +12,10 @@ public class ViewGroup extends View {
     }
 
     public int getChildCount() { return children.length; }
+    public int indexOfChild(View view) {
+        for (int i = 0; i < children.length; i++) if (children[i] == view) return i;
+        return -1;
+    }
     public View getChildAt(int i) { return children[i]; }
     public int getPaddingLeft() { return paddingLeft; }
     public boolean canScrollHorizontally(int direction) { return direction == -1 && canScrollBack; }

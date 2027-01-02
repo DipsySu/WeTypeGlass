@@ -49,8 +49,6 @@ final class StudioGradient {
         return sheet.isShowing() ? new Draft(pair,ramp,multiple,selected) : null;
     }
 
-    void close() { sheet.dismiss(); }
-
     void show(Draft previous, Runnable dismissed) {
         if (previous != null) {
             pair = previous.pair;
