@@ -22,9 +22,10 @@ env:
   ANDROID_PLATFORM: 'android-36'
 
 jobs:
-  test:
-    name: Test and development build
-    runs-on: windows-latest
+  checks:
+    # Full-size CPU Skia renders exceed the Windows job's time budget.
+    name: JVM, host, Android compilation and Skia
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -36,9 +37,27 @@ jobs:
           java-version: '17'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: '3.10'
+          python-version: '3.11'
           cache: pip
           cache-dependency-path: tests/requirements.txt
+      - name: Install test dependencies
+        run: python -m pip install -r tests/requirements.txt
+      - name: Run the full offline suite
+        run: python -B tests/run_tests.py --platform "$ANDROID_HOME/platforms/$ANDROID_PLATFORM/android.jar"
+
+  test:
+    name: Test and development build
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Install Android SDK packages
         shell: pwsh
         run: |
@@ -50,12 +69,12 @@ jobs:
         with:
           path: .build/deps
           key: xposed-api-82
-      - name: Install test dependencies
+      - name: Check manifest permissions
         shell: pwsh
-        run: python -m pip install -r tests/requirements.txt
-      - name: JVM, host, Android benchmark compile, shader checks and development build
+        run: ./tests/ManifestPermissionsTest.ps1
+      - name: Build the development APK
         shell: pwsh
-        run: ./build.ps1 -RunTests -Python python.exe -BuildTools $env:BUILD_TOOLS
+        run: ./build.ps1 -BuildTools $env:BUILD_TOOLS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: WeTypeGlass-development
