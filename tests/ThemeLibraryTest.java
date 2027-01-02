@@ -53,6 +53,10 @@ public final class ThemeLibraryTest {
                 + futureRaw + ","
                 + "{\"name\":\"深海\",\"theme\":" + quote(second.toJson()) + "}"
                 + "]";
+        check(ThemeLibrary.isStoredArray(" [ ] "), "empty v2 library takes precedence over stale v1");
+        check(ThemeLibrary.isStoredArray(mixed), "v2 with unknown entries is still a valid library");
+        check(!ThemeLibrary.isStoredArray("[broken") && !ThemeLibrary.isStoredArray("[] trailing")
+                && !ThemeLibrary.isStoredArray("{}"), "invalid v2 still permits legacy migration");
         List<ThemeLibrary.Stored> parsed = ThemeLibrary.parseStored(mixed);
         check(parsed.size() == 3, "all 3 items kept in storage");
         check(parsed.get(0).entry != null && "我的晚霞".equals(parsed.get(0).entry.name), "item 0 decoded");

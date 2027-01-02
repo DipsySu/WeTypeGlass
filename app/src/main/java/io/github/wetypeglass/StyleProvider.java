@@ -87,7 +87,7 @@ public final class StyleProvider extends ContentProvider {
 
     private static synchronized void ensureMigrated(Context app, SharedPreferences target) {
         if (migrated) return;
-        if (target.contains(KEY_JSON)) {
+        if (target.contains(KEY_JSON) || target.contains(BACKSPACE_ICON)) {
             migrated = true;
             return;
         }
@@ -96,8 +96,10 @@ public final class StyleProvider extends ContentProvider {
             // 1. 若先在未激活状态下写入了私有目录的 v2 配置，启用 LSPosed 后自动迁入托管目录。
             if (isModuleActivated(app)) {
                 Map<String, Object> prevV2 = LegacyPrefsXml.read(new File(privateDir, FILE + ".xml"));
-                if (prevV2 != null && prevV2.get(KEY_JSON) instanceof String payload) {
-                    ThemeSettings decoded = ThemeSettings.tryFromJson(payload);
+                if (prevV2 != null && (prevV2.containsKey(KEY_JSON) || prevV2.get(BACKSPACE_ICON) instanceof Boolean)) {
+                    Object payload = prevV2.get(KEY_JSON);
+                    ThemeSettings decoded = payload == null || payload instanceof String
+                            ? ThemeSettings.fromStoredPayload((String) payload) : null;
                     if (decoded != null) {
                         boolean icon = Boolean.TRUE.equals(prevV2.get(BACKSPACE_ICON));
                         if (target.edit().putString(KEY_JSON, decoded.toJson())
@@ -265,11 +267,14 @@ public final class StyleProvider extends ContentProvider {
             }
             return null;
         }
-        ThemeSettings settings = read(getContext());
+        SharedPreferences prefs = themePrefs(getContext());
+        ThemeSettings settings = ThemeSettings.fromStoredPayload(prefs.getString(KEY_JSON, null));
+        // 输入法会缓存查询结果，解码失败时保留它上次成功读取的外观。
+        if (settings == null) return null;
         MatrixCursor row = new MatrixCursor(new String[]{COL_JSON}, 1);
         row.addRow(new Object[]{settings.toJson()});
         Bundle extras = new Bundle();
-        extras.putBoolean(BACKSPACE_ICON, backspaceIcon(getContext()));
+        extras.putBoolean(BACKSPACE_ICON, prefs.getBoolean(BACKSPACE_ICON, false));
         row.setExtras(extras);
         return row;
     }

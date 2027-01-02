@@ -159,6 +159,7 @@ New-Item -ItemType Directory -Force -Path "$cache\deps", "$work\classes", "$work
 try {
     if ($RunTests) {
         $tests = Join-Path $PSScriptRoot 'tests'
+        & "$tests\ManifestPermissionsTest.ps1"
         $testClasses = New-Item -ItemType Directory -Path "$work\test-classes"
         Invoke-BuildTool "$bin\javac.exe" @('--release', '17', '-proc:none', '-encoding', 'UTF-8',
             '-classpath', $platform, '-d', $testClasses.FullName,
@@ -176,6 +177,7 @@ try {
             "$app\java\io\github\wetypeglass\StudioState.java", "$tests\StudioStateTest.java",
             "$app\java\io\github\wetypeglass\DayCycle.java", "$tests\DayCycleTest.java",
             "$app\java\io\github\wetypeglass\StudioHistory.java", "$tests\StudioHistoryTest.java",
+            "$app\java\io\github\wetypeglass\StudioSave.java", "$tests\StudioSaveTest.java",
             "$app\java\io\github\wetypeglass\PressMotion.java", "$tests\PressMotionTest.java",
             "$app\java\io\github\wetypeglass\PanelMotion.java", "$tests\PanelMotionTest.java",
             "$app\java\io\github\wetypeglass\GlassStatus.java", "$tests\GlassStatusTest.java",
@@ -192,6 +194,7 @@ try {
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioStateTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.DayCycleTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioHistoryTest')
+        Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.StudioSaveTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PressMotionTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.PanelMotionTest')
         Invoke-BuildTool "$bin\java.exe" @('-cp', $testClasses.FullName, 'io.github.wetypeglass.GlassStatusTest')

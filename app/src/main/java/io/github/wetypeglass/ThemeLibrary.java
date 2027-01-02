@@ -60,12 +60,10 @@ final class ThemeLibrary {
             File privateDir = new File(app.getDataDir(), "shared_prefs");
             // 1. 若先在未激活状态下写入了私有目录的 v2 收藏，启用 LSPosed 后自动迁入。
             Map<String, Object> prevV2 = LegacyPrefsXml.read(new File(privateDir, FILE + ".xml"));
-            if (prevV2 != null && prevV2.get(KEY) instanceof String rawV2 && !rawV2.isBlank()) {
-                List<Stored> items = parseStored(rawV2);
-                if (!items.isEmpty()) {
-                    preferences.edit().putString(KEY, encodeStored(items)).commit();
-                    return;
-                }
+            if (prevV2 != null && prevV2.get(KEY) instanceof String rawV2 && isStoredArray(rawV2)) {
+                // [] 表示用户已清空收藏。原样复制也能保留尚不认识的条目。
+                preferences.edit().putString(KEY, rawV2).commit();
+                return;
             }
             // 2. 尝试从当前偏好目录读取 2.5.x 的 theme-library-v1。
             SharedPreferences legacy = app.getSharedPreferences(LEGACY_FILE, Context.MODE_PRIVATE);
@@ -83,6 +81,15 @@ final class ThemeLibrary {
                 preferences.edit().putString(KEY, encodeStored(migrated)).commit();
             }
         } catch (RuntimeException ignored) {
+        }
+    }
+
+    static boolean isStoredArray(String json) {
+        try {
+            ThemeCodec.splitJsonArrayElements(json);
+            return true;
+        } catch (ThemeFormatException ignored) {
+            return false;
         }
     }
 

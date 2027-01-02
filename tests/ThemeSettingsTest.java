@@ -71,6 +71,15 @@ public final class ThemeSettingsTest {
         check(ThemeSettings.tryFromJson("{}") == null, "empty object returns null");
         check(ThemeSettings.tryFromJson(json.replace("\"v\":2", "\"v\":99")) == null, "future version returns null");
 
+        check(ThemeSettings.DEFAULT.equals(ThemeSettings.fromStoredPayload(null)), "fresh or icon-only prefs");
+        check(ThemeSettings.DEFAULT.equals(ThemeSettings.fromStoredPayload(ThemeSettings.DEFAULT.toJson())),
+                "explicit default may replace a cached theme");
+        check(pair.equals(ThemeSettings.fromStoredPayload(json)), "stored custom theme");
+        check(ThemeSettings.fromStoredPayload("") == null && ThemeSettings.fromStoredPayload("{broken") == null,
+                "bad stored JSON must not reset the cache");
+        check(ThemeSettings.fromStoredPayload(json.replace("\"v\":2", "\"v\":99")) == null,
+                "unknown stored schema must not reset the cache");
+
         check(ThemeSettings.fromJson(null).equals(ThemeSettings.DEFAULT), "null JSON defaults");
         check(ThemeSettings.fromJson("{broken").equals(ThemeSettings.DEFAULT), "broken JSON defaults");
         check(ThemeSettings.fromJson("{\"v\":99}").equals(ThemeSettings.DEFAULT), "future version fallback");

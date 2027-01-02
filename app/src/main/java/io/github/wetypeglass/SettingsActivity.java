@@ -24,6 +24,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.function.Consumer;
+
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 import static io.github.wetypeglass.StudioIcon.Kind;
@@ -38,11 +40,9 @@ public final class SettingsActivity extends Activity implements StudioHost {
     };
 
     private StudioState state;
-    private ThemeSettings persisted;
-    private ThemeSettings pendingSave;
+    private StudioSave<ThemeSettings> themeSaves;
     private boolean backspaceIcon;
-    private boolean persistedBackspaceIcon;
-    private Boolean pendingBackspaceSave;
+    private StudioSave<Boolean> backspaceSaves;
     private StudioHistory history;
     private StudioExchange exchange;
     private StudioUi ui;
@@ -92,8 +92,10 @@ public final class SettingsActivity extends Activity implements StudioHost {
         Configuration config = getResources().getConfiguration();
         boolean daylight = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
         previewHour = DayCycle.localHour();
-        persisted = StyleProvider.read(this);
-        backspaceIcon = persistedBackspaceIcon = StyleProvider.backspaceIcon(this);
+        ThemeSettings persisted = StyleProvider.read(this);
+        themeSaves = new StudioSave<>(persisted);
+        backspaceIcon = StyleProvider.backspaceIcon(this);
+        backspaceSaves = new StudioSave<>(backspaceIcon);
         Object previous = getLastNonConfigurationInstance();
         history = previous instanceof StudioHistory h && h.current().equals(persisted)
                 ? h : new StudioHistory(persisted);
@@ -542,23 +544,15 @@ public final class SettingsActivity extends Activity implements StudioHost {
     private void writeTheme() {
         preview.removeCallbacks(persist);
         ThemeSettings target = state.theme;
-        if (persisted.equals(target) || target.equals(pendingSave)) return;
+        Consumer<Boolean> completion = themeSaves.begin(target);
+        if (completion == null) return;
         preview.discardDraft();
-        pendingSave = target;
-        StyleProvider.save(this, target, ok -> {
-            if (Boolean.TRUE.equals(ok)) persisted = target;
-            if (target.equals(pendingSave)) pendingSave = null;
-        });
+        StyleProvider.save(this, target, completion);
     }
 
     private void writeBackspaceIcon(boolean target) {
-        if (persistedBackspaceIcon == target && pendingBackspaceSave == null) return;
-        if (Boolean.valueOf(target).equals(pendingBackspaceSave)) return;
-        pendingBackspaceSave = target;
-        StyleProvider.saveBackspaceIcon(this, target, ok -> {
-            if (Boolean.TRUE.equals(ok)) persistedBackspaceIcon = target;
-            if (Boolean.valueOf(target).equals(pendingBackspaceSave)) pendingBackspaceSave = null;
-        });
+        Consumer<Boolean> completion = backspaceSaves.begin(target);
+        if (completion != null) StyleProvider.saveBackspaceIcon(this, target, completion);
     }
 
     private void setTheme(ThemeSettings next) {
@@ -893,7 +887,7 @@ public final class SettingsActivity extends Activity implements StudioHost {
         compare(false);
         preview.discardDraft();
         save();
-        if (persistedBackspaceIcon != backspaceIcon) writeBackspaceIcon(backspaceIcon);
+        writeBackspaceIcon(backspaceIcon);
         super.onPause();
     }
 }

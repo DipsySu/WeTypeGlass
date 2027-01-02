@@ -111,7 +111,9 @@ final class StyleReader {
                 xprefs.reload();
             }
             String payload = xprefs.getString(StyleProvider.KEY_JSON, null);
-            ThemeSettings decoded = ThemeSettings.tryFromJson(payload);
+            // 空文件仍需查询 Provider 以触发首次迁移；只有开关的文件已经是有效配置。
+            if (payload == null && !xprefs.contains(StyleProvider.BACKSPACE_ICON)) return null;
+            ThemeSettings decoded = ThemeSettings.fromStoredPayload(payload);
             if (decoded != null) {
                 boolean icon = xprefs.getBoolean(StyleProvider.BACKSPACE_ICON, false);
                 return new Appearance(decoded, icon);

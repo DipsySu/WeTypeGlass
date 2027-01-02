@@ -68,6 +68,11 @@ final class ThemeSettings {
         return ThemeCodec.tryDecodeTheme(json);
     }
 
+    /** 新安装或只保存过退格开关时没有主题。已有的坏数据不能当作用户选择了默认主题。 */
+    static ThemeSettings fromStoredPayload(String payload) {
+        return payload == null ? DEFAULT : tryFromJson(payload);
+    }
+
     /** 供旧版 .wtg (WeTypeGlass/1) 校验与 2.5.x 升级迁移使用的 35 位编码。 */
     int[] encode() {
         int[] values = new int[SIZE];
