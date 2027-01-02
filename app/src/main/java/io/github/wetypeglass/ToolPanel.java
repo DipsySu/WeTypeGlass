@@ -105,7 +105,8 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
     }
 
     View catKeyboard() {
-        if (!verified || pages == null || !pages.isShown() || pages.getWidth() != frame.getWidth()) return null;
+        if (!verified || pages == null || !pages.isShown() || pages.getAlpha() != 1f
+                || pages.getWidth() != frame.getWidth() || selectionVisible()) return null;
         View found = null;
         for (int i = 0; i < pages.getChildCount(); i++) {
             View layer = pages.getChildAt(i);
@@ -122,6 +123,22 @@ final class ToolPanel implements ViewTreeObserver.OnPreDrawListener {
             found = keys;
         }
         return found;
+    }
+
+    // The overlay sits above decor children. Step aside while the user picks
+    // a symbol or a delete action. A single-letter bubble (A extends D) is
+    // deliberately allowed so ordinary presses still animate a paw.
+    private boolean selectionVisible() {
+        if (!(frame.getRootView() instanceof ViewGroup decor)) return false;
+        for (int i = decor.getChildCount() - 1; i >= 0; --i) {
+            View child = decor.getChildAt(i);
+            String name = child.getClass().getName();
+            if (("com.tencent.wetype.plugin.hld.floatview.D".equals(name)
+                    || "com.tencent.wetype.plugin.hld.floatview.g".equals(name))
+                    && child.isShown() && child.getAlpha() > 0f
+                    && child.getWidth() > 0 && child.getHeight() > 0) return true;
+        }
+        return false;
     }
 
     boolean catTucked() { return !outgoingHeader(true); }

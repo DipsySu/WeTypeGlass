@@ -515,7 +515,9 @@ final class KeyboardPreview extends View {
         int header = c.save();
         if (cat != null) c.translate(0, -23);
         paint.setColor(source || light ? 0xfffcfcfc : cap);
-        c.drawRoundRect(18, 71, 230, 184, 22, 22, paint);
+        // The candidate shader begins just below y=58. With the header
+        // translated up, keep the entire tile inside that region (83 - 23 = 60).
+        c.drawRoundRect(18, cat == null ? 71 : 83, 230, 184, 22, 22, paint);
         paint.setTextSize(cat == null ? 68 : 62);
         paint.setColor(accent);
         c.drawText("雾光", 124, 151, paint);

@@ -78,6 +78,15 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
     void start(View root, View frame, int inset, boolean light, GlassStyle style,
                PressPulse feedback, GravityFlow gravity, float tiltX, float tiltY, float extra, CatOverlay cat) {
         if (!(root instanceof ViewGroup group)) return;
+        if (decor != null && decor != group) stop();
+        boolean bind = decor == null;
+        if (!bind) {
+            // Reconfigure the pooled shaders without lifting the held key or
+            // registering another listener on the same decor.
+            single.effect = symbols.effect = null;
+            single.shader = symbols.shader = null;
+            appliedDepth = -1f;
+        }
         decor = group;
         this.light = light;
         this.style = style;
@@ -93,7 +102,7 @@ final class KeyBubbles implements ViewTreeObserver.OnGlobalLayoutListener, View.
         pulse = feedback;
         this.cat = cat;
         flow = gravity;
-        decor.getViewTreeObserver().addOnGlobalLayoutListener(this);
+        if (bind) decor.getViewTreeObserver().addOnGlobalLayoutListener(this);
         onGlobalLayout();
     }
 

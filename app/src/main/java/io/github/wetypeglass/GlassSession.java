@@ -336,27 +336,32 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             boolean ordinary = extra != 0f || (tall >= GlassStatus.MIN_TALL && tall <= GlassStatus.MAX_TALL);
             boolean showCat = styles.keyCat() && portrait && ordinary && !richIsolated
                     && KeyBubbles.knownHost(root) && allowCat();
-            boolean sameSurface = applied && width == w && appliedDensity == density
-                    && supportsBlur == enabled && blurPx == blur
-                    && appliedMode == inspection.mode()
+            boolean sameFrame = applied && width == w && appliedDensity == density
+                    && appliedMode == inspection.mode();
+            boolean sameSurface = sameFrame && supportsBlur == enabled && blurPx == blur
                     && (!richIsolated || (plateTarget == inspection.backgroundLayer()
                             && appliedRichOverlay == inspection.richOverlay()))
                     && (backdrop == null || backdrop.installedOn(frame));
             boolean sameBounds = height == h && top == inset && left == frame.getLeft()
                     && frameTop == frame.getTop() && rowExtra == extra;
+            boolean sameInput = sameFrame && sameBounds && appliedPanelHint == panelHint
+                    && pressEnabled == theme.press && backspaceIcon == icon && showCat == (cat != null);
             boolean retryBlur = waitingForBackdrop && Backdrop.available(frame);
-            if (sameSurface && sameBounds && !retryBlur && daylight == light
-                    && appliedPanelHint == panelHint && style.equals(appliedStyle)
-                    && pressEnabled == theme.press && backspaceIcon == icon && showCat == (cat != null)) {
+            if (sameSurface && sameInput && !retryBlur && daylight == light && style.equals(appliedStyle)) {
                 if (!richIsolated) tools.bindTrial(service);
                 if (style.gravityActive() && (material != null || plateMaterial != null)) flow.start();
                 return;
             }
 
             boolean reflow = sameSurface && (material != null || plateMaterial != null);
+            // Theme changes can replace even the blur layer. The keyboard, held
+            // keys, paint hooks and cat's current flight still belong to this frame.
+            boolean keepKeys = sameInput && !richIsolated && material != null;
             float baseX = style.optics.horizontal(0);
             float baseY = style.optics.vertical(0);
-            if (reflow) {
+            if (keepKeys) {
+                if (!sameSurface) removeBackdrop();
+            } else if (reflow) {
                 resetPress();
                 if (backdrop != null && !sameBounds) {
                     try {
@@ -370,10 +375,10 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             } else {
                 releaseMaterial();
             }
-            if (!reflow || style.gravityActive() != appliedStyle.gravityActive()
+            if ((!reflow && !keepKeys) || style.gravityActive() != appliedStyle.gravityActive()
                     || baseX != appliedStyle.optics.horizontal(0)
                     || baseY != appliedStyle.optics.vertical(0)) {
-                if (reflow) flow.stop();
+                if (reflow || keepKeys) flow.stop();
                 tiltX = baseX;
                 tiltY = baseY;
             }
@@ -439,13 +444,17 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
                 } else {
                     tools.stop();
                 }
-                if (showCat) {
+                if (cat != null) {
+                    cat.setLight(daylight);
+                } else if (showCat) {
                     cat = new CatOverlay();
                     cat.start(frame, inset, extra, daylight, new CatPage());
                 }
                 bubbles.start(root, frame, inset, daylight, style, ordinary && pressEnabled ? pulse : null,
                         style.gravityActive() ? flow : null, tiltX, tiltY, extra, cat);
-                if (ordinary && icon && pressEnabled) {
+                if (keepKeys) {
+                    if (pulse.motion.active() || bite.motion.visible()) drawFrame(false);
+                } else if (ordinary && icon && pressEnabled) {
                     backspace.start(inset, extra);
                 } else {
                     backspace.stop();
@@ -569,7 +578,6 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
         surface.restore();
         tiltX = tiltY = 0f;
         resting = null;
-        waitingForBackdrop = false;
         if (applied) {
             applied = false;
             try {
@@ -577,6 +585,11 @@ final class GlassSession implements Runnable, View.OnLayoutChangeListener,
             } catch (Throwable ignored) {
             }
         }
+        removeBackdrop();
+    }
+
+    private void removeBackdrop() {
+        waitingForBackdrop = false;
         if (backdrop != null) {
             backdrop.remove();
             backdrop = null;

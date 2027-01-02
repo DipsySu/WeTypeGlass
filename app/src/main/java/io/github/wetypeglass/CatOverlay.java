@@ -50,6 +50,12 @@ final class CatOverlay extends Drawable implements ViewTreeObserver.OnPreDrawLis
         if (owner != null && page == null) onPreDraw();
     }
 
+    void setLight(boolean light) {
+        if (this.light == light) return;
+        this.light = light;
+        invalidateSelf();
+    }
+
     void start(View frame, int inset, float extra, boolean light, Page page) {
         // The IME root sits outside the shader. Studio has its own local preview.
         View host = page == null ? frame : frame.getRootView();

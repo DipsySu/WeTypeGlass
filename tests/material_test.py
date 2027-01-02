@@ -2549,6 +2549,34 @@ def check_adjusted_candidates():
             assert not np.array_equal(row,strip(0)), 'resized list was not identified'
 
 
+def check_cat_candidate_tile():
+    # Use the actual translated header bounds. The top of the chip must not
+    # straddle the shader's transition from the sheet to the candidate strip.
+    preview = SHADER.with_name("KeyboardPreview.java").read_text(encoding="utf-8")
+    shift = re.search(r"if \(cat != null\) c\.translate\(0, (-?\d+)\);", preview)
+    tile = re.search(r"c\.drawRoundRect\((\d+), cat == null \? (\d+) : (\d+), "
+                     r"(\d+), (\d+), (\d+), (\d+), paint\);", preview)
+    assert shift and tile, "update the fixture for the preview header geometry"
+    left, normal, lifted, right, bottom, rx, ry = map(int, tile.groups())
+    for cat in (False, True):
+        dy = int(shift[1]) if cat else 0
+        top = (lifted if cat else normal) + dy
+        surface = skia.Surface(1272, 1008)
+        canvas = surface.getCanvas()
+        canvas.clear(0xffe0e1e6)
+        canvas.drawRoundRect(skia.Rect.MakeLTRB(left, top, right, bottom + dy), rx, ry,
+                             skia.Paint(Color=0xfffcfcfc, AntiAlias=True))
+        src = surface.makeImageSnapshot().toarray(**RGBA)
+        for hint, day in product((1., 2.), (False, True)):
+            out = render(src, True, 0, 3.5, (0, 36, 250, 160), day, panel_hint=hint)
+            band = out[top+4:top+21, left+rx+2:right-rx-2].astype(float)
+            alpha = band[:, :, 3:4] / 255
+            for paper in (0, 255):
+                visible = band[:, :, :3] * alpha + paper * (1-alpha)
+                jump = abs(np.diff(visible, axis=0)).max()
+                assert jump < 5, (cat, hint, day, paper, top, jump)
+
+
 def check_adjusted_key_centres():
     # Row centres and grey legend heights measured separately from the
     # original 1080-wide T9 and number pages. No screenshots or text needed.
